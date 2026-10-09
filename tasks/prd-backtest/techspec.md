@@ -77,6 +77,8 @@ class Motor:
     def __init__(self, painel: PainelPIT, cfg: CfgBacktest, conta: Conta | None = None): ...
     def rodar(self, ordens: Iterable[Ordem], inicio: date, fim: date) -> ResultadoRodada: ...
     def avancar(self, ordens_do_dia: list[Ordem]) -> Conta: ...   # Paper trading (RF-38)
+    def processar_ate_fechamento(self, t: date) -> ContaView: ...   # passos 1–9 (ADR 0011)
+    def receber_ordens(self, t: date, ordens: list[Ordem]) -> None: ...  # passo 10
 ```
 
 ```python

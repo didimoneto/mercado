@@ -17,6 +17,7 @@ Permitir que o mesmo motor avance uma Conta simulada persistida um pregão por v
 <requirements>
 - Estado da Conta serializável (caixa, posições, estruturas, direitos, IR a pagar, prejuízos, Ordens pendentes, último pregão processado) em `<conta>/estado.json` + histórico em Parquet
 - `Motor.avancar(ordens_do_dia)` processa o próximo pregão ainda não processado; idempotente (rodar duas vezes no mesmo pregão não duplica)
+- **Duas fases públicas** (exigência do PRD `analista`, ADR 0011): `processar_ate_fechamento(t)` (passos 1–9) expõe a Conta no fechamento de t; `receber_ordens(t, ordens)` (passo 10) recebe as Ordens decididas com essa Conta. `avancar(t, ordens)` é atalho para as duas
 - `mercado backtest avancar --conta <dir> --ordens <jsonl>`
 - Recusa avançar se a base ainda não tiver o pregão seguinte ou não estiver apta
 </requirements>
