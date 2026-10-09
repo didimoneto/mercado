@@ -1,0 +1,49 @@
+---
+status: pending
+title: "Tarefa 9.0: Avanço pregão a pregão para o Paper trading"
+type: backtest
+complexity: medium
+dependencies: [6]
+---
+
+# Tarefa 9.0: Avanço pregão a pregão para o Paper trading
+
+<critical>Ler os arquivos de prd.md e techspec.md desta pasta, se você não ler esses arquivos sua tarefa será invalidada</critical>
+
+## Visão Geral
+
+Permitir que o mesmo motor avance uma Conta simulada persistida um pregão por vez (RF-38), para o modo ao vivo (PRD 6), com resultado idêntico ao de uma Rodada contínua no mesmo período.
+
+<requirements>
+- Estado da Conta serializável (caixa, posições, estruturas, direitos, IR a pagar, prejuízos, Ordens pendentes, último pregão processado) em `<conta>/estado.json` + histórico em Parquet
+- `Motor.avancar(ordens_do_dia)` processa o próximo pregão ainda não processado; idempotente (rodar duas vezes no mesmo pregão não duplica)
+- `mercado backtest avancar --conta <dir> --ordens <jsonl>`
+- Recusa avançar se a base ainda não tiver o pregão seguinte ou não estiver apta
+</requirements>
+
+## Subtarefas
+
+- [ ] 9.1 Serialização do estado com testes (ida e volta)
+- [ ] 9.2 `avancar` com testes de idempotência
+- [ ] 9.3 Teste de equivalência: `avancar` pregão a pregão = `rodar` contínuo no brinquedo (artefatos idênticos)
+- [ ] 9.4 Comando CLI
+- [ ] 9.5 Rodar todos os testes
+
+## Detalhes de Implementação
+
+Ver techspec: "Interfaces Principais" (`Motor.avancar`) e "Testes de Integração".
+
+## Critérios de Sucesso
+
+- Equivalência exata entre `avancar` e `rodar`
+- Avançar duas vezes no mesmo pregão não altera o estado
+
+## Testes da Tarefa
+
+- [ ] Testes de unidade: serialização, idempotência
+- [ ] Testes de integração: equivalência no brinquedo
+
+<critical>SEMPRE CRIE E EXECUTE OS TESTES DA TAREFA ANTES DE CONSIDERÁ-LA FINALIZADA</critical>
+
+## Arquivos relevantes
+- `src/mercado/backtest/{motor,conta,persistencia}.py`, `src/mercado/cli.py`
