@@ -94,8 +94,14 @@ Ato de aceitar uma Versão nova como a vigente. Exige Métrica-alvo na Validaç�
 Limites aplicados pelo motor, nunca pelo LLM: perda até o stop ≤ 1% do capital por operação, prêmio de opção comprada ≤ 2% e tetos de exposição. O analista propõe stop, alvo e convicção; o motor calcula o tamanho.
 
 **Ciclo de melhoria**:
-Sequência autônoma de até N iterações (Rodada amostrada → revisão → nova Versão) que para ao surgir Proposta pendente ou Versão candidata à Promoção.
+Sequência autônoma de iterações (diagnóstico no Treino → até 3 mudanças com hipótese → Versão nova → Rodadas amostradas → [candidata → Rodada completa → Promoção automática]). Para no teto de iterações, por estagnação, em Proposta pendente, após cada Promoção, em alerta do Teste ou no limite de uso.
 _Avoid_: treinamento, loop
+
+**Linhagem**:
+Histórico de Versões com Versão-mãe, mudanças, hipóteses, métricas e decisão (promovida, rejeitada, descartada).
+
+**Pedido de curadoria**:
+Registro do revisor apontando uma lacuna de conhecimento no Vault, para o usuário rodar como Lote de curadoria.
 
 **Proposta**:
 Pedido do revisor de mudança que exige código (ex.: campo novo no Snapshot), registrado em `propostas/` e aplicado só após aprovação do usuário. Parâmetros de risco em config são editados direto pelo revisor, sem Proposta.
@@ -138,7 +144,7 @@ Agente que confere cada afirmação de um Lote de curadoria contra as fontes cit
 Perguntas com respostas esperadas, aprovadas pelo usuário, usadas para medir se o Vault cobre o que o analista precisa saber.
 
 **Lição**:
-Nota do vault escrita pelo revisor a partir de evidência de uma Rodada no Treino.
+Nota do vault escrita pelo revisor a partir de evidência de uma Rodada no Treino. É atemporal (sem tickers nem datas), visível ao analista em todos os Splits, e a evidência fica fora da visão do analista.
 _Avoid_: aprendizado, insight
 
 **Lote de curadoria**:
