@@ -112,11 +112,14 @@ Fato relevante, comunicado ou data de resultado/provento publicado na CVM, com d
 **Notícia**:
 Conteúdo da web lido pelo analista só no modo ao vivo; nunca existe no backtest.
 
+**Coletor de Notícias**:
+Agente com acesso à web, usado só no modo ao vivo, que reúne e resume as Notícias do pregão com fonte e horário. O analista nunca acessa a web diretamente.
+
 **Série sombra**:
 Decisões do Paper trading geradas pela mesma Versão sem Notícias, mantidas em paralelo à série principal para comparar com o backtest.
 
 **Diário**:
-Nota do vault (`knowledge/diario/`) escrita a cada pregão do Paper trading com as decisões do dia e espaço para comentários do usuário.
+Nota do vault (`knowledge/diario/`) escrita a cada pregão do Paper trading com as decisões do dia, as duas séries e uma seção para o usuário registrar o que fez com dinheiro real. Nunca entra na cópia do Vault do analista nem no workspace do revisor.
 
 ### Conhecimento
 
