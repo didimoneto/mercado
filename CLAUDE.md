@@ -9,6 +9,7 @@ nem constitui recomendação de investimento.
 2. `/criar-prd` → `tasks/prd-[slug]/prd.md` (O QUÊ / POR QUÊ) — template `templates/prd-template.md`.
 3. `/criar-techspec` → `tasks/prd-[slug]/techspec.md` (COMO) — template `templates/techspec-template.md`.
 4. `/criar-tasks` → `tasks/prd-[slug]/tasks.md` + `[num]_task.md` + `memory/MEMORY.md`.
+5. `/executar-task <slug> <num>` → implementa com TDD, verification report e review do agente `task-reviewer` (padrão thermo-nuclear).
 A ordem dos PRDs está em `tasks/ROADMAP.md`. Plano inicial de referência: `docs/plano-inicial.md`.
 
 ## Regras invariáveis
