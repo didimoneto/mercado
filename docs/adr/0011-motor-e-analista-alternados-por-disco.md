@@ -1,0 +1,3 @@
+# Motor e analista se alternam ao longo da Rodada, via disco
+
+Atualiza o ADR 0001. A ideia original era gerar todas as Decisões de uma Rodada primeiro e depois simular. Como a Decisão precisa da carteira atual (posições, Teses abertas, margem pelas Regras de risco), o motor e o analista se alternam: o motor avança até a próxima Data de decisão (`avancar`), o Snapshot é gerado com a Conta em D, o analista decide via `claude -p` e as Ordens voltam ao motor. O contato continua sendo só por arquivos, então o motor segue testável sem LLM e uma Rodada pode ser refeita a partir das Decisões gravadas. Custo: uma Rodada não pode ser paralelizada internamente; o paralelismo é só entre Rodadas.

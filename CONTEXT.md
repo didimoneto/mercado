@@ -29,6 +29,10 @@ Estado da base de dados depois de uma carga sem problemas críticos no relatóri
 O pacote de dados ponto-no-tempo de uma Data de decisão, que é tudo o que o analista enxerga sobre o mercado.
 _Avoid_: contexto, input, pacote
 
+**Modo anonimizado**:
+Forma de gerar Snapshots com tickers e nomes trocados por códigos, datas relativas e preços normalizados (sem Casos no Vault), usada nas Rodadas completas para estimar a contaminação do LLM.
+_Avoid_: modo cego
+
 **Universo**:
 O conjunto de ativos operáveis em D: as 40 ações/ETFs com maior volume financeiro médio de 3 meses (recalculado mensalmente com dados da época) mais as opções dos ~6 ativos-objeto com opções mais líquidas.
 _Avoid_: watchlist, carteira teórica
