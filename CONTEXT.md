@@ -46,6 +46,14 @@ Ação/ETF comprado, call ou put comprada, trava de alta/baixa, venda coberta e 
 A saída estruturada do analista para uma Data de decisão: zero ou mais operações novas e ajustes nas posições abertas.
 _Avoid_: sinal, recomendação, call (ambíguo com a opção)
 
+**Ordem**:
+Instrução padronizada aceita pelo motor de backtest (instrumento, direção, stop, alvo, convicção, prazo, Tese). A Decisão do analista é convertida em Ordens; as Estratégias de referência geram Ordens diretamente.
+_Avoid_: trade, sinal
+
+**Estratégia de referência**:
+Estratégia determinística sem LLM (buy & hold BOVA11, 100% CDI, momentum, venda coberta, aleatória) usada como benchmark e detector de bugs do motor.
+_Avoid_: baseline, benchmark (quando se referir à estratégia)
+
 **Tese**:
 A justificativa de uma operação, com gatilho de invalidação explícito.
 _Avoid_: racional, motivo
