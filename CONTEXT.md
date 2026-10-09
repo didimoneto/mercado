@@ -106,6 +106,25 @@ Nota do vault (`knowledge/diario/`) escrita a cada pregão do Paper trading com 
 A base de conhecimento do agente em `knowledge/`: notas markdown atômicas com wikilinks, abertas no Obsidian.
 _Avoid_: memória, KB, second brain
 
+**Nota de conceito**:
+Nota atemporal do Vault que explica um conceito sem citar eventos datados nem tickers.
+
+**Caso**:
+Nota do Vault sobre um fato histórico, com data de conhecimento. Fica invisível ao analista em Datas de decisão anteriores a essa data.
+_Avoid_: exemplo histórico, case
+
+**Nota de regra**:
+Nota do Vault sobre uma regra de mercado ou de tributação, com vigência (início e fim), para que se aplique a regra válida em D.
+
+**Curador**:
+Agente que escreve notas do Vault em Lotes de curadoria a partir de fontes abertas.
+
+**Verificador**:
+Agente que confere cada afirmação de um Lote de curadoria contra as fontes citadas, antes da revisão do usuário.
+
+**Banco de perguntas de referência**:
+Perguntas com respostas esperadas, aprovadas pelo usuário, usadas para medir se o Vault cobre o que o analista precisa saber.
+
 **Lição**:
 Nota do vault escrita pelo revisor a partir de evidência de uma Rodada no Treino.
 _Avoid_: aprendizado, insight
