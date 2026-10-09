@@ -15,7 +15,7 @@ dependencies: [1]
 Implementar "o Vault como visto em D": a regra de visibilidade por tipo de nota e a geração de uma cópia filtrada em que notas ocultas e qualquer menção a elas desaparecem. É o contrato com o analista (PRD 4) e com a avaliação (tarefa 6), e a principal defesa contra lookahead pelo Vault (ADR 0008, ADR 0009).
 
 <requirements>
-- `mercado/vault/temporal.py`: `visivel_em(nota, D, politica_licoes)` exatamente conforme a tabela "Visibilidade em D" da techspec; caso visível só se `data_conhecimento < D`; regra visível se `vigencia.inicio <= D`; política de Lições injetável, padrão = oculta; diário e staging nunca
+- `mercado/vault/temporal.py`: `visivel_em(nota, D, politica_licoes)` exatamente conforme a tabela "Visibilidade em D" da techspec; caso visível só se `data_conhecimento < D`; regra visível se `vigencia.inicio <= D`; política de Lições injetável, padrão = oculta; diário (inclusive no ao vivo) e staging nunca
 - `mercado/vault/materializar.py`: `materializar(raiz, D, politica_licoes, destino)`:
   - copia só notas visíveis
   - remove link **e alias** de notas ocultas, embeds de notas ocultas e linhas/itens de lista que ficarem vazios

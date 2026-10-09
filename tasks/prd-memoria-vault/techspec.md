@@ -110,7 +110,7 @@ lote: derivativos-001
 | caso | aprovada e `data_conhecimento < D` (estritamente antes; data sem hora → pregão seguinte, como na base de dados) | — |
 | regra | aprovada e `vigencia.inicio <= D` | se `fim > D` ou nulo, o campo `fim` é removido (o fim futuro é informação futura); se `fim <= D`, a nota recebe o aviso "revogada" |
 | licao | `politica_licoes(nota, D)` (PRD 5; padrão: oculta) | — |
-| diario | nunca no backtest | — |
+| diario | nunca (nem no ao vivo; ADR 0014) | — |
 | staging (`_lotes/`), `_modelos/` | nunca | — |
 
 **Reescrita de links na cópia**: para cada link a uma nota não visível, remove o link **e o alias**. Se a linha fica vazia ou vira um item de lista vazio, a linha é removida. Embeds (`![[...]]`) de notas ocultas também são removidos. Campos `lote`, `status` e `confianca` são retirados do frontmatter da cópia (ruído para o analista).
