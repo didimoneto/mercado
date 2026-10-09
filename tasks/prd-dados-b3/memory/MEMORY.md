@@ -4,7 +4,8 @@ Manter apenas contexto duravel e cross-task. Nao duplicar fatos obvios do reposi
 
 ## Estado Atual
 - Tarefa 1.0 concluída: `mercado.config`, `mercado.raw.{http,armazem,extracao}`, `mercado.carga`, CLI `mercado dados` com cascas (saem com código 1).
-- Tarefa 2.0 concluída: `mercado.regras.{calendario,lote,opcoes,classes}`, `mercado.fontes.{cotahist_layout,cotahist}` (`CotahistFonte`, `carregar_cotahist`), `mercado.tabelas.escrita`. Carga real 2010–2026 do COTAHIST já está em `data/` (raw + Parquet no schema da 2.0, sem colunas de liberação).
+- Tarefa 2.0 concluída: `mercado.regras.{calendario,lote,opcoes,classes}`, `mercado.fontes.{cotahist_layout,cotahist}` (`CotahistFonte`, `carregar_cotahist`), `mercado.tabelas.escrita`.
+- Tarefa 3.0 concluída: `mercado.regras.liberacao`, `mercado.tabelas.{schemas,registro}`, `mercado.pit.base_em.BaseEm`, `mercado.qualidade.estado`, CLI `consultar`. Carga real 2010–2026 do COTAHIST em `data/` já no schema canônico; `data/estado.json` ainda não existe (use `permitir_nao_apta=True` até a 8.0).
 
 ## Decisoes Compartilhadas
 - Todo download passa por `Armazem.obter(fonte, url, nome=None, *, datado=False, metodo="GET", **kwargs)`; falha de rede nunca levanta (vira linha `falha` no manifesto e `ResultadoDownload.ok=False`). `caminho` relativo a `data/raw/` (`<fonte>/<nome>`, nome padrão = último segmento da URL).
@@ -23,8 +24,14 @@ Manter apenas contexto duravel e cross-task. Nao duplicar fatos obvios do reposi
 - Calendário: `Calendario(pregoes_passados, carregar_feriados())` — passado só do COTAHIST, futuro = dias úteis − `config/feriados.yaml`; fora disso `CalendarioIndisponivel`. `dias_uteis(a, b)` conta pregões em (a, b].
 - Classe dos ativos: `mercado.regras.classes` (acao/etf/fii/bdr/fundo/outro; `expr_classe`, `expr_codbdi_referencia` do fracionário, `TPMERC_LOTE/FRACIONARIO/VISTA`); ETF = ISIN em `config/regras/etfs_b3.yaml` (o CODBDI 14 mistura ETFs e outros fundos). Opções sobre ações/ETFs: `mercado.regras.opcoes.expr_eh_opcao_de_acao` (070/080 + CODBDI 78/82). As regras são só expressões polars (`expr_*`); não há versões escalares.
 
+- Liberação: só `mercado.regras.liberacao` (`liberado_em(publicado_em, hora, cal)`; `FECHAMENTO`, `HORA_FOCUS`, `HORA_IBGE`, `FIM_DO_DIA`; `publicacao_focus`, `liberado_meta_selic`, `expr_liberado_no_pregao`).
+- Tabela nova = schema em `tabelas/schemas.py` (colunas comuns no fim) + `Tabela(...)` em `tabelas/registro.REGISTRO` (chave, `particao` Date, `Versionamento(coluna, documento)` se reapresentável). Escrita: `escrever_tabelas({nome: df}, raiz, anos=)` valida o schema canônico. Leitura: só `BaseEm(D)`; o teste de propriedade (`tests/integracao/test_anti_lookahead.py`) cobre a tabela sozinho e exige que todo método público novo de `BaseEm` entre em `CHAMADAS`.
+- Versionadas: a vigente em D é a maior versão liberada **por documento** (versão inteira); `<tabela>_versoes` expõe todas as versões liberadas até D.
+- `carga_id` das linhas = carga que baixou o bruto (`ResultadoDownload.carga_id`), não a carga atual: mesmo bruto -> mesmo Parquet (idempotência byte a byte entre cargas).
+- `BaseEm` usa DuckDB em memória travado (sem arquivos, sem variáveis Python, config bloqueada) com `pyarrow.dataset` já filtrados; nunca abre `data/mercado.duckdb`. Métodos sem dados levantam `NotImplementedError` com a tarefa (ex.: `precos(ajustado=True)` -> 4.0, `opcoes(com_gregas=True)` -> 7.0).
+
 ## Aprendizados Compartilhados
-- Context7 indisponível nas sessões das Tarefas 1.0 e 2.0; APIs conferidas por introspecção (polars 2.0.0: ver memory/task_2.md).
+- Context7 indisponível nas sessões das Tarefas 1.0, 2.0 e 3.0; APIs conferidas por introspecção/experimento (polars 2.0.0: memory/task_2.md; DuckDB 1.5.6/pyarrow 26: memory/task_3.md).
 - polars `join_asof` com `by` não confere a ordenação: ordenar os dois lados por data e passar `check_sortedness=False`.
 - Dados reais da B3 têm surpresas que fixtures não mostram (TOTREG em duas convenções, FATCOT 10^6, registros repetidos): validar cada fonte nova também contra uma carga real pequena.
 - Testes sem `__init__.py`: nomes de arquivo de teste únicos entre pastas.
@@ -32,9 +39,10 @@ Manter apenas contexto duravel e cross-task. Nao duplicar fatos obvios do reposi
 ## Riscos Abertos
 - ETFs deslistados antes de 2025-06-16 são classificados `fundo` (lista é união de fotos recentes da B3) — decisão do usuário em tasks/PENDENCIAS.md; afeta o Universo (7.0).
 - `config/feriados.yaml`: 2027 `previsto`, fim de 2026 `parcial` (PENDENCIAS).
-- `Armazem` segura uma conexão de escrita em `data/mercado.duckdb` durante toda a carga: o lock do DuckDB bloqueia leitura por outro processo (`BaseEm`, `consultar`). Decidir a estratégia de conexão na Tarefa 3.0.
+- (Resolvido na 3.0) O lock de escrita do `Armazem` em `data/mercado.duckdb` não afeta `BaseEm`/`consultar`, que leem só os Parquets; continua bloqueando outro `Armazem` (duas cargas simultâneas).
 - Separador `\` em ZIPs antigos da CVM é recusado hoje (ver memory/task_1.md Follow-up).
 
 ## Handoffs
-- Para 3.0: `pregoes`/`precos`/`opcoes` não têm `publicado_em`, `liberado_em`, `qualidade`, `fonte`, `carga_id`; chaves (data), (data, ticker), (data, ticker). Migrar em `mercado.fontes.cotahist` e regravar `data/parquet` rodando de novo `data/logs/carga_cotahist_task2.py` (só renormaliza; ~80 s).
+- Para 4.0–7.0: cada fonte nova registra suas tabelas e calcula `liberado_em` pela `regras.liberacao`; datas sem hora precisam mapear as datas únicas pelo escalar (não há `expr_` geral).
+- Regravar `data/parquet` do COTAHIST depois de mudar a normalização: `uv run python data/logs/carga_cotahist_task2.py "$PWD/data" 2010-01-01 <hoje>` (~80 s; segura o lock do manifesto).
 - Para 9.0: `carregar_cotahist` refaz todos os anos a cada chamada; o diário do dia dá 404 até ~21h45 e vira linha `falha`.

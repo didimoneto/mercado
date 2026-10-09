@@ -1,5 +1,5 @@
 ---
-status: pending
+status: completed
 title: "Tarefa 3.0: Regras de liberação, tabelas Parquet e API BaseEm(D) com teste anti-lookahead"
 type: data
 complexity: high
@@ -27,14 +27,14 @@ Construir o contrato central da base: toda linha tem `publicado_em`, `liberado_e
 
 ## Subtarefas
 
-- [ ] 3.1 Testes de `liberacao` caso a caso (cada linha da tabela da techspec, sexta→segunda, véspera de feriado) e implementação
-- [ ] 3.2 Schemas e registro de tabelas com testes de validação de schema
-- [ ] 3.3 Escritor/leitor Parquet particionado e idempotente com testes (hash igual em duas escritas)
-- [ ] 3.4 `BaseEm` (views filtradas, versão vigente, `BaseNaoApta`) com testes usando tabelas sintéticas, incluindo uma tabela versionada com v1/v2
-- [ ] 3.5 **Teste de propriedade (hypothesis)**: para D aleatório em cada Split, toda tabela registrada tem `max(liberado_em) <= D` via `BaseEm(D)`; esse teste deve varrer automaticamente toda tabela adicionada ao registro no futuro
-- [ ] 3.6 Adaptar a fonte COTAHIST aos schemas canônicos
-- [ ] 3.7 Subcomando `consultar`
-- [ ] 3.8 Rodar todos os testes
+- [x] 3.1 Testes de `liberacao` caso a caso (cada linha da tabela da techspec, sexta→segunda, véspera de feriado) e implementação
+- [x] 3.2 Schemas e registro de tabelas com testes de validação de schema
+- [x] 3.3 Escritor/leitor Parquet particionado e idempotente com testes (hash igual em duas escritas)
+- [x] 3.4 `BaseEm` (views filtradas, versão vigente, `BaseNaoApta`) com testes usando tabelas sintéticas, incluindo uma tabela versionada com v1/v2
+- [x] 3.5 **Teste de propriedade (hypothesis)**: para D aleatório em cada Split, toda tabela registrada tem `max(liberado_em) <= D` via `BaseEm(D)`; esse teste deve varrer automaticamente toda tabela adicionada ao registro no futuro
+- [x] 3.6 Adaptar a fonte COTAHIST aos schemas canônicos
+- [x] 3.7 Subcomando `consultar`
+- [x] 3.8 Rodar todos os testes
 
 ## Detalhes de Implementação
 
@@ -49,8 +49,8 @@ Ver techspec: "Interfaces Principais" (`BaseEm`, `liberado_em`), "Modelos de Dad
 
 ## Testes da Tarefa
 
-- [ ] Testes de unidade: liberação, schemas, escrita idempotente, seleção de versão, BaseNaoApta
-- [ ] Testes de integração: COTAHIST de fixture → Parquet canônico → `BaseEm(D).precos()`/`opcoes()`; teste de propriedade anti-lookahead
+- [x] Testes de unidade: liberação, schemas, escrita idempotente, seleção de versão, BaseNaoApta
+- [x] Testes de integração: COTAHIST de fixture → Parquet canônico → `BaseEm(D).precos()`/`opcoes()`; teste de propriedade anti-lookahead
 
 <critical>SEMPRE CRIE E EXECUTE OS TESTES DA TAREFA ANTES DE CONSIDERÁ-LA FINALIZADA</critical>
 

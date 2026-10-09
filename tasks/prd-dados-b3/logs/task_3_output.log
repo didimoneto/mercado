@@ -1,0 +1,28 @@
+# Log da Tarefa 3.0 - Regras de liberação, tabelas Parquet e API BaseEm(D) com teste anti-lookahead
+Data: 2026-10-09T23:34:00Z
+Status: completed
+
+## Resumo da Execucao
+- Etapa 0: nenhum conflito PRD/TechSpec/ADRs; dependência 2.0 completed. Etapa 3: sem git; baseline 257 passed.
+- regras/liberacao.py com cada linha da tabela "Cálculo de liberado_em" (fechamento 17h; sem hora -> próximo pregão após).
+- tabelas/schemas.py (colunas comuns, PREGOES/PRECOS/OPCOES, validar_schema) e tabelas/registro.py (Tabela, Versionamento, REGISTRO).
+- escrita.escrever_tabelas guiada pelo registro (schema canônico validado antes de gravar).
+- pit/base_em.py: BaseEm(D) com DuckDB em memória travado e pyarrow datasets filtrados por liberado_em <= D; versão vigente por documento; <tabela>_versoes; BaseNaoApta via qualidade/estado.py.
+- COTAHIST migrado (publicado/liberado = pregão, qualidade original, fonte cotahist, carga_id do bruto via ResultadoDownload.carga_id).
+- CLI mercado dados consultar --em D [--permitir-nao-apta] [--csv] [--linhas N].
+- Teste de propriedade hypothesis por Split (treino/validação/teste/paper) gerando dados do schema de toda tabela registrada + tabela versionada de teste; testes do teste (sem filtro / menor versão são acusados).
+- Base real regravada no schema canônico (17 anos, erros {}); segunda carga com outro carga_id gerou os 51 Parquets idênticos (sha256).
+- Etapa 7 (review) pulada por instrução do orquestrador.
+
+## Arquivos Modificados
+- Novos: src/mercado/regras/liberacao.py, src/mercado/tabelas/{schemas,registro}.py, src/mercado/pit/{__init__,base_em}.py, src/mercado/qualidade/{__init__,estado}.py, tests/unit/regras/test_liberacao.py, tests/unit/tabelas/test_registro.py, tests/unit/pit/test_base_em.py, tests/unit/qualidade/test_estado.py, tests/integracao/test_anti_lookahead.py, tasks/prd-dados-b3/3_task_verification.md, tasks/prd-dados-b3/memory/task_3.md
+- Alterados: src/mercado/{cli,config}.py, src/mercado/tabelas/{__init__,escrita}.py, src/mercado/fontes/cotahist.py, src/mercado/raw/armazem.py, src/mercado/regras/__init__.py, pyproject.toml, tests/unit/{test_cli.py,tabelas/test_escrita.py,fontes/test_cotahist.py,raw/test_armazem.py}, tests/integracao/test_cotahist_zip_para_parquet.py, tasks/prd-dados-b3/{techspec.md,3_task.md,tasks.md,memory/MEMORY.md}
+
+## Testes Executados
+- uv run pytest -q: 383 passed, 1 deselected (107.94 s), exit 0
+- uv run pytest -m rede -q: 1 passed
+- uv run ruff check / ruff format --check: limpos; uv run mypy: sem erros (25 arquivos)
+
+## Erros Encontrados
+- monkeypatch em pyarrow.Dataset.filter impossível (tipo imutável) -> costura _liberadas_ate no módulo.
+- Contagem de pregões esperada errada no teste (145 -> 146).

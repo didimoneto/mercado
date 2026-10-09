@@ -23,20 +23,27 @@ from mercado.raw.http import Http
 from mercado.regras.calendario import carregar_feriados
 from mercado.regras.classes import carregar_etfs
 from mercado.regras.lote import TIPO_PRECO
+from mercado.tabelas.registro import REGISTRO
+from mercado.tabelas.schemas import validar_schema
 
 FIXTURES = Path(__file__).parents[2] / "fixtures" / "cotahist"
 ETFS = carregar_etfs()
 Montar = Callable[..., tuple[CotahistFonte, list[str]]]
 
 
+def _registros(nome: str, carga_id: str = "c0") -> pl.DataFrame:
+    """Registros 01 de uma fixture com o `carga_id` do bruto, como `CotahistFonte` monta."""
+    return ler_cotahist(FIXTURES / nome).registros.with_columns(carga_id=pl.lit(carga_id))
+
+
 @pytest.fixture(scope="module")
 def anual() -> dict[str, pl.DataFrame]:
-    return normalizar_registros(ler_cotahist(FIXTURES / "COTAHIST_A2024.TXT").registros, ETFS)
+    return normalizar_registros(_registros("COTAHIST_A2024.TXT"), ETFS)
 
 
 @pytest.fixture(scope="module")
 def diario_registros() -> pl.DataFrame:
-    return ler_cotahist(FIXTURES / "COTAHIST_D08102026.TXT").registros
+    return _registros("COTAHIST_D08102026.TXT")
 
 
 @pytest.fixture(scope="module")
@@ -158,7 +165,7 @@ def test_classes_da_fixture_diaria(diario: dict[str, pl.DataFrame]) -> None:
 
 
 def test_fracionario_herda_o_codbdi_do_lote_pelo_isin() -> None:
-    registros = ler_cotahist(FIXTURES / "COTAHIST_D08102026.TXT").registros
+    registros = _registros("COTAHIST_D08102026.TXT")
     hglg = registros.filter(pl.col("codneg") == "HGLG11").with_columns(
         codneg=pl.lit("HGLG11F"), tpmerc=pl.lit("020"), codbdi=pl.lit("96")
     )
@@ -266,6 +273,33 @@ def test_fatcot_fora_dos_lotes_aceitos_e_recusado(diario_registros: pl.DataFrame
     )
     with pytest.raises(ErroLayout, match="FATCOT 3"):
         normalizar_registros(ruim, ETFS)
+
+
+@pytest.mark.parametrize("fixture", ["anual", "diario"])
+def test_tabelas_no_schema_canonico_liberadas_no_proprio_pregao(fixture: str, request: pytest.FixtureRequest) -> None:
+    tabelas: dict[str, pl.DataFrame] = request.getfixturevalue(fixture)
+    assert set(tabelas) == {"pregoes", "precos", "opcoes"}
+    for nome, df in tabelas.items():
+        validar_schema(df, nome, REGISTRO[nome].schema)
+        assert df.height > 0
+        assert (df["publicado_em"] == df["data"]).all()
+        assert (df["liberado_em"] == df["data"]).all()
+        assert df["qualidade"].unique().to_list() == ["original"]
+        assert df["fonte"].unique().to_list() == ["cotahist"]
+        assert df["carga_id"].unique().to_list() == ["c0"]
+
+
+def test_carga_id_de_cada_linha_e_o_do_bruto_de_origem(diario_registros: pl.DataFrame) -> None:
+    outro_dia = diario_registros.with_columns(data=pl.lit(date(2026, 10, 7)), carga_id=pl.lit("c9"))
+    tabelas = normalizar_registros(pl.concat([outro_dia, diario_registros]), ETFS)
+    for nome, df in tabelas.items():
+        por_data = dict(df.select("data", "carga_id").unique().iter_rows())
+        assert por_data == {date(2026, 10, 7): "c9", date(2026, 10, 8): "c0"}, nome
+
+
+def test_registros_sem_carga_id_sao_recusados(diario_registros: pl.DataFrame) -> None:
+    with pytest.raises(ValueError, match="carga_id"):
+        normalizar_registros(diario_registros.drop("carga_id"), ETFS)
 
 
 # --- integração com o armazém (transporte falso) ----------------------------------------------

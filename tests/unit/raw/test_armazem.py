@@ -99,8 +99,20 @@ def test_idempotencia_sobrevive_a_nova_carga(montar, tmp_path):
     armazem.obter("b3", URL)
     armazem.fechar()
     novo, servidor, _ = montar({URL: [httpx.Response(200, content=b"x")]}, carga_id="c2")
-    assert not novo.obter("b3", URL).baixado_agora
+    resultado = novo.obter("b3", URL)
+    assert not resultado.baixado_agora
     assert servidor.pedidos == []
+    # O resultado guarda a carga que baixou o bruto, não a atual (linhas normalizadas determinísticas).
+    assert resultado.carga_id == "c1"
+    conferido = novo.ok_conferido("b3", URL)
+    assert conferido is not None and conferido.carga_id == "c1"
+
+
+def test_carga_id_do_resultado_e_a_carga_que_gravou_a_linha(montar):
+    armazem, _, _ = montar({URL: [httpx.Response(200, content=b"x")], URL + "?2": [httpx.Response(404)]})
+    assert armazem.obter("b3", URL).carga_id == "c1"
+    assert armazem.obter("b3", URL + "?2", "outro.csv").carga_id == "c1"  # falha também
+    assert [linha.carga_id for linha in armazem.manifesto()] == ["c1", "c1"]
 
 
 def test_arquivo_corrompido_ou_apagado_e_baixado_de_novo(montar):

@@ -1,12 +1,16 @@
 import logging
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime
 
+import polars as pl
 import pytest
 from typer.testing import CliRunner
 
 from mercado.carga import log_da_carga, novo_carga_id
 from mercado.cli import app
 from mercado.config import carregar_config
+from mercado.qualidade.estado import Estado, gravar_estado
+from mercado.tabelas.escrita import escrever_tabelas
+from mercado.tabelas.schemas import TIPO_QUALIDADE
 
 runner = CliRunner()
 
@@ -37,7 +41,6 @@ def test_dados_help_lista_os_subcomandos():
         ["dados", "carregar", "--desde", "2015-01-01", "--fontes", "cotahist"],
         ["dados", "atualizar"],
         ["dados", "qualidade"],
-        ["dados", "consultar", "--em", "2020-01-02", "SELECT 1"],
     ],
 )
 def test_subcomandos_vazios_avisam_e_saem_com_erro(args):
@@ -82,3 +85,77 @@ def test_log_da_carga_grava_debug_do_pacote_e_remove_o_handler(tmp_path):
     assert caminho == tmp_path / "logs" / "c1.log"
     assert "requisicao X" in texto
     assert "nao deve entrar" not in texto and "depois do fim" not in texto
+
+
+# --- consultar ---------------------------------------------------------------------------------
+
+
+def _pregoes(dados_temporarios, apta: bool | None = True) -> None:
+    datas = [date(2020, 1, 2), date(2020, 1, 3), date(2020, 1, 6)]
+    df = pl.DataFrame({"data": datas}).with_columns(
+        publicado_em=pl.col("data"),
+        liberado_em=pl.col("data"),
+        qualidade=pl.lit("original", dtype=TIPO_QUALIDADE),
+        fonte=pl.lit("cotahist"),
+        carga_id=pl.lit("c1"),
+    )
+    cfg = carregar_config(data_dir=dados_temporarios)
+    escrever_tabelas({"pregoes": df}, cfg.parquet_dir)
+    if apta is not None:
+        gravar_estado(
+            cfg, Estado(apta=apta, carga_id="c1", ultima_carga=datetime(2020, 1, 7, tzinfo=UTC), ultimo_pregao=None)
+        )
+
+
+def test_consultar_mostra_so_o_liberado_ate_d(dados_temporarios):
+    _pregoes(dados_temporarios)
+    r = runner.invoke(
+        app, ["dados", "consultar", "--em", "2020-01-03", "SELECT count(*) AS n, max(data) AS m FROM pregoes"]
+    )
+    assert r.exit_code == 0, r.output
+    assert "2020-01-03" in r.output and "2020-01-06" not in r.output
+    assert "│ 2 " in r.output
+
+
+def test_consultar_em_csv(dados_temporarios):
+    _pregoes(dados_temporarios)
+    r = runner.invoke(
+        app, ["dados", "consultar", "--em", "2020-01-03", "--csv", "SELECT data FROM pregoes ORDER BY data"]
+    )
+    assert r.exit_code == 0, r.output
+    assert r.stdout.splitlines() == ["data", "2020-01-02", "2020-01-03"]
+
+
+def test_consultar_recusa_base_nao_apta_com_codigo_2(dados_temporarios):
+    _pregoes(dados_temporarios, apta=False)
+    r = runner.invoke(app, ["dados", "consultar", "--em", "2020-01-03", "SELECT 1"])
+    assert r.exit_code == 2
+    assert "não apta" in r.output
+
+
+def test_consultar_sem_estado_aceita_permitir_nao_apta(dados_temporarios):
+    _pregoes(dados_temporarios, apta=None)
+    assert runner.invoke(app, ["dados", "consultar", "--em", "2020-01-03", "SELECT 1"]).exit_code == 2
+    r = runner.invoke(
+        app, ["dados", "consultar", "--em", "2020-01-03", "--permitir-nao-apta", "SELECT count(*) AS n FROM pregoes"]
+    )
+    assert r.exit_code == 0, r.output
+    assert "não apta" in r.output  # aviso no stderr
+    assert "estado.json não existe" in r.output  # com o motivo, não um aviso genérico
+    assert "│ 2 " in r.output
+
+
+def test_consultar_com_estado_invalido_mostra_o_motivo(dados_temporarios):
+    _pregoes(dados_temporarios, apta=None)
+    carregar_config(data_dir=dados_temporarios).estado_path.write_text("{}")
+    r = runner.invoke(app, ["dados", "consultar", "--em", "2020-01-03", "--permitir-nao-apta", "SELECT 1 AS um"])
+    assert r.exit_code == 0, r.output
+    assert "inválido" in r.output
+
+
+@pytest.mark.parametrize("sql", ["SELECT * FROM nao_existe", "SELECT * FROM read_parquet('/etc/hostname')"])
+def test_consultar_sql_invalido_sai_com_erro(dados_temporarios, sql):
+    _pregoes(dados_temporarios)
+    r = runner.invoke(app, ["dados", "consultar", "--em", "2020-01-03", sql])
+    assert r.exit_code == 1
+    assert "erro" in r.output.lower()

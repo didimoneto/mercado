@@ -1,18 +1,24 @@
-"""Linha de comando `mercado`. Nesta fase o grupo `dados` só tem a casca dos subcomandos.
+"""Linha de comando `mercado`. No grupo `dados`, `consultar` funciona; os demais ainda são cascas.
 
 Códigos de saída (techspec): 0 = base apta, 2 = base não apta (ou uso inválido), 1 = erro.
+`consultar --permitir-nao-apta` sai com 0 mesmo numa base não apta (só para exploração).
 """
 
 from __future__ import annotations
 
 import logging
+import sys
 from datetime import UTC, datetime
 from typing import Annotated
 
+import duckdb
+import polars as pl
 import typer
 
 from mercado.carga import log_da_carga, novo_carga_id
 from mercado.config import carregar_config
+from mercado.pit.base_em import BaseEm, BaseNaoApta
+from mercado.tabelas.schemas import SchemaInvalido
 
 log = logging.getLogger(__name__)
 
@@ -74,6 +80,37 @@ def qualidade() -> None:
 def consultar(
     sql: Annotated[str, typer.Argument(help="Consulta SQL sobre as views ponto-no-tempo.")],
     em: Annotated[datetime, typer.Option(formats=_FORMATO_DATA, help="Data de decisão D (AAAA-MM-DD).")],
+    permitir_nao_apta: Annotated[
+        bool,
+        typer.Option(
+            help=(
+                "Consulta mesmo uma base não apta ou sem estado (só para exploração; a saída é 0 "
+                "mesmo com a base não apta, e o aviso vai só para o stderr)."
+            )
+        ),
+    ] = False,
+    csv: Annotated[bool, typer.Option(help="Escreve o resultado inteiro em CSV no stdout.")] = False,
+    linhas: Annotated[int, typer.Option(min=1, help="Linhas mostradas na tabela (sem --csv).")] = 50,
 ) -> None:
-    """Roda SQL sobre a base como era conhecida no fechamento de D (atalho para BaseEm(D).sql)."""
-    raise _nao_implementado("consultar", "Tarefa 3.0")
+    """Roda SQL sobre a base como era conhecida no fechamento de D (atalho para BaseEm(D).sql).
+
+    Saída 0 = ok, 2 = base não apta (sem --permitir-nao-apta), 1 = erro na consulta ou na base. Com
+    --permitir-nao-apta a saída é 0 mesmo numa base não apta (a opção é só para exploração; o aviso
+    vai para o stderr), então um script não deve usar a opção para testar se a base está apta.
+    """
+    try:
+        with BaseEm(em.date(), cfg=carregar_config(), permitir_nao_apta=permitir_nao_apta) as base:
+            if base.motivo_nao_apta is not None:
+                typer.echo(f"aviso: {base.motivo_nao_apta}; resultado só para exploração", err=True)
+            resultado = base.sql(sql)
+    except BaseNaoApta as erro:
+        typer.echo(f"{erro} (use --permitir-nao-apta para explorar mesmo assim)", err=True)
+        raise typer.Exit(code=2) from erro
+    except (duckdb.Error, SchemaInvalido) as erro:
+        typer.echo(f"erro: {erro}", err=True)
+        raise typer.Exit(code=1) from erro
+    if csv:
+        resultado.write_csv(sys.stdout)
+        return
+    with pl.Config(tbl_rows=linhas, tbl_cols=-1, fmt_str_lengths=80, tbl_width_chars=200):
+        typer.echo(str(resultado))

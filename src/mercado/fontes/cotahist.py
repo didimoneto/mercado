@@ -23,8 +23,10 @@ Tabelas (preços por unidade em `Decimal(20, 10)`, FATCOT aplicado por `mercado.
 Regras de mercado (classe, fracionário, opções, lote) ficam em `mercado.regras`; aqui só a mecânica:
 leitura, precedência, deduplicação e os vínculos ponto-no-tempo por ISIN (`join_asof` backward).
 
-A Tarefa 3.0 acrescenta as colunas comuns (`publicado_em`, `liberado_em`, `qualidade`, `fonte`,
-`carga_id`) aos schemas canônicos.
+As três tabelas saem no schema canônico (`mercado.tabelas.schemas`), com as colunas comuns:
+`publicado_em` = `liberado_em` = o pregão (`mercado.regras.liberacao.expr_liberado_no_pregao`),
+`qualidade` = `original`, `fonte` = `cotahist` e `carga_id` = a carga que baixou o bruto de origem
+(`ResultadoDownload.carga_id`; mesmo bruto -> mesmo Parquet em qualquer carga).
 """
 
 from __future__ import annotations
@@ -46,9 +48,12 @@ from mercado.raw.armazem import Armazem, ResultadoDownload
 from mercado.raw.extracao import ZipRecusado
 from mercado.regras.calendario import Calendario, Feriados
 from mercado.regras.classes import TPMERC_LOTE, TPMERC_VISTA, expr_classe, expr_codbdi_referencia
+from mercado.regras.liberacao import expr_liberado_no_pregao
 from mercado.regras.lote import FATCOT_VALIDOS, expr_preco_por_unidade
 from mercado.regras.opcoes import expr_eh_opcao_de_acao, expr_estilo, expr_tipo
 from mercado.tabelas.escrita import ParticaoInvalida, anos_gravados, caminho_particao, escrever_tabelas
+from mercado.tabelas.registro import REGISTRO
+from mercado.tabelas.schemas import TIPO_QUALIDADE, TIPO_VOLUME, SchemaInvalido
 
 if TYPE_CHECKING:
     from mercado.fontes import Fonte
@@ -59,12 +64,10 @@ FONTE = "cotahist"
 URL_BASE = "https://bvmf.bmfbovespa.com.br/InstDados/SerHist/"
 INICIO_PADRAO = date(2010, 1, 1)
 
-CHAVES: dict[str, list[str]] = {"pregoes": ["data"], "precos": ["data", "ticker"], "opcoes": ["data", "ticker"]}
 
 _NOME_ARQUIVO = re.compile(r"^COTAHIST_(?:A(\d{4})|M(\d{2})(\d{4})|D(\d{2})(\d{2})(\d{4}))\.(?:ZIP|TXT)$", re.I)
 _PRECOS = {"abertura": "preabe", "maxima": "premax", "minima": "premin", "medio": "premed", "fechamento": "preult"}
 _OFERTAS = {"oferta_compra": "preofc", "oferta_venda": "preofv"}
-_TIPO_VOLUME = pl.Decimal(18, 2)
 
 TipoArquivo = Literal["A", "M", "D"]
 
@@ -167,12 +170,15 @@ def selecionar_por_precedencia(arquivos: list[ArquivoB3]) -> list[ArquivoB3]:
 def normalizar_registros(
     registros: pl.DataFrame, etfs: frozenset[str], *, mapa_isin_anterior: pl.DataFrame | None = None
 ) -> dict[str, pl.DataFrame]:
-    """Registros 01 crus (`ler_cotahist`) -> `pregoes`, `precos` e `opcoes`.
+    """Registros 01 crus (`ler_cotahist`) + coluna `carga_id` do bruto -> `pregoes`, `precos` e `opcoes`.
 
     `mapa_isin_anterior` (colunas `isin`, `data`, `ticker`) traz o último ticker à vista de cada ISIN
     em anos já carregados, para resolver o objeto de opções cujo ativo não negociou no lote em curso.
     """
-    pregoes = registros.select(pl.col("data").unique().sort())
+    if "carga_id" not in registros.columns:
+        raise ValueError("cotahist: os registros precisam da coluna carga_id (a carga que baixou o bruto)")
+    # Depois da precedência cada pregão vem de um único bruto, então (data, carga_id) é único por data.
+    pregoes = registros.select("data", "carga_id").unique().sort("data").select("data", *_comuns())
     # Outros mercados (termo 030, por exemplo) repetem o código no pregão com prazos diferentes; só os
     # mercados usados aqui precisam de um registro por (pregão, ticker).
     vista = _sem_registros_repetidos(registros.filter(pl.col("tpmerc").is_in(list(TPMERC_VISTA))))
@@ -184,6 +190,17 @@ def normalizar_registros(
         "precos": precos,
         "opcoes": _opcoes(opcoes, _mapa_isin(precos, mapa_isin_anterior)),
     }
+
+
+def _comuns() -> list[pl.Expr]:
+    """Colunas comuns do schema canônico: publicado e liberado no próprio pregão (techspec)."""
+    return [
+        pl.col("data").alias("publicado_em"),
+        expr_liberado_no_pregao(pl.col("data")).alias("liberado_em"),
+        pl.lit("original", dtype=TIPO_QUALIDADE).alias("qualidade"),
+        pl.lit(FONTE).alias("fonte"),
+        pl.col("carga_id"),
+    ]
 
 
 def _sem_registros_repetidos(registros: pl.DataFrame) -> pl.DataFrame:
@@ -240,7 +257,7 @@ def _valores(fatcot: pl.Expr) -> list[pl.Expr]:
     colunas += [
         pl.col("totneg").alias("negocios"),
         pl.col("quatot").alias("quantidade"),
-        (pl.col("voltot").cast(pl.Decimal(38, 2)) / 100).cast(_TIPO_VOLUME).alias("vol_financeiro"),
+        (pl.col("voltot").cast(pl.Decimal(38, 2)) / 100).cast(TIPO_VOLUME).alias("vol_financeiro"),
         pl.col("fatcot").cast(pl.Int32),
     ]
     return colunas
@@ -282,7 +299,8 @@ def _precos(vista: pl.DataFrame, etfs: frozenset[str]) -> pl.DataFrame:
         "nomres",
         pl.col("codisi").alias("isin"),
         *_valores(pl.col("fatcot")),
-    ).sort(CHAVES["precos"])
+        *_comuns(),
+    ).sort(REGISTRO["precos"].chave)
 
 
 def _lote_padrao(precos: pl.DataFrame) -> pl.DataFrame:
@@ -318,8 +336,9 @@ def _opcoes(opcoes: pl.DataFrame, mapa: pl.DataFrame) -> pl.DataFrame:
             "especi",
             "nomres",
             *_valores(pl.col("fatcot")),
+            *_comuns(),
         )
-        .sort(CHAVES["opcoes"])
+        .sort(REGISTRO["opcoes"].chave)
     )
 
 
@@ -407,7 +426,7 @@ class CotahistFonte:
             txts = [p for p in extraidos if p.suffix.upper() == ".TXT"]
             if len(extraidos) != 1 or len(txts) != 1:
                 raise ErroLayout(f"{arquivo.nome}: esperado um único TXT no ZIP, veio {[p.name for p in extraidos]}")
-            registros = ler_cotahist(txts[0]).registros
+            registros = ler_cotahist(txts[0]).registros.with_columns(carga_id=pl.lit(bruto.carga_id))
         finally:
             self._armazem.descartar_extracao(bruto)
         fora = registros.filter(~arquivo.cobre(pl.col("data")))
@@ -432,9 +451,10 @@ def carregar_cotahist(fonte: CotahistFonte, raiz_parquet: Path, ate: date) -> Re
 
     As três tabelas de um ano são validadas juntas e só então gravadas (`escrever_tabelas`). Um ano
     cujo bruto não passa no layout, cujo ZIP é recusado ou cujas linhas não viram partições válidas
-    (chave duplicada, por exemplo) não é regravado em nenhuma das três tabelas: o erro vai para
-    `ResumoCotahist.erros`, as partições já gravadas continuam intactas e a carga segue para o ano
-    seguinte.
+    (chave duplicada ou schema fora do canônico, por exemplo) não é regravado em nenhuma das três
+    tabelas: o erro vai para `ResumoCotahist.erros`, as partições já gravadas continuam intactas e a
+    carga segue para o ano seguinte. Uma tabela fora do registro (`KeyError`) é erro de código e
+    interrompe a carga.
     """
     resumo = ResumoCotahist()
     for item in fonte.pendentes(ate):
@@ -459,8 +479,8 @@ def carregar_cotahist(fonte: CotahistFonte, raiz_parquet: Path, ate: date) -> Re
         if ano in por_ano:
             try:
                 tabelas = fonte.normalizar(por_ano[ano], mapa_isin_anterior=mapa)
-                escrever_tabelas(tabelas, raiz_parquet, chaves=CHAVES, coluna_data="data", anos=[ano])
-            except (ErroLayout, ZipRecusado, ParticaoInvalida) as erro:
+                escrever_tabelas(tabelas, raiz_parquet, anos=[ano])
+            except (ErroLayout, ZipRecusado, ParticaoInvalida, SchemaInvalido) as erro:
                 log.error("cotahist %d não regravado: %s", ano, erro)
                 resumo.erros[ano] = str(erro)
             else:

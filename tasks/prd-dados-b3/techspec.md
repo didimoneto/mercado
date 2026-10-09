@@ -58,7 +58,9 @@ def liberado_em(publicado_em: date, hora: time | None, cal: Calendario) -> date:
 
 ```python
 class BaseEm:
-    def __init__(self, d: date, *, permitir_nao_apta: bool = False): ...  # BaseNaoApta se estado.apta=False
+    def __init__(self, d: date, *, permitir_nao_apta: bool = False,
+                 cfg: Config | None = None, registro: Registro = REGISTRO): ...
+        # BaseNaoApta se estado.apta=False, sem estado.json ou estado inválido; registro= só para testes
     def precos(self, tickers=None, desde=None, ajustado=False) -> pl.DataFrame: ...
     def opcoes(self, objeto: str, com_gregas=True) -> pl.DataFrame: ...
     def proventos(self, tickers=None) -> pl.DataFrame: ...
@@ -67,14 +69,14 @@ class BaseEm:
     def eventos(self, desde: date) -> pl.DataFrame: ...
     def macro(self, series: list[str]) -> pl.DataFrame: ...
     def universo(self) -> pl.DataFrame: ...
-    def sql(self, consulta: str) -> pl.DataFrame: ...  # roda sobre views já filtradas por D
+    def sql(self, consulta: str, parametros=None) -> pl.DataFrame: ...  # só as relações já filtradas por D
 ```
 
-`BaseEm.sql` cria, numa conexão DuckDB efêmera, views `<tabela>` = `SELECT … FROM parquet WHERE liberado_em <= $D`. Para tabelas versionadas, a view escolhe a versão mais recente com `liberado_em <= $D` (`QUALIFY row_number() OVER (PARTITION BY chave ORDER BY versao DESC) = 1`). Nenhuma view sem filtro é exposta pela classe. SQL direto em `mercado.duckdb` fica só para exploração manual.
+`BaseEm` registra, numa conexão DuckDB efêmera em memória, cada tabela de `tabelas/registro.py` como um `pyarrow.dataset` já filtrado por `liberado_em <= D` (o DuckDB nunca recebe o caminho dos Parquets). Para tabelas versionadas, a relação `<tabela>` é uma view com a maior versão liberada de cada **documento** (`QUALIFY versao = max(versao) OVER (PARTITION BY documento)`, a versão inteira, nunca conta a conta), e `<tabela>_versoes` traz todas as versões liberadas até D. A conexão nasce com `enable_external_access=false`, `python_enable_replacements=false` e `lock_configuration=true`: `sql()` não lê arquivos (`read_parquet`, `ATTACH`, `COPY`) nem reabre o acesso. Nenhuma relação sem filtro é exposta pela classe, e `BaseEm` não abre `data/mercado.duckdb` (sem disputa com o lock de escrita do armazém). Métodos cujas tabelas ainda não existem levantam `NotImplementedError` com a tarefa que os entrega (`precos(ajustado=True)` → 4.0, `opcoes(com_gregas=True)` → 7.0). SQL direto em `mercado.duckdb` fica só para exploração manual.
 
 ### Modelos de Dados
 
-Colunas comuns a toda tabela normalizada: `publicado_em DATE`, `liberado_em DATE`, `qualidade ENUM('original','revisado','aproximado')`, `fonte VARCHAR`, `carga_id VARCHAR`.
+Colunas comuns a toda tabela normalizada: `publicado_em DATE`, `liberado_em DATE`, `qualidade ENUM('original','revisado','aproximado')`, `fonte VARCHAR`, `carga_id VARCHAR`. `carga_id` é a carga que baixou o bruto de origem (linha do manifesto), não a carga que normalizou: o mesmo bruto gera o mesmo Parquet em qualquer carga. Schemas em `tabelas/schemas.py`; chave, coluna de partição (`ano=AAAA`) e versionamento (`coluna`, `documento`) em `tabelas/registro.py`.
 
 | Tabela | Chave | Colunas principais | Origem |
 |---|---|---|---|

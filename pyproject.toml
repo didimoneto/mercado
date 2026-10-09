@@ -62,3 +62,8 @@ python_version = "3.12"
 files = ["src"]
 strict = true
 plugins = ["pydantic.mypy"]
+
+[[tool.mypy.overrides]]
+# pyarrow não publica tipos (usado só em `mercado.pit.base_em`, para os datasets filtrados).
+module = ["pyarrow", "pyarrow.*"]
+ignore_missing_imports = true

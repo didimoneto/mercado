@@ -74,13 +74,17 @@ class ResultadoDownload:
     """Resultado de `Armazem.obter`.
 
     `baixado_agora` é True só quando o arquivo foi baixado e gravado nesta chamada; é False quando o
-    bruto já estava no armazém e quando o download falhou.
+    bruto já estava no armazém e quando o download falhou. `carga_id` é a carga que gravou a linha do
+    manifesto deste resultado: num bruto que já estava no armazém, a carga que o baixou (não a atual).
+    É o `carga_id` das linhas normalizadas a partir do bruto, o que deixa a normalização determinística
+    (mesmo bruto -> mesmo Parquet em qualquer carga) e liga cada linha ao manifesto.
     """
 
     fonte: str
     url: str
     caminho: Path
     status: Status
+    carga_id: str
     sha256: str | None = None
     bytes: int | None = None
     erro: str | None = None
@@ -183,18 +187,22 @@ class Armazem:
         if existente is not None:
             if self._vale_no_disco(existente):
                 log.debug("já no armazém: %s", relativo)
-                return ResultadoDownload(fonte, url, caminho, "ok", existente.sha256, existente.bytes)
+                return ResultadoDownload(
+                    fonte, url, caminho, "ok", existente.carga_id, existente.sha256, existente.bytes
+                )
             log.warning("bruto ausente ou alterado no disco, baixando de novo: %s", relativo)
 
         try:
             tamanho = self._http.baixar(url, caminho, metodo=metodo, **kwargs_http)
         except ErroHttp as erro:
             log.error("falha ao baixar %s (%s): %s", url, fonte, erro.motivo)
-            resultado = ResultadoDownload(fonte, url, caminho, "falha", erro=str(erro))
+            resultado = ResultadoDownload(fonte, url, caminho, "falha", self._carga_id, erro=str(erro))
             self._registrar(resultado, momento)
             return resultado
 
-        resultado = ResultadoDownload(fonte, url, caminho, "ok", _sha256(caminho), tamanho, baixado_agora=True)
+        resultado = ResultadoDownload(
+            fonte, url, caminho, "ok", self._carga_id, _sha256(caminho), tamanho, baixado_agora=True
+        )
         self._registrar(resultado, momento)
         log.info("baixado %s -> %s (%d bytes)", url, relativo, tamanho)
         return resultado
@@ -235,7 +243,9 @@ class Armazem:
         linha = self._ultimo_ok(url, relativo)
         if linha is None or not self._vale_no_disco(linha):
             return None
-        return ResultadoDownload(fonte, url, self._cfg.raw_dir / relativo, "ok", linha.sha256, linha.bytes)
+        return ResultadoDownload(
+            fonte, url, self._cfg.raw_dir / relativo, "ok", linha.carga_id, linha.sha256, linha.bytes
+        )
 
     def tem_ok(self, fonte: str, url: str, nome: str | None = None) -> bool:
         """Se `obter(fonte, url, nome)` devolveria o bruto sem baixar (ver `ok_conferido`)."""
@@ -329,7 +339,7 @@ class Armazem:
                 resultado.status,
                 resultado.bytes,
                 resultado.erro,
-                self._carga_id,
+                resultado.carga_id,
             ],
         )
         if resultado.ok:

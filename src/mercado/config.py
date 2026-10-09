@@ -83,6 +83,11 @@ class Config(_Imutavel):
         return self.data_dir / "logs"
 
     @property
+    def estado_path(self) -> Path:
+        """Se a base está apta (`mercado.qualidade.estado`), lido por `BaseEm`."""
+        return self.data_dir / "estado.json"
+
+    @property
     def duckdb_path(self) -> Path:
         return self.data_dir / "mercado.duckdb"
 

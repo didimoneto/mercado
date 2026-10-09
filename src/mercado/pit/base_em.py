@@ -1,0 +1,231 @@
+"""`BaseEm(D)`: a base como era conhecida no fechamento do pregão D (ADR 0007, porta única de leitura).
+
+Cada tabela do registro (`mercado.tabelas.registro`) vira, numa conexão DuckDB em memória e efêmera,
+uma relação com só as linhas de `liberado_em <= D`:
+
+- tabela comum: as próprias linhas liberadas até D;
+- tabela versionada: de cada documento, só a maior versão liberada até D (a versão inteira); e
+  `<tabela>_versoes` com todas as versões liberadas até D (auditoria de reapresentações, RF-32).
+
+O filtro é aplicado antes de o DuckDB ver os dados: cada relação é um `pyarrow.dataset` já filtrado
+por `liberado_em <= D` (o pyarrow lê os Parquets; o DuckDB nunca recebe o caminho). A conexão nasce sem
+acesso a arquivos, sem varredura de variáveis Python e com a configuração travada, então `sql()` só
+alcança essas relações: `read_parquet`, `ATTACH`, `COPY`, `INSTALL` e `SET` que reabririam o acesso
+levantam erro. A base nunca abre `data/mercado.duckdb` (o manifesto do armazém), então ler não disputa
+o lock de escrita de uma carga em andamento.
+
+Toda partição é conferida contra o schema canônico ao abrir (`SchemaInvalido` se divergir), e a base
+precisa estar apta (`data/estado.json`); senão `BaseNaoApta`, a menos de `permitir_nao_apta=True` (aí o
+motivo vai para o log e fica em `BaseEm.motivo_nao_apta`).
+"""
+
+from __future__ import annotations
+
+import logging
+from collections.abc import Mapping, Sequence
+from datetime import date, datetime
+from pathlib import Path
+from types import TracebackType
+from typing import Any
+
+import duckdb
+import polars as pl
+import pyarrow as pa
+import pyarrow.dataset as ds
+
+from mercado.config import Config, carregar_config
+from mercado.qualidade.estado import Estado, EstadoInvalido, ler_estado
+from mercado.tabelas.escrita import anos_gravados, caminho_particao
+from mercado.tabelas.registro import REGISTRO, SUFIXO_VERSOES, Registro, Tabela
+from mercado.tabelas.schemas import SchemaInvalido, diferencas_de_schema
+
+log = logging.getLogger(__name__)
+
+# Conexão sem disco nem variáveis Python, com a configuração travada (nada disso volta por SQL).
+_CONFIG_DUCKDB: dict[str, str | bool | int | float | list[str]] = {
+    "enable_external_access": False,
+    "python_enable_replacements": False,
+    "lock_configuration": True,
+}
+
+
+class BaseNaoApta(RuntimeError):
+    """A base não está apta (ou não tem estado): Rodadas e Paper trading não podem usá-la."""
+
+
+class BaseEm:
+    """Leitura ponto-no-tempo: tudo o que estava liberado no fechamento de `d`, e nada depois.
+
+    Use como context manager (ou chame `fechar()`). `cfg` (padrão: `carregar_config()`) diz onde está
+    a base; `registro` (padrão: o do projeto) existe para os testes montarem tabelas sintéticas.
+    """
+
+    def __init__(
+        self,
+        d: date,
+        *,
+        permitir_nao_apta: bool = False,
+        cfg: Config | None = None,
+        registro: Registro = REGISTRO,
+    ):
+        if not isinstance(d, date) or isinstance(d, datetime):
+            raise TypeError(f"BaseEm(D) recebe uma date (Data de decisão), não {type(d).__name__}")
+        self._cfg = cfg if cfg is not None else carregar_config()
+        self._d = d
+        self._estado, self._motivo_nao_apta = _estado_e_motivo(self._cfg)
+        if self._motivo_nao_apta is not None:
+            if not permitir_nao_apta:
+                raise BaseNaoApta(self._motivo_nao_apta)
+            log.warning("%s (permitir_nao_apta: resultado só para exploração)", self._motivo_nao_apta)
+        self._registro = registro
+        self._con = duckdb.connect(":memory:", config=_CONFIG_DUCKDB)
+        try:
+            for tabela in registro.values():
+                self._expor(tabela)
+        except BaseException:
+            self._con.close()
+            raise
+
+    def __enter__(self) -> BaseEm:
+        return self
+
+    def __exit__(
+        self, tipo: type[BaseException] | None, erro: BaseException | None, rastro: TracebackType | None
+    ) -> None:
+        self.fechar()
+
+    def fechar(self) -> None:
+        self._con.close()
+
+    @property
+    def d(self) -> date:
+        """A Data de decisão: as relações foram filtradas por ela ao abrir, então não muda."""
+        return self._d
+
+    @property
+    def estado(self) -> Estado | None:
+        """O `estado.json` lido ao abrir (None se ausente ou inválido)."""
+        return self._estado
+
+    @property
+    def motivo_nao_apta(self) -> str | None:
+        """Por que a base não está apta (ausente, inválido ou apta=false); None se apta."""
+        return self._motivo_nao_apta
+
+    @property
+    def relacoes(self) -> tuple[str, ...]:
+        """Nomes visíveis em `sql()`, na ordem do registro."""
+        return tuple(nome for tabela in self._registro.values() for nome in tabela.relacoes)
+
+    # --- consulta livre -------------------------------------------------------------------------
+
+    def sql(self, consulta: str, parametros: Sequence[Any] | Mapping[str, Any] | None = None) -> pl.DataFrame:
+        """Roda `consulta` sobre as relações já filtradas por D (`parametros` como no DuckDB: `?` ou `$nome`)."""
+        return self._con.execute(consulta, parametros).pl()
+
+    # --- leitura por tabela ---------------------------------------------------------------------
+
+    def precos(
+        self, tickers: Sequence[str] | None = None, desde: date | None = None, ajustado: bool = False
+    ) -> pl.DataFrame:
+        """Preços brutos (por unidade) até D, ordenados por (data, ticker)."""
+        if ajustado:
+            raise NotImplementedError("preço ajustado por proventos chega na Tarefa 4.0 (dados-b3)")
+        condicoes: list[tuple[str, Any]] = []
+        if tickers is not None:
+            condicoes.append(("list_contains(?::VARCHAR[], ticker)", list(tickers)))
+        if desde is not None:
+            condicoes.append(("data >= ?", desde))
+        return self._linhas("precos", condicoes)
+
+    def opcoes(self, objeto: str, com_gregas: bool = True) -> pl.DataFrame:
+        """Séries de opções sobre `objeto` (ticker à vista) negociadas até D, ordenadas por (data, ticker)."""
+        if com_gregas:
+            raise NotImplementedError("gregas chegam na Tarefa 7.0 (dados-b3); use com_gregas=False")
+        return self._linhas("opcoes", [("objeto_ticker = ?", objeto)])
+
+    def proventos(self, tickers: Sequence[str] | None = None) -> pl.DataFrame:
+        raise NotImplementedError("proventos chegam na Tarefa 4.0 (dados-b3)")
+
+    def demonstracoes(self, cnpj: str) -> pl.DataFrame:
+        raise NotImplementedError("demonstrações chegam na Tarefa 6.0 (dados-b3)")
+
+    def indicadores(self, tickers: Sequence[str] | None = None) -> pl.DataFrame:
+        raise NotImplementedError("indicadores chegam na Tarefa 6.0 (dados-b3)")
+
+    def eventos(self, desde: date) -> pl.DataFrame:
+        raise NotImplementedError("Eventos da CVM chegam na Tarefa 6.0 (dados-b3)")
+
+    def macro(self, series: list[str]) -> pl.DataFrame:
+        raise NotImplementedError("séries macro chegam na Tarefa 5.0 (dados-b3)")
+
+    def universo(self) -> pl.DataFrame:
+        raise NotImplementedError("o Universo chega na Tarefa 7.0 (dados-b3)")
+
+    # --- interno ----------------------------------------------------------------------------------
+
+    def _linhas(self, nome: str, condicoes: list[tuple[str, Any]]) -> pl.DataFrame:
+        """Linhas de `nome` que satisfazem todas as `condicoes` (SQL com `?`, valor), no schema canônico."""
+        tabela = self._registro[nome]
+        onde = " AND ".join(sql for sql, _ in condicoes) or "true"
+        ordem = ", ".join(_identificador(c) for c in tabela.chave)
+        df = self.sql(f"SELECT * FROM {_identificador(nome)} WHERE {onde} ORDER BY {ordem}", [v for _, v in condicoes])
+        return df.cast(tabela.schema)
+
+    def _expor(self, tabela: Tabela) -> None:
+        arquivos = _particoes_conferidas(self._cfg.parquet_dir, tabela)
+        if arquivos:
+            dataset = ds.dataset([str(a) for a in arquivos], format="parquet")
+        else:
+            dataset = ds.dataset([], format="parquet", schema=_schema_arrow(tabela.schema))
+        liberadas = _liberadas_ate(dataset, self.d)
+        if tabela.versionamento is None:
+            self._con.register(tabela.nome, liberadas)
+            return
+        versoes = tabela.nome + SUFIXO_VERSOES
+        self._con.register(versoes, liberadas)
+        coluna = _identificador(tabela.versionamento.coluna)
+        documento = ", ".join(_identificador(c) for c in tabela.versionamento.documento)
+        self._con.execute(
+            f"CREATE VIEW {_identificador(tabela.nome)} AS SELECT * FROM {_identificador(versoes)} "
+            f"QUALIFY {coluna} = max({coluna}) OVER (PARTITION BY {documento})"
+        )
+
+
+def _estado_e_motivo(cfg: Config) -> tuple[Estado | None, str | None]:
+    """O estado da base e, se ela não estiver apta, o motivo (estado ausente, inválido ou apta=false)."""
+    try:
+        estado = ler_estado(cfg)
+    except EstadoInvalido as erro:
+        return None, f"base não apta: {erro}"
+    if estado is None:
+        return None, (
+            f"base não apta: {cfg.estado_path} não existe (a base ainda não passou pelo relatório de qualidade)"
+        )
+    if not estado.apta:
+        return estado, f"base não apta desde a carga {estado.carga_id}: veja o relatório de qualidade dessa carga"
+    return estado, None
+
+
+def _particoes_conferidas(raiz: Path, tabela: Tabela) -> list[Path]:
+    """Partições gravadas da tabela, cada uma conferida contra o schema canônico."""
+    arquivos = [caminho_particao(raiz, tabela.nome, ano) for ano in anos_gravados(raiz, tabela.nome)]
+    for arquivo in arquivos:
+        diferencas = diferencas_de_schema(pl.Schema(pl.read_parquet_schema(arquivo)), tabela.schema)
+        if diferencas:
+            raise SchemaInvalido(f"{arquivo}: fora do schema canônico de {tabela.nome}: {'; '.join(diferencas)}")
+    return arquivos
+
+
+def _liberadas_ate(dataset: ds.Dataset, d: date) -> ds.Dataset:
+    """O filtro anti-lookahead: só as linhas com `liberado_em <= d` (nulo nunca passa)."""
+    return dataset.filter(ds.field("liberado_em") <= pa.scalar(d, pa.date32()))
+
+
+def _schema_arrow(schema: pl.Schema) -> pa.Schema:
+    """Schema Arrow equivalente ao gravado pelo polars (para tabelas ainda sem partições)."""
+    return pl.DataFrame(schema=schema).to_arrow().schema
+
+
+def _identificador(nome: str) -> str:
+    return '"' + nome.replace('"', '""') + '"'

@@ -1,4 +1,4 @@
-"""De ZIPs de fixture servidos por HTTP falso até os Parquets `pregoes`, `precos` e `opcoes`."""
+"""De ZIPs de fixture servidos por HTTP falso até os Parquets `pregoes`, `precos` e `opcoes` e `BaseEm(D)`."""
 
 import hashlib
 import io
@@ -10,15 +10,20 @@ from pathlib import Path
 import httpx
 import polars as pl
 import pytest
+from hypothesis import HealthCheck, given, settings
+from hypothesis import strategies as st
 
 from mercado.config import Config, HttpConfig, carregar_config
 from mercado.fontes.cotahist import ArquivoB3, CotahistFonte, ResumoCotahist, carregar_cotahist
+from mercado.pit.base_em import BaseEm
+from mercado.qualidade.estado import Estado, gravar_estado
 from mercado.raw.armazem import Armazem
 from mercado.raw.http import Http
 from mercado.regras.calendario import carregar_feriados
 from mercado.regras.classes import carregar_etfs
 from mercado.regras.lote import TIPO_PRECO
 from mercado.tabelas.escrita import anos_gravados, caminho_particao
+from mercado.tabelas.registro import REGISTRO
 
 FIXTURES = Path(__file__).parents[1] / "fixtures" / "cotahist"
 ANUAL = ArquivoB3.anual(2024)
@@ -56,14 +61,14 @@ class Carga:
         corpo = self.respostas.get(str(req.url))
         return httpx.Response(200, content=corpo) if corpo is not None else httpx.Response(404)
 
-    def rodar(self) -> ResumoCotahist:
+    def rodar(self, carga_id: str = "c1") -> ResumoCotahist:
         self.pedidos.clear()
         http = Http(
             HttpConfig(tentativas=1, backoff_base_s=0, backoff_max_s=0, intervalo_padrao_s=0),
             transporte=httpx.MockTransport(self._servidor),
             dormir=lambda s: None,
         )
-        with http, Armazem(self.cfg, http, carga_id="c1", agora=self.relogio) as armazem:
+        with http, Armazem(self.cfg, http, carga_id=carga_id, agora=self.relogio) as armazem:
             fonte = CotahistFonte(armazem, feriados=carregar_feriados(), etfs=carregar_etfs(), desde=date(2024, 1, 1))
             return carregar_cotahist(fonte, self.cfg.parquet_dir, ATE)
 
@@ -124,12 +129,25 @@ def test_zip_de_fixture_ate_os_parquets(carga: Carga) -> None:
 
 
 def test_segunda_carga_nao_baixa_de_novo_e_gera_os_mesmos_parquets(carga: Carga) -> None:
-    carga.rodar()
+    carga.rodar("c1")
     antes = _hashes(carga.cfg.parquet_dir)
-    resumo = carga.rodar()
+    resumo = carga.rodar("c2")  # outra carga: as linhas continuam com o carga_id de quem baixou o bruto
     assert resumo.baixados == []
     assert ANUAL.url not in carga.pedidos and DIARIO.url not in carga.pedidos
     assert _hashes(carga.cfg.parquet_dir) == antes
+    for tabela in ("pregoes", "precos", "opcoes"):
+        assert _ler(carga.cfg.parquet_dir, tabela, 2024)["carga_id"].unique().to_list() == ["c1"]
+
+
+def test_bruto_baixado_por_outra_carga_fica_com_o_carga_id_dela(carga: Carga) -> None:
+    del carga.respostas[DIARIO.url]
+    carga.rodar("c1")
+    carga.respostas[DIARIO.url] = _zip("COTAHIST_D08102026.TXT", (FIXTURES / "COTAHIST_D08102026.TXT").read_bytes())
+    carga.rodar("c2")
+    raiz = carga.cfg.parquet_dir
+    assert _ler(raiz, "precos", 2024)["carga_id"].unique().to_list() == ["c1"]
+    assert _ler(raiz, "precos", 2026)["carga_id"].unique().to_list() == ["c2"]
+    assert _ler(raiz, "pregoes", 2026)["liberado_em"].to_list() == [date(2026, 10, 8)]
 
 
 def test_bruto_corrompido_nao_regrava_o_ano_e_e_reportado(carga: Carga) -> None:
@@ -208,3 +226,88 @@ def test_ano_com_erro_nao_interrompe_os_seguintes_e_o_objeto_vem_dos_anos_ja_gra
     assert opcoes_07.height == 3
     assert set(opcoes_07["objeto_ticker"]) == {"PETR4"}
     assert _sem_temporarios(raiz)
+
+
+# --- do Parquet canônico até BaseEm(D) ----------------------------------------------------------
+
+
+def _base_apta(cfg: Config) -> None:
+    gravar_estado(
+        cfg,
+        Estado(apta=True, carga_id="c1", ultima_carga=datetime(2026, 10, 9, 2, tzinfo=UTC), ultimo_pregao=ATE),
+    )
+
+
+def test_base_em_ve_os_precos_e_opcoes_do_cotahist_ate_d(carga: Carga) -> None:
+    carga.rodar()
+    _base_apta(carga.cfg)
+    with BaseEm(date(2024, 7, 30), cfg=carga.cfg) as base:
+        soma = base.precos(["SOMA3"])
+        assert soma.schema == REGISTRO["precos"].schema
+        assert soma["data"].max() == date(2024, 7, 30)  # deslistada em 31/07: ainda não vê o último pregão
+        assert soma["liberado_em"].to_list() == soma["data"].to_list()
+        assert soma.height == 146
+        assert base.precos(["PETR4"], desde=date(2024, 7, 1))["data"].min() == date(2024, 7, 1)
+        assert base.sql("SELECT count(*) AS n FROM pregoes")["n"].item() == 146  # SOMA3 negociou em todos
+    with BaseEm(date(2026, 10, 7), cfg=carga.cfg) as base:
+        assert base.sql("SELECT max(data) AS m FROM precos")["m"].item() == date(2024, 12, 30)
+        assert base.opcoes("PETR4", com_gregas=False).filter(pl.col("data").dt.year() == 2026).height == 0
+    with BaseEm(date(2026, 10, 8), cfg=carga.cfg) as base:
+        opcoes = base.opcoes("PETR4", com_gregas=False)
+        assert opcoes.schema == REGISTRO["opcoes"].schema
+        assert opcoes.filter(pl.col("data") == date(2026, 10, 8)).height > 0
+        assert set(opcoes["objeto_ticker"]) == {"PETR4"}
+        assert base.sql("SELECT max(data) AS m FROM pregoes")["m"].item() == date(2026, 10, 8)
+
+
+def test_opcao_sobre_deslistado_so_ate_d(carga: Carga) -> None:
+    carga.rodar()
+    _base_apta(carga.cfg)
+    with BaseEm(date(2024, 1, 9), cfg=carga.cfg) as base:
+        soma = base.opcoes("SOMA3", com_gregas=False)
+    assert soma.select("data", "ticker").rows() == [
+        (date(2024, 1, 2), "SOMAA730"),
+        (date(2024, 1, 9), "SOMAA730"),
+    ]
+
+
+@settings(max_examples=30, deadline=None, suppress_health_check=[HealthCheck.function_scoped_fixture])
+@given(d=st.dates(date(2023, 12, 1), date(2027, 1, 31)))
+def test_anti_lookahead_na_base_do_cotahist(base_cotahist: Config, d: date) -> None:
+    with BaseEm(d, cfg=base_cotahist) as base:
+        for nome in REGISTRO:
+            todas = pl.read_parquet(base_cotahist.parquet_dir / nome / "ano=*" / "dados.parquet")
+            esperado = todas.filter(pl.col("liberado_em") <= d).height
+            linhas = base.sql(f"SELECT count(*) AS n, max(liberado_em) AS m FROM {nome}").row(0, named=True)
+            assert linhas["n"] == esperado
+            assert linhas["m"] is None or linhas["m"] <= d
+
+
+@pytest.fixture(scope="module")
+def base_cotahist(tmp_path_factory: pytest.TempPathFactory) -> Config:
+    cfg = carregar_config(data_dir=tmp_path_factory.mktemp("base_cotahist"))
+    respostas = {
+        ANUAL.url: _zip("COTAHIST_A2024.TXT", (FIXTURES / "COTAHIST_A2024.TXT").read_bytes()),
+        DIARIO.url: _zip("COTAHIST_D08102026.TXT", (FIXTURES / "COTAHIST_D08102026.TXT").read_bytes()),
+    }
+    Carga(cfg, respostas).rodar()
+    _base_apta(cfg)
+    return cfg
+
+
+def test_schema_fora_do_canonico_vai_para_erros_e_a_carga_segue(carga: Carga, monkeypatch: pytest.MonkeyPatch) -> None:
+    original = CotahistFonte.normalizar
+
+    def normalizar_quebrado(self: CotahistFonte, brutos, **kwargs):  # type: ignore[no-untyped-def]
+        tabelas = original(self, brutos, **kwargs)
+        if any(arquivo.ano == 2026 for arquivo in brutos):
+            tabelas["precos"] = tabelas["precos"].drop("fonte")
+        return tabelas
+
+    monkeypatch.setattr(CotahistFonte, "normalizar", normalizar_quebrado)
+    resumo = carga.rodar()
+    assert set(resumo.erros) == {2026} and "precos" in resumo.erros[2026]
+    assert resumo.anos_gravados == [2024]
+    assert anos_gravados(carga.cfg.parquet_dir, "precos") == [2024]
+    assert anos_gravados(carga.cfg.parquet_dir, "pregoes") == [2024]
+    assert _sem_temporarios(carga.cfg.parquet_dir)
