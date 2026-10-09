@@ -1,0 +1,60 @@
+# Dias de semana (seg–sex) sem pregão na B3. Usado só para pregões FUTUROS e para os dias do ano
+# corrente ainda não cobertos pelo COTAHIST (mercado/regras/calendario.py). O calendário passado vem
+# das datas presentes no COTAHIST, nunca deste arquivo (feriados municipais de SP mudaram ao longo
+# do tempo; docs/fontes-de-dados.md).
+#
+# status por ano:
+#   confirmado: conferido contra os pregões presentes no COTAHIST do ano inteiro.
+#   parcial:    conferido contra o COTAHIST até a data em `conferido_ate`; o resto segue o padrão B3
+#               (feriados nacionais, 20/11, 24/12 e 31/12 sem pregão; 25/01 e 09/07 com pregão desde
+#               2022; Quarta-feira de Cinzas com pregão à tarde).
+#   previsto:   ofício da B3 ainda não publicado/conferido; montado pelo mesmo padrão. Conferir com o
+#               ofício anual da B3 (ex.: OC 003/2026-VNC) assim que sair.
+anos:
+  2025:
+    status: confirmado
+    dias:
+      - {data: 2025-01-01, motivo: Confraternização Universal}
+      - {data: 2025-03-03, motivo: Carnaval}
+      - {data: 2025-03-04, motivo: Carnaval}
+      - {data: 2025-04-18, motivo: Paixão de Cristo}
+      - {data: 2025-04-21, motivo: Tiradentes}
+      - {data: 2025-05-01, motivo: Dia do Trabalho}
+      - {data: 2025-06-19, motivo: Corpus Christi}
+      - {data: 2025-11-20, motivo: Dia Nacional de Zumbi e da Consciência Negra}
+      - {data: 2025-12-24, motivo: Véspera de Natal (sem pregão)}
+      - {data: 2025-12-25, motivo: Natal}
+      - {data: 2025-12-31, motivo: Último dia do ano (sem pregão)}
+  2026:
+    status: parcial
+    conferido_ate: 2026-10-08
+    dias:
+      - {data: 2026-01-01, motivo: Confraternização Universal}
+      - {data: 2026-02-16, motivo: Carnaval}
+      - {data: 2026-02-17, motivo: Carnaval}
+      - {data: 2026-04-03, motivo: Paixão de Cristo}
+      - {data: 2026-04-21, motivo: Tiradentes}
+      - {data: 2026-05-01, motivo: Dia do Trabalho}
+      - {data: 2026-06-04, motivo: Corpus Christi}
+      - {data: 2026-09-07, motivo: Independência do Brasil}
+      - {data: 2026-10-12, motivo: Nossa Senhora Aparecida}
+      - {data: 2026-11-02, motivo: Finados}
+      - {data: 2026-11-20, motivo: Dia Nacional de Zumbi e da Consciência Negra}
+      - {data: 2026-12-24, motivo: Véspera de Natal (sem pregão)}
+      - {data: 2026-12-25, motivo: Natal}
+      - {data: 2026-12-31, motivo: Último dia do ano (sem pregão)}
+  2027:
+    status: previsto
+    dias:
+      - {data: 2027-01-01, motivo: Confraternização Universal}
+      - {data: 2027-02-08, motivo: Carnaval}
+      - {data: 2027-02-09, motivo: Carnaval}
+      - {data: 2027-03-26, motivo: Paixão de Cristo}
+      - {data: 2027-04-21, motivo: Tiradentes}
+      - {data: 2027-05-27, motivo: Corpus Christi}
+      - {data: 2027-09-07, motivo: Independência do Brasil}
+      - {data: 2027-10-12, motivo: Nossa Senhora Aparecida}
+      - {data: 2027-11-02, motivo: Finados}
+      - {data: 2027-11-15, motivo: Proclamação da República}
+      - {data: 2027-12-24, motivo: Véspera de Natal (sem pregão)}
+      - {data: 2027-12-31, motivo: Último dia do ano (sem pregão)}

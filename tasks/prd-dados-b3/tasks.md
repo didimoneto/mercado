@@ -17,7 +17,7 @@
 ## Tarefas
 
 - [x] 1.0 Esqueleto do projeto e armazém de brutos
-- [ ] 2.0 Calendário de pregões e COTAHIST (preços e opções)
+- [x] 2.0 Calendário de pregões e COTAHIST (preços e opções)
 - [ ] 3.0 Regras de liberação, tabelas Parquet e API BaseEm(D) com teste anti-lookahead
 - [ ] 4.0 Proventos, preço ajustado sob demanda e índices
 - [ ] 5.0 Macro: BCB (SGS e Focus), IBGE, Tesouro Direto e ANBIMA

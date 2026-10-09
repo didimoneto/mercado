@@ -1,5 +1,5 @@
 ---
-status: pending
+status: completed
 title: "Tarefa 2.0: Calendário de pregões e COTAHIST (preços e opções)"
 type: data
 complexity: high
@@ -27,14 +27,14 @@ Baixar e interpretar os arquivos oficiais de cotações da B3 (COTAHIST) de 2010
 
 ## Subtarefas
 
-- [ ] 2.1 Fixture: recortar linhas reais de um COTAHIST diário e de um anual (ação, FII, ETF, BDR, ativo com FATCOT 1000, call americana, call europeia, put, ativo deslistado, cabeçalho e trailer)
-- [ ] 2.2 Parser do layout com testes campo a campo
-- [ ] 2.3 Classificação de classes (CODBDI/ESPECI) com teste contra lista conhecida de ETFs e FIIs
-- [ ] 2.4 Opções: estilo, vínculo com o objeto via ISIN, testes
-- [ ] 2.5 `regras/calendario.py` + `config/feriados.yaml` com testes (véspera de feriado, virada de ano, dias úteis até o vencimento)
-- [ ] 2.6 `Fonte` cotahist: pendentes/baixar/normalizar integrados ao armazém da tarefa 1
-- [ ] 2.7 Teste de integração: de um ZIP de fixture até os Parquets `pregoes`, `precos` e `opcoes`
-- [ ] 2.8 Rodar todos os testes
+- [x] 2.1 Fixture: recortar linhas reais de um COTAHIST diário e de um anual (ação, FII, ETF, BDR, ativo com FATCOT 1000, call americana, call europeia, put, ativo deslistado, cabeçalho e trailer)
+- [x] 2.2 Parser do layout com testes campo a campo
+- [x] 2.3 Classificação de classes (CODBDI/ESPECI) com teste contra lista conhecida de ETFs e FIIs
+- [x] 2.4 Opções: estilo, vínculo com o objeto via ISIN, testes
+- [x] 2.5 `regras/calendario.py` + `config/feriados.yaml` com testes (véspera de feriado, virada de ano, dias úteis até o vencimento)
+- [x] 2.6 `Fonte` cotahist: pendentes/baixar/normalizar integrados ao armazém da tarefa 1
+- [x] 2.7 Teste de integração: de um ZIP de fixture até os Parquets `pregoes`, `precos` e `opcoes`
+- [x] 2.8 Rodar todos os testes
 
 ## Detalhes de Implementação
 
@@ -50,8 +50,8 @@ Ver techspec: "Modelos de Dados" (tabelas `pregoes`, `precos`, `opcoes`), "Visã
 
 ## Testes da Tarefa
 
-- [ ] Testes de unidade: parser (campo a campo), FATCOT, classificação, estilo, vínculo do objeto, calendário
-- [ ] Testes de integração: ZIP de fixture → Parquets, com contagem de linhas e tipos de colunas
+- [x] Testes de unidade: parser (campo a campo), FATCOT, classificação, estilo, vínculo do objeto, calendário
+- [x] Testes de integração: ZIP de fixture → Parquets, com contagem de linhas e tipos de colunas
 
 <critical>SEMPRE CRIE E EXECUTE OS TESTES DA TAREFA ANTES DE CONSIDERÁ-LA FINALIZADA</critical>
 

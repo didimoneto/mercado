@@ -1,0 +1,74 @@
+"""Fontes de dados: cada módulo diz o que falta baixar, baixa pelo armazém e normaliza em tabelas.
+
+Contrato (techspec, "Interfaces Principais"), adaptado ao armazém da Tarefa 1.0: a fonte recebe o
+`Armazem` no construtor; `baixar` devolve o `ResultadoDownload` do armazém (que nunca levanta por
+falha de rede); `disponiveis` diz quais brutos ok a fonte tem, cada um identificado pela chave da
+própria fonte (ex.: `ArquivoB3` no COTAHIST); e `normalizar` recebe esse mapa, porque a extração de
+ZIP passa por `Armazem.extrair(resultado)` e a fonte precisa saber o que cada bruto cobre.
+"""
+
+from __future__ import annotations
+
+import logging
+from collections.abc import Mapping
+from dataclasses import dataclass
+from datetime import date
+from typing import Protocol, TypeVar
+
+import polars as pl
+
+from mercado.raw.armazem import Armazem, ResultadoDownload
+
+log = logging.getLogger(__name__)
+
+Bruto = TypeVar("Bruto")  # como a fonte identifica cada bruto (hashable)
+
+
+@dataclass(frozen=True)
+class ItemDownload:
+    """Um arquivo a baixar, com os mesmos argumentos de `Armazem.obter`.
+
+    `alternativas` são tentadas em ordem se o download principal falhar (ex.: COTAHIST mensal no
+    lugar de um diário).
+    """
+
+    fonte: str
+    url: str
+    nome: str | None = None
+    alternativas: tuple[ItemDownload, ...] = ()
+
+
+def baixar_item(armazem: Armazem, item: ItemDownload) -> ResultadoDownload:
+    """Baixa `item`; se falhar, tenta as alternativas em ordem e devolve a primeira ok (ou a falha original)."""
+    resultado = armazem.obter(item.fonte, item.url, item.nome)
+    if resultado.ok:
+        return resultado
+    for alternativa in item.alternativas:
+        log.warning("%s: %s falhou, tentando %s", item.fonte, item.url, alternativa.url)
+        outro = baixar_item(armazem, alternativa)
+        if outro.ok:
+            return outro
+    return resultado
+
+
+class Fonte(Protocol[Bruto]):
+    """Uma fonte de dados. `normalizar` pode aceitar argumentos keyword-only opcionais de contexto
+    (ex.: o mapa ISIN -> ticker dos anos já gravados, no COTAHIST)."""
+
+    nome: str
+
+    def pendentes(self, ate: date) -> list[ItemDownload]:
+        """O que falta no armazém para cobrir a fonte até `ate`."""
+        ...
+
+    def baixar(self, item: ItemDownload) -> ResultadoDownload:
+        """Baixa `item` (ou uma alternativa) pelo armazém (`baixar_item`); idempotente."""
+        ...
+
+    def disponiveis(self) -> dict[Bruto, ResultadoDownload]:
+        """Brutos ok no armazém (conferidos com o disco), pela chave da fonte."""
+        ...
+
+    def normalizar(self, brutos: Mapping[Bruto, ResultadoDownload]) -> dict[str, pl.DataFrame]:
+        """Tabela -> linhas normalizadas a partir dos brutos ok (um subconjunto de `disponiveis`)."""
+        ...

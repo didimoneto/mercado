@@ -74,6 +74,11 @@ class Config(_Imutavel):
         return self.data_dir / "extraido"
 
     @property
+    def parquet_dir(self) -> Path:
+        """Tabelas normalizadas: `data/parquet/<tabela>/ano=AAAA/`."""
+        return self.data_dir / "parquet"
+
+    @property
     def logs_dir(self) -> Path:
         return self.data_dir / "logs"
 

@@ -18,6 +18,7 @@ Gerar, a cada carga, o relatório de qualidade em markdown e o `data/estado.json
 - `qualidade/checks.py`: cada check devolve `Problema(severidade, fonte, tabela, descricao, contagem, exemplos)`, com severidade crítico/alerta/informativo. Checks mínimos:
   - cobertura por fonte e ano; pregões faltantes (245–252 por ano)
   - ativos sem preço; opções sem objeto
+  - cotas do CODBDI 14 classificadas `fundo` com volume alto (possível ETF fora de `config/regras/etfs_b3.yaml`, ex.: ETFs deslistados antes de 2025-06-16 como ESGU11/ESGD11; ver tasks/PENDENCIAS.md)
   - proventos com `liberado_em > data_com`; proventos sem preço de referência; emissores sem proventos (deslistados)
   - versões CVM recuperadas vs falhas; dados `revisado`/`aproximado`
   - falhas de download do manifesto

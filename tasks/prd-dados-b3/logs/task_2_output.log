@@ -1,0 +1,31 @@
+# Log da Tarefa 2 - Calendário de pregões e COTAHIST (preços e opções)
+Data: 2026-10-09T19:11:05-03:00
+Status: completed
+
+## Resumo da Execucao
+- Etapa 0: nenhum conflito PRD/TechSpec/ADR; dependência Tarefa 1.0 completed. Assinatura de Fonte adaptada ao Armazem (decisão de implementação, não conflito).
+- Exploração dos arquivos reais (A2010, A2024, A2025, M01–M09/2026, diários de out/2026) e do InstrumentsConsolidated da B3 para confirmar CODBDI/ESPECI, estilo, FATCOT, trailer e feriados.
+- TDD: calendário + feriados.yaml -> lote -> opções (estilo/tipo/dias úteis) -> classes (lista de ETFs por ISIN) -> parser do layout -> escritor Parquet -> CotahistFonte/normalização -> integração ZIP -> Parquet -> teste de rede.
+- Carga real 2010–2026 no data/ do projeto (17 anos, 4.160 pregões) revelou FATCOT 10^6 e registros repetidos; corrigidos com testes e renormalizado.
+- Etapa 7 (review) não executada aqui por instrução do orquestrador; outra etapa fará a review.
+- Context7 indisponível; APIs do polars 2.0 verificadas por introspecção.
+
+## Arquivos Modificados
+- config/feriados.yaml, config/regras/etfs_b3.yaml (novos)
+- src/mercado/regras/{calendario,lote,opcoes,classes}.py, src/mercado/fontes/{__init__,cotahist_layout,cotahist}.py, src/mercado/tabelas/{__init__,escrita}.py (novos)
+- src/mercado/config.py (parquet_dir), src/mercado/raw/armazem.py (descartar_extracao)
+- tests/fixtures/cotahist/{COTAHIST_A2024.TXT,COTAHIST_D08102026.TXT,b3_instrumentos_20261008.csv,LEIAME.md}
+- tests/unit/regras/{test_calendario,test_lote,test_regras_opcoes,test_classes}.py, tests/unit/fontes/{test_cotahist_layout,test_cotahist}.py, tests/unit/tabelas/test_escrita.py, tests/unit/raw/test_armazem.py, tests/integracao/test_cotahist_zip_para_parquet.py, tests/rede/test_cotahist_rede.py
+- docs/fontes-de-dados.md, tasks/PENDENCIAS.md, tasks/prd-dados-b3/{2_task.md,tasks.md,2_task_verification.md}, memory/{task_2.md,MEMORY.md}
+
+## Testes Executados
+- Baseline: 119 passed.
+- Final: uv run pytest -q -> 237 passed, 1 deselected (exit 0); -m rede test_cotahist_rede -> 1 passed; ruff check/format ok; mypy strict ok; uv lock --check ok.
+- Carga real: 2010–2026 gravados, erros {} (só o diário de 09/10/2026 ainda não publicado).
+
+## Erros Encontrados
+- TOTREG em duas convenções nos arquivos reais -> parser aceita as duas.
+- CODBDI 14 mistura ETFs com outros fundos -> lista de ETFs por ISIN (InstrumentsConsolidated).
+- Raiz de opção com 5 letras / terminada em E -> regra de estilo refinada (15.207/15.207 com OptnStyle).
+- FATCOT 1.000.000 (AZUL53) -> escala Decimal 10.
+- Registros repetidos (RBVA11 diário 05/06/2026, BIOM12F anual 2022) -> deduplicação só com valores idênticos; termo excluído.

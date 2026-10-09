@@ -68,3 +68,16 @@
 ### Bibliotecas (PyPI, 2026-10-09)
 - polars 2.0.0 (major nova), duckdb 1.5.6, scipy 1.18.1, QuantLib 1.43 (wheels), vollib 1.0.11 (sucessor do py_vollib; o py_vollib_vectorized está abandonado), **python-bcb 0.4.0** (SGS, Olinda e Focus; reusar).
 - Parsers de COTAHIST (b3fileparser 0.2.1, bovespa) são fracos. O layout fixo de 245 bytes é trivial em polars.
+
+## COTAHIST na prática (Tarefa 2.0 do dados-b3, 2026-10-09)
+Conferido nos arquivos reais A2010, A2024, A2025, M01–M09/2026 e D02/01, D07/10 e D08/10/2026, e no InstrumentsConsolidated de 2026-10-08.
+- [V] Arquivos em latin-1, quase todos ASCII puro; A2012 e A2014 trazem 0xC7 ("JOAÇABA") no NOMRES; o parser lê como latin-1, um byte por posição. Linhas de 245 posições + CRLF. O diário do ano anterior continua disponível (D23122025 = 200); o do dia ainda não publicado dá 404.
+- [V] TOTREG do trailer tem **duas convenções**: conta cabeçalho + trailer (A2010, A2024, M09/2026, D02/01/2026) ou só os registros 01 (A2025, D07/10 e D08/10/2026). O parser aceita as duas e recusa qualquer outro total.
+- [V] TPMERC presentes: 010 vista, 012/013 exercício de opções, 017 leilão, 020 fracionário, 021 (lotes "M"/"Q" de PETR4M/PETR4Q), 030 termo, 070/080 opções. `precos` usa 010/020; `opcoes` usa 070/080 com CODBDI 78/82 (CODBDI 74/75 = opções de IBOV, FATCOT 100 em 2026, fora de escopo).
+- [V] CODBDI: 02 lote padrão (inclui IBOV11 "IBO/" e SMLL11 "SML)", que não são ações), 05–09/11 situações especiais, 58 "outros" (GOLL4 em 2024), 10 direitos/recibos, 12 FII, 13 FIAGRO (2024; em 2026 os FIAGRO estão no 14), 14 **mistura ETFs com FIAGRO, FI-Infra, FIP, FIDC e FINAM/FINOR**, 22 bônus, 34/35/36 BDR (36 = BDR de ETF), 96 fracionário. Até ~2012 os BDRs vinham no CODBDI 02 com ESPECI DRN/DR3.
+- [V] ETF não sai do CODBDI/ESPECI (todas as cotas são "CI"). A separação usa o ISIN contra `config/regras/etfs_b3.yaml` (193 ETFs: união de 19 fotos do InstrumentsConsolidated de 2025-06-16 a 2026-10-08, SctyCtgyNm "ETF EQUITIES"/"ETF FOREIGN INDEX"; a B3 só serve ~16 meses para trás). O ISIN é estável (BOVA11, PIBB11, SMAL11 iguais em 2010 e 2026). [?] ETFs deslistados antes de 2025-06-16 (ex.: ESGU11, ESGD11) ficam como `fundo`.
+- [V] FATCOT observados: 1, 100 (opções de índice) e 1000 (FINAM/FINOR; em 2010, 7.015 registros). Preços vêm por lote; QUATOT já está em unidades e VOLTOT em reais (FNAM11 02/01/2024: PREMED 0,33 por mil × 715.000 cotas ≈ VOLTOT R$ 242,21).
+- [V] Estilo: o primeiro token do NOMRES é a raiz da série, que nem sempre tem 4 letras (BRAVA/BRAVAE e AZZAS/AZZASE em 2024) e pode terminar em E (VALE/VALEE). Regra: europeia se o token termina em "E" e difere das 4 primeiras letras do ticker. 15.207/15.207 séries de 08/10/2026 conferem com o `OptnStyle`.
+- [V] (data, ISIN) é único no mercado 010. Opções cujo ISIN-objeto não negocia à vista existem (08/10/2026: 12 séries de units extintas com ISIN provisório "…CDAXX…", CPLE/AUAU/VAMO) e ficam com `objeto_ticker` nulo.
+- [V] Ativo deslistado continua no arquivo do ano em que negociava (SOMA3: 147 pregões, de 02/01 a 31/07/2024).
+- [V] Pregões: 251 em 2024, 250 em 2025, 187 de jan–set/2026. 09/07 e 25/01 têm pregão (desde 2022); 20/11, 24/12 e 31/12 não; Quarta-feira de Cinzas tem.

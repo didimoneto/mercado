@@ -41,11 +41,16 @@ consumidor (PRD 3/4/6) ──▶ BaseEm(D) ──▶ views DuckDB filtradas por 
 ### Interfaces Principais
 
 ```python
-class Fonte(Protocol):
-    nome: str
-    def pendentes(self, ate: date) -> list[ItemDownload]: ...      # o que falta no armazém
-    def baixar(self, item: ItemDownload, http: Http) -> Path: ...    # grava em data/raw, idempotente
-    def normalizar(self, brutos: list[Path]) -> dict[str, pl.DataFrame]: ...  # tabela -> linhas canônicas
+class Fonte(Protocol[Bruto]):            # Bruto = como a fonte identifica cada bruto (ex.: ArquivoB3)
+    nome: str                            # o Armazem entra no construtor da fonte
+    def pendentes(self, ate: date) -> list[ItemDownload]: ...       # o que falta no armazém
+    def baixar(self, item: ItemDownload) -> ResultadoDownload: ...  # fontes.baixar_item(armazem, item):
+                                                                    # Armazem.obter + item.alternativas;
+                                                                    # falha de rede nunca levanta
+    def disponiveis(self) -> dict[Bruto, ResultadoDownload]: ...    # brutos ok conferidos com o disco
+    def normalizar(self, brutos: Mapping[Bruto, ResultadoDownload]) -> dict[str, pl.DataFrame]: ...
+        # tabela -> linhas canônicas; ZIP extraído por Armazem.extrair(resultado); a fonte pode aceitar
+        # argumentos keyword-only opcionais de contexto (COTAHIST: mapa_isin_anterior)
 
 def liberado_em(publicado_em: date, hora: time | None, cal: Calendario) -> date:
     """Primeiro pregão em que o dado pode ser usado no fechamento (ver Integridade)."""

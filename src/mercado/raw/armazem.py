@@ -24,6 +24,7 @@ from __future__ import annotations
 import hashlib
 import logging
 import re
+import shutil
 from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import UTC, datetime
@@ -202,9 +203,15 @@ class Armazem:
         """Extrai um ZIP do armazém em `data/extraido/<fonte>/<nome sem .zip>/` (refeito a cada chamada)."""
         if not resultado.ok:
             raise ValueError(f"não é possível extrair um download com falha: {resultado.url}")
+        return extrair_zip(resultado.caminho, self._destino_extracao(resultado), self._cfg.zip)
+
+    def descartar_extracao(self, resultado: ResultadoDownload) -> None:
+        """Apaga o que `extrair(resultado)` gravou em `data/extraido/` (descartável; o bruto fica)."""
+        shutil.rmtree(self._destino_extracao(resultado), ignore_errors=True)
+
+    def _destino_extracao(self, resultado: ResultadoDownload) -> Path:
         relativo = resultado.caminho.relative_to(self._cfg.raw_dir)
-        destino = (self._cfg.extraido_dir / relativo).with_suffix("")
-        return extrair_zip(resultado.caminho, destino, self._cfg.zip)
+        return (self._cfg.extraido_dir / relativo).with_suffix("")
 
     def manifesto(self, fonte: str | None = None) -> list[LinhaManifesto]:
         """Linhas do manifesto em ordem de download (auditoria e relatório de qualidade)."""
@@ -215,16 +222,24 @@ class Armazem:
             parametros.append(fonte)
         return self._linhas(consulta + " ORDER BY baixado_em, url", parametros)
 
-    def tem_ok(self, fonte: str, url: str, nome: str | None = None) -> bool:
-        """Se `obter(fonte, url, nome)` devolveria o bruto sem baixar: há linha `ok` que confere com o disco.
+    def ok_conferido(self, fonte: str, url: str, nome: str | None = None) -> ResultadoDownload | None:
+        """O resultado que `obter(fonte, url, nome)` devolveria sem baixar, ou None se precisaria baixar.
 
         Recebe os mesmos argumentos de `obter` e monta o caminho pela mesma regra (sem `datado`, que
         depende do dia do download). Faz a mesma conferência de `obter` (tamanho + mtime, sha256 se
         divergirem; pode renovar `cache_disco`), então um bruto apagado ou alterado no disco volta a
-        ser pendente para `Fonte.pendentes`. Argumentos inválidos levantam `ValueError`, como em `obter`.
+        ser pendente para `Fonte.pendentes`. Nunca baixa. Argumentos inválidos levantam `ValueError`,
+        como em `obter`.
         """
-        linha = self._ultimo_ok(url, _caminho_relativo(fonte, url, nome))
-        return linha is not None and self._vale_no_disco(linha)
+        relativo = _caminho_relativo(fonte, url, nome)
+        linha = self._ultimo_ok(url, relativo)
+        if linha is None or not self._vale_no_disco(linha):
+            return None
+        return ResultadoDownload(fonte, url, self._cfg.raw_dir / relativo, "ok", linha.sha256, linha.bytes)
+
+    def tem_ok(self, fonte: str, url: str, nome: str | None = None) -> bool:
+        """Se `obter(fonte, url, nome)` devolveria o bruto sem baixar (ver `ok_conferido`)."""
+        return self.ok_conferido(fonte, url, nome) is not None
 
     def conferir_integridade(self, fonte: str | None = None) -> list[LinhaManifesto]:
         """Recalcula o sha256 de todo bruto ok e devolve as últimas linhas `ok` que não conferem com o disco.

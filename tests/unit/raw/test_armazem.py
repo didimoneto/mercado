@@ -215,6 +215,23 @@ def test_extrair_vai_para_pasta_de_extraidos(montar, tmp_path):
     assert arquivos == [cfg.extraido_dir / "cvm_dfp" / "2025" / "pacote" / "dados.csv"]
 
 
+def test_descartar_extracao_apaga_so_o_extraido(montar):
+    import io
+    import zipfile
+
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w") as z:
+        z.writestr("dados.csv", b"1")
+    url = "https://a.com/pacote.zip"
+    armazem, _, cfg = montar({url: [httpx.Response(200, content=buf.getvalue())]})
+    r = armazem.obter("cvm_dfp", url, "2025/pacote.zip")
+    [extraido] = armazem.extrair(r)
+    armazem.descartar_extracao(r)
+    assert not extraido.parent.exists()
+    assert r.caminho.is_file()  # o bruto continua no armazém
+    armazem.descartar_extracao(r)  # idempotente
+
+
 def test_extrair_download_com_falha_e_erro(montar):
     armazem, _, _ = montar({URL: [httpx.Response(404)]})
     with pytest.raises(ValueError, match="falha"):
@@ -337,6 +354,18 @@ def test_tem_ok_recebe_os_argumentos_de_obter_e_confere_o_disco(montar):
     (cfg.raw_dir / "b3" / "arquivo.csv").unlink()
     assert not armazem.tem_ok("b3", URL)  # apagado no disco: volta a ser pendente
     assert armazem.tem_ok("b3", URL, "2024/serie.csv")
+
+
+def test_ok_conferido_devolve_o_mesmo_resultado_de_obter_sem_baixar(montar):
+    armazem, servidor, cfg = montar({URL: [httpx.Response(200, content=b"x")]})
+    assert armazem.ok_conferido("b3", URL) is None
+    baixado = armazem.obter("b3", URL)
+    conferido = armazem.ok_conferido("b3", URL)
+    assert conferido == dataclasses.replace(baixado, baixado_agora=False)
+    assert conferido == armazem.obter("b3", URL)
+    (cfg.raw_dir / "b3" / "arquivo.csv").unlink()
+    assert armazem.ok_conferido("b3", URL) is None
+    assert servidor.pedidos == [URL]
 
 
 def test_tem_ok_recusa_bruto_alterado_e_renova_o_cache_quando_so_o_mtime_mudou(montar, monkeypatch):
