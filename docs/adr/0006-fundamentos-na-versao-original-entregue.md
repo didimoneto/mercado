@@ -1,0 +1,3 @@
+# Fundamentos na versão originalmente entregue à CVM
+
+Os ZIPs de dados abertos da CVM guardam só a última versão de cada demonstração: as reapresentações sobrescrevem os números. Decidimos baixar e guardar a versão original de cada documento, além das reapresentações, cada uma com sua data de entrega, mesmo sendo bem mais caro e frágil do que usar o ZIP atual. Usar o ZIP atual na data da primeira entrega vazaria correções futuras para o backtest. Usar a data da última versão atrasaria fundamentos em meses. As fontes do IBGE, que também sobrescrevem o histórico, ficaram com a solução mais barata: data de divulgação original e marca "revisado".

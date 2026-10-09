@@ -1,0 +1,114 @@
+# mercado
+
+Sistema pessoal que estuda a B3, sugere operações com ações, ETFs e opções e é avaliado em backtest ponto-no-tempo e em paper trading.
+
+## Language
+
+### Dados e tempo
+
+**Pregão**:
+Um dia de negociação da B3. Toda a linha do tempo do sistema é contada em pregões.
+_Avoid_: dia útil, sessão
+
+**Data de decisão (D)**:
+O pregão em cujo fechamento o analista decide; a execução ocorre na abertura do pregão seguinte.
+_Avoid_: data de referência, as-of
+
+**Ponto-no-tempo**:
+Propriedade de um dado: só pode ser usado em D se já estava publicado no fechamento de D.
+_Avoid_: point-in-time, sem lookahead
+
+**Data de publicação**:
+Data em que um dado ficou público (entrega na CVM, divulgação oficial, decisão do Copom, coleta do Focus). É ela, e não a data a que o dado se refere, que define o Ponto-no-tempo.
+_Avoid_: data de referência, data do dado
+
+**Base apta**:
+Estado da base de dados depois de uma carga sem problemas críticos no relatório de qualidade. Só uma Base apta pode alimentar Rodadas e o Paper trading.
+
+**Snapshot**:
+O pacote de dados ponto-no-tempo de uma Data de decisão, que é tudo o que o analista enxerga sobre o mercado.
+_Avoid_: contexto, input, pacote
+
+**Universo**:
+O conjunto de ativos operáveis em D: as 40 ações/ETFs com maior volume financeiro médio de 3 meses (recalculado mensalmente com dados da época) mais as opções dos ~6 ativos-objeto com opções mais líquidas.
+_Avoid_: watchlist, carteira teórica
+
+### Operação
+
+**Conta simulada**:
+Carteira fictícia de R$ 100 mil sobre a qual as decisões são executadas no backtest e no paper trading.
+_Avoid_: portfólio, conta
+
+**Instrumentos permitidos**:
+Ação/ETF comprado, call ou put comprada, trava de alta/baixa, venda coberta e put vendida coberta por caixa. Venda a descoberto de ações e opção vendida descoberta são proibidas.
+
+**Decisão**:
+A saída estruturada do analista para uma Data de decisão: zero ou mais operações novas e ajustes nas posições abertas.
+_Avoid_: sinal, recomendação, call (ambíguo com a opção)
+
+**Tese**:
+A justificativa de uma operação, com gatilho de invalidação explícito.
+_Avoid_: racional, motivo
+
+### Avaliação
+
+**Split**:
+Período fixo da história com papel definido: Treino (2012–2019), Validação (2020–2022), Teste (2023–2025, travado) e Paper trading (jul/2026 em diante).
+_Avoid_: janela, fold
+
+**Rodada**:
+Uma execução do analista de uma Versão sobre um Split, gerando decisões, backtest e métricas em `runs/`.
+_Avoid_: run, ciclo, época
+
+**Rodada amostrada**:
+Rodada em que o analista decide em ~1 de cada 10 pregões; nos demais o motor só gerencia stops, alvos e vencimentos. A carteira é contínua.
+_Avoid_: rodada parcial
+
+**Rodada completa**:
+Rodada em que o analista decide em todo pregão; só é usada para a Versão candidata à promoção.
+
+**Versão**:
+Uma configuração congelada do analista identificada como v001, v002…: prompt, estado do vault, schema do Snapshot e regras de risco. Qualquer um desses pode ser alterado pelo revisor.
+_Avoid_: modelo, release
+
+**Métrica-alvo**:
+Sharpe sobre o CDI medido na Validação, com drawdown máximo ≤ 20% como restrição eliminatória.
+_Avoid_: score, performance
+
+**Promoção**:
+Ato de aceitar uma Versão nova como a vigente. Exige Métrica-alvo na Validação ≥ vigente + 0,10 numa Rodada amostrada, confirmada numa Rodada completa, com drawdown ≤ 20%. O Teste roda a cada 5 promoções.
+
+**Regras de risco**:
+Limites aplicados pelo motor, nunca pelo LLM: perda até o stop ≤ 1% do capital por operação, prêmio de opção comprada ≤ 2% e tetos de exposição. O analista propõe stop, alvo e convicção; o motor calcula o tamanho.
+
+**Ciclo de melhoria**:
+Sequência autônoma de até N iterações (Rodada amostrada → revisão → nova Versão) que para ao surgir Proposta pendente ou Versão candidata à Promoção.
+_Avoid_: treinamento, loop
+
+**Proposta**:
+Pedido do revisor de mudança que exige código (ex.: campo novo no Snapshot), registrado em `propostas/` e aplicado só após aprovação do usuário. Parâmetros de risco em config são editados direto pelo revisor, sem Proposta.
+
+**Evento**:
+Fato relevante, comunicado ou data de resultado/provento publicado na CVM, com data de publicação; entra no Snapshot no backtest e no ao vivo.
+
+**Notícia**:
+Conteúdo da web lido pelo analista só no modo ao vivo; nunca existe no backtest.
+
+**Série sombra**:
+Decisões do Paper trading geradas pela mesma Versão sem Notícias, mantidas em paralelo à série principal para comparar com o backtest.
+
+**Diário**:
+Nota do vault (`knowledge/diario/`) escrita a cada pregão do Paper trading com as decisões do dia e espaço para comentários do usuário.
+
+### Conhecimento
+
+**Vault**:
+A base de conhecimento do agente em `knowledge/`: notas markdown atômicas com wikilinks, abertas no Obsidian.
+_Avoid_: memória, KB, second brain
+
+**Lição**:
+Nota do vault escrita pelo revisor a partir de evidência de uma Rodada no Treino.
+_Avoid_: aprendizado, insight
+
+**Lote de curadoria**:
+Conjunto de notas de uma área escritas pelo curador e revisadas pelo usuário num único commit antes de entrar numa Versão.
