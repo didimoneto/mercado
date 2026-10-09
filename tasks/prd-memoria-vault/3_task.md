@@ -21,6 +21,7 @@ Implementar "o Vault como visto em D": a regra de visibilidade por tipo de nota 
   - remove link **e alias** de notas ocultas, embeds de notas ocultas e linhas/itens de lista que ficarem vazios
   - em regras: remove `fim` futuro do frontmatter; marca "revogada" se `fim <= D`
   - remove `lote`, `status` e `confianca` do frontmatter
+  - nunca copia `licoes/_evidencia/` (evidência das Lições; exigência do PRD `revisor`)
   - grava `.origem.json` (hash do commit de `knowledge/`, D, lista de notas)
   - cache: mesmo conjunto visível → mesma cópia (hash)
 - `mercado vault materializar --em D [--destino X]`

@@ -22,6 +22,7 @@ Escrever o prompt da v001 (rascunho do Claude, aprovação do usuário), congela
   - checklist por instrumento (ação, call/put, travas, venda coberta, put coberta: IV, prazo, dividendos, liquidez)
   - como usar o Vault (MOCs, Notas de regra com vigência) e o Snapshot (resumo primeiro)
   - regras de resposta (schema, stop/alvo coerentes, Tese com invalidação)
+  - **seções marcadas** `<!-- secao: <id> -->` com ids estáveis (exigência do PRD `revisor`, que edita o prompt por seção)
 - **O usuário revisa e aprova** o rascunho; só então `versao congelar v001` (modelo e esforço padrão: sonnet/medium, confirmar com o usuário)
 - Rodada amostrada curta (um trimestre do Treino) com o Claude real: registrar uso e tempo por Decisão no MEMORY e estimar o custo das Rodadas inteiras; confirmar com o usuário antes de seguir
 - Rodadas amostradas da v001 no Treino e na Validação; Estratégias de referência nos mesmos Splits; registrar a Métrica-alvo da v001 no MEMORY

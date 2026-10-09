@@ -17,7 +17,7 @@ Implementar os checks automáticos que garantem a qualidade estrutural e tempora
 <requirements>
 - `mercado/vault/integridade.py`: cada check devolve `Problema(severidade, nota, descricao, trecho)` (mesma estrutura de `prd-dados-b3`; criar aqui se ainda não existir, num módulo compartilhado)
 - Checks: links quebrados; frontmatter ausente ou inválido; notas órfãs (sem link de entrada, exceto mapas); nomes duplicados; notas sem fonte (exceto moc, diario, licao); aprovada linkando nota não aprovada; caso sem `data_conhecimento`
-- Checks temporais: notas de conceito e setor sem anos (`\b(19|20)\d{2}\b`) nem tickers (`\b[A-Z]{4}(3|4|5|6|11)\b`); notas de regra sem tickers (anos permitidos); ignorar blocos de código e frontmatter; exceções em `knowledge/_config/permitidos.yaml`
+- Checks temporais: notas de conceito, setor **e lição** (regra exigida pelo PRD `revisor`) sem anos (`\b(19|20)\d{2}\b`) nem tickers (`\b[A-Z]{4}(3|4|5|6|11)\b`); notas de regra sem tickers (anos permitidos); ignorar blocos de código e frontmatter; exceções em `knowledge/_config/permitidos.yaml`
 - Relatório no terminal (e opcionalmente em markdown) com o trecho exato de cada problema
 - `mercado vault integridade [--incluir-staging]`: código 0 sem erros, 1 com erros
 </requirements>
