@@ -82,13 +82,13 @@ O motor aceita um único formato de Ordem, usado tanto pelo analista (via PRD 4)
 
 ### F4. Opções
 - **RF-13**: Opções sem negócio no pregão são marcadas por preço teórico, com a vol implícita do último negócio. Entrada e saída só em pregão com negócio na série, ou no vencimento.
-- **RF-14**: No vencimento, opções dentro do dinheiro são exercidas automaticamente, gerando compra ou venda do ativo-objeto ao strike. Fora do dinheiro, viram pó.
+- **RF-14**: No vencimento, opções dentro do dinheiro (≥ R$ 0,01) são exercidas, gerando compra ou venda do ativo-objeto ao strike. Fora do dinheiro, viram pó. Vale a regra de vencimento da época (3ª segunda-feira até abr/2021, 3ª sexta-feira depois).
 - **RF-15**: Calls americanas vendidas (venda coberta) são consideradas exercidas antecipadamente na data-com quando o dividendo supera o valor extrínseco da call.
 - **RF-16**: Travas e vendas cobertas são tratadas como estruturas: o motor garante a cobertura durante toda a vida da posição e fecha as pernas de forma consistente.
 
 ### F5. Caixa, proventos e eventos corporativos
 - **RF-17**: Caixa livre rende 100% do CDI diário.
-- **RF-18**: O direito a proventos nasce na data-com e o crédito ocorre na data de pagamento. JCP é creditado líquido de 15% de IR retido.
+- **RF-18**: O direito a proventos nasce na data-com e o crédito ocorre na data de pagamento. JCP é creditado líquido do IR retido vigente (15% até 2025, 17,5% desde 2026).
 - **RF-19**: Desdobramentos, grupamentos e bonificações ajustam a quantidade e o preço médio das posições abertas. Frações são liquidadas em dinheiro.
 - **RF-20**: Posição em ativo deslistado é liquidada pelo último preço negociado, com registro.
 
