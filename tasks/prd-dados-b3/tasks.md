@@ -16,7 +16,7 @@
 
 ## Tarefas
 
-- [ ] 1.0 Esqueleto do projeto e armazém de brutos
+- [x] 1.0 Esqueleto do projeto e armazém de brutos
 - [ ] 2.0 Calendário de pregões e COTAHIST (preços e opções)
 - [ ] 3.0 Regras de liberação, tabelas Parquet e API BaseEm(D) com teste anti-lookahead
 - [ ] 4.0 Proventos, preço ajustado sob demanda e índices

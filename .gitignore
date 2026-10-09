@@ -1,0 +1,10 @@
+# dados locais (brutos, parquet, duckdb, logs, relatórios de qualidade)
+/data/
+# ambiente Python
+.venv/
+__pycache__/
+*.pyc
+.pytest_cache/
+.hypothesis/
+# Obsidian (estado local)
+knowledge/.obsidian/workspace*

@@ -1,0 +1,28 @@
+# Log da Tarefa 1 - Esqueleto do projeto e armazém de brutos
+Data: 2026-10-09T17:44:17-03:00
+Status: completed
+
+## Resumo da Execucao
+- Etapa 0: nenhum conflito PRD/TechSpec/ADR; sem dependências.
+- Continuação do trabalho parcial (pyproject, .gitignore, config/dados.yaml, test_config.py).
+- TDD: config -> http (retry/backoff/jitter/limite por host) -> extração segura de ZIP -> armazém (manifesto DuckDB, sha256, idempotência, cópia datada) -> CLI + log por carga -> integração com servidor HTTP local.
+- Etapa 7 (review) não executada aqui por instrução do orquestrador; outra etapa fará a review.
+- Context7 indisponível; APIs verificadas por introspecção.
+
+## Arquivos Modificados
+- pyproject.toml, config/dados.yaml, tasks/prd-dados-b3/1_task.md, tasks/prd-dados-b3/tasks.md
+- src/mercado/{__init__,config,carga,cli}.py, src/mercado/raw/{__init__,http,armazem,extracao}.py
+- tests/unit/{test_config,test_cli}.py, tests/unit/raw/{test_http,test_armazem,test_extracao}.py, tests/integracao/test_download_zip_aninhado.py
+- tasks/prd-dados-b3/1_task_verification.md, memory/task_1.md, memory/MEMORY.md
+
+## Testes Executados
+- Baseline: 0 testes, 1 erro de coleta.
+- Primeira verificação: 77 passed; achado de idempotência por caminho -> corrigido (Etapa 5b).
+- Final: `uv run pytest -q` -> 78 passed (exit 0); `uv run mercado --help` e `uv run mercado dados --help` exit 0; ruff check/format ok; `uv lock --check` ok.
+
+## Erros Encontrados
+- Instalação editável sem .pth -> `uv sync --reinstall-package mercado`.
+- DuckDB TIMESTAMPTZ exige pytz -> coluna TIMESTAMP em UTC.
+- tenacity `initial` deprecado -> `multiplier`.
+- Idempotência só por caminho reutilizava bruto de outra URL -> filtro por url + teste.
+- Mensagem duplicada no stderr por logging.lastResort -> log só dentro do contexto da carga.

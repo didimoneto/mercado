@@ -1,0 +1,64 @@
+[project]
+name = "mercado"
+version = "0.1.0"
+description = "Agente expert em B3: dados ponto-no-tempo, backtest, Vault e agentes do Claude Code (uso pessoal/educacional)"
+readme = "README.md"
+requires-python = ">=3.12,<3.13"
+dependencies = [
+    "defusedxml>=0.7",
+    "duckdb>=1.5",
+    "httpx>=0.28",
+    "polars>=2.0",
+    "pyarrow>=17",
+    "pydantic>=2.9",
+    "python-bcb>=0.4",
+    "pyyaml>=6.0",
+    "quantlib>=1.43",
+    "tenacity>=9.0",
+    "typer>=0.15",
+    "vollib>=1.0.11",
+]
+
+[project.optional-dependencies]
+conferencia = ["yfinance>=1.7"]
+
+[project.scripts]
+mercado = "mercado.cli:app"
+
+[dependency-groups]
+dev = [
+    "hypothesis>=6.120",
+    "mypy>=2.4.0",
+    "pytest>=8.3",
+    "ruff>=0.17.0",
+    "types-pyyaml>=6.0.12.20260906",
+]
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/mercado"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-m 'not rede and not llm and not lento'"
+markers = [
+    "rede: acessa fontes externas reais (rodar com -m rede)",
+    "llm: chama o Claude Code real e consome o plano (rodar com -m llm)",
+    "lento: testes demorados (rodar com -m lento)",
+]
+
+[tool.ruff]
+line-length = 120
+target-version = "py312"
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "B", "UP", "SIM", "I"]
+
+[tool.mypy]
+python_version = "3.12"
+files = ["src"]
+strict = true
+plugins = ["pydantic.mypy"]

@@ -1,0 +1,107 @@
+"""Caminhos e parâmetros da camada de dados.
+
+Os parâmetros vêm de `config/dados.yaml` (versionado; outro arquivo via `MERCADO_CONFIG`). O
+diretório de dados vem de `MERCADO_DATA` (padrão: `data/` na raiz do projeto). Nenhum diretório é
+criado aqui: quem grava cria o que precisa.
+
+`RAIZ_PROJETO` é derivada da posição deste arquivo (`src/mercado/config.py`), então os padrões só
+valem com o pacote instalado em modo editável a partir do repositório (`uv sync`, o modo do
+projeto). Instalado como wheel, defina `MERCADO_CONFIG` e `MERCADO_DATA`.
+"""
+
+from __future__ import annotations
+
+import os
+from pathlib import Path
+
+import yaml
+from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator
+
+RAIZ_PROJETO = Path(__file__).resolve().parents[2]
+ARQUIVO_PADRAO = RAIZ_PROJETO / "config" / "dados.yaml"
+VARIAVEL_DADOS = "MERCADO_DATA"
+VARIAVEL_CONFIG = "MERCADO_CONFIG"
+
+
+class _Imutavel(BaseModel):
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+
+class HttpConfig(_Imutavel):
+    timeout_s: float = Field(60.0, gt=0)
+    tentativas: int = Field(6, ge=1)
+    backoff_base_s: float = Field(1.0, ge=0)
+    backoff_max_s: float = Field(60.0, ge=0)
+    user_agent: str = Field("mercado/0.1 (uso pessoal e educacional)", min_length=1)
+    intervalo_padrao_s: float = Field(1.0, ge=0)
+    intervalo_por_host_s: dict[str, float] = Field(default_factory=dict)
+
+    def intervalo_para(self, host: str) -> float:
+        """Intervalo mínimo, em segundos, entre duas requisições ao mesmo host."""
+        return self.intervalo_por_host_s.get(host, self.intervalo_padrao_s)
+
+
+class ZipConfig(_Imutavel):
+    max_descompactado_bytes: int = Field(2 * 1024**3, gt=0)
+    max_total_descompactado_bytes: int = Field(8 * 1024**3, gt=0)
+    max_razao_compressao: float = Field(200.0, gt=1)
+    max_niveis_aninhados: int = Field(3, ge=0)
+    # Entradas expandidas como ZIP interno, pela extensão (minúscula). Não se detecta pelo conteúdo
+    # porque xlsx/docx também são ZIPs. `.itr`/`.dfp`: formato antigo da CVM (docs/fontes-de-dados.md).
+    extensoes_aninhadas: frozenset[str] = Field(default_factory=lambda: frozenset({".zip", ".itr", ".dfp"}))
+
+    @field_validator("extensoes_aninhadas")
+    @classmethod
+    def _extensoes_com_ponto_e_minusculas(cls, extensoes: frozenset[str]) -> frozenset[str]:
+        invalidas = sorted(e for e in extensoes if not e.startswith(".") or e != e.lower() or len(e) < 2)
+        if invalidas:
+            raise ValueError(f"extensões precisam começar com '.' e estar em minúsculas: {invalidas}")
+        return extensoes
+
+
+class Config(_Imutavel):
+    data_dir: Path
+    http: HttpConfig = Field(default_factory=HttpConfig)
+    zip: ZipConfig = Field(default_factory=ZipConfig)
+
+    @property
+    def raw_dir(self) -> Path:
+        return self.data_dir / "raw"
+
+    @property
+    def extraido_dir(self) -> Path:
+        """Conteúdo extraído dos ZIPs do armazém; descartável, pode ser refeito a partir de `raw/`."""
+        return self.data_dir / "extraido"
+
+    @property
+    def logs_dir(self) -> Path:
+        return self.data_dir / "logs"
+
+    @property
+    def duckdb_path(self) -> Path:
+        return self.data_dir / "mercado.duckdb"
+
+
+def carregar_config(arquivo: Path | None = None, *, data_dir: Path | None = None) -> Config:
+    """Lê `arquivo` e resolve o diretório de dados.
+
+    Prioridade do arquivo: argumento `arquivo` > `MERCADO_CONFIG` > `<raiz>/config/dados.yaml`.
+    Prioridade do diretório de dados: argumento `data_dir` > `MERCADO_DATA` > `<raiz>/data`.
+    Levanta `ValueError` com o campo inválido no texto quando o YAML não passa na validação.
+    """
+    if arquivo is None:
+        variavel = os.environ.get(VARIAVEL_CONFIG)
+        arquivo = Path(variavel) if variavel else ARQUIVO_PADRAO
+    bruto = yaml.safe_load(arquivo.read_text(encoding="utf-8")) or {}
+    if not isinstance(bruto, dict):
+        raise ValueError(f"{arquivo}: esperado um mapeamento YAML no topo")
+    if "data_dir" in bruto:
+        raise ValueError(
+            f"{arquivo}: 'data_dir' não pode vir do YAML; use a variável {VARIAVEL_DADOS} ou o argumento data_dir"
+        )
+    if data_dir is None:
+        data_dir = Path(os.environ.get(VARIAVEL_DADOS) or RAIZ_PROJETO / "data")
+    try:
+        return Config(data_dir=data_dir, **bruto)
+    except ValidationError as erro:
+        raise ValueError(f"{arquivo}: configuração inválida\n{erro}") from erro

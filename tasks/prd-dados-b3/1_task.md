@@ -1,5 +1,5 @@
 ---
-status: pending
+status: completed
 title: "Tarefa 1.0: Esqueleto do projeto e armazém de brutos"
 type: chore
 complexity: medium
@@ -30,13 +30,13 @@ Criar a base técnica sobre a qual todas as fontes serão construídas: projeto 
 
 ## Subtarefas
 
-- [ ] 1.1 `pyproject.toml` (uv, 3.12, dependências, marcadores pytest `rede` e `lento`), `.gitignore`, `config/dados.yaml`
-- [ ] 1.2 `mercado/config.py` (caminhos e parâmetros) com testes
-- [ ] 1.3 `mercado/raw/http.py` (retry, backoff, limite por host) com testes usando servidor HTTP local/mocks
-- [ ] 1.4 `mercado/raw/armazem.py` (gravar, sha256, manifesto, idempotência, cópia datada) com testes
-- [ ] 1.5 Extração segura de ZIP (inclusive ZIP dentro de ZIP) com testes de ataques (path traversal, zip bomb pequena)
-- [ ] 1.6 `mercado/cli.py` com o grupo `dados` e logging por carga
-- [ ] 1.7 Rodar todos os testes
+- [x] 1.1 `pyproject.toml` (uv, 3.12, dependências, marcadores pytest `rede` e `lento`), `.gitignore`, `config/dados.yaml`
+- [x] 1.2 `mercado/config.py` (caminhos e parâmetros) com testes
+- [x] 1.3 `mercado/raw/http.py` (retry, backoff, limite por host) com testes usando servidor HTTP local/mocks
+- [x] 1.4 `mercado/raw/armazem.py` (gravar, sha256, manifesto, idempotência, cópia datada) com testes
+- [x] 1.5 Extração segura de ZIP (inclusive ZIP dentro de ZIP) com testes de ataques (path traversal, zip bomb pequena)
+- [x] 1.6 `mercado/cli.py` com o grupo `dados` e logging por carga
+- [x] 1.7 Rodar todos os testes
 
 ## Detalhes de Implementação
 
@@ -51,8 +51,8 @@ Ver techspec: "Visão Geral dos Componentes" (`config.py`, `raw/`, `cli.py`), "P
 
 ## Testes da Tarefa
 
-- [ ] Testes de unidade: config, backoff/retry, limite de taxa, sha256, idempotência, cópia datada, extração segura
-- [ ] Testes de integração: baixar de um servidor HTTP local um ZIP aninhado, extrair e registrar no manifesto
+- [x] Testes de unidade: config, backoff/retry, limite de taxa, sha256, idempotência, cópia datada, extração segura
+- [x] Testes de integração: baixar de um servidor HTTP local um ZIP aninhado, extrair e registrar no manifesto
 
 <critical>SEMPRE CRIE E EXECUTE OS TESTES DA TAREFA ANTES DE CONSIDERÁ-LA FINALIZADA</critical>
 

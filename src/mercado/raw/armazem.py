@@ -1,0 +1,347 @@
+"""Armazém de brutos: grava cada download em `data/raw/<fonte>/...` e registra no manifesto `downloads`.
+
+O manifesto é a tabela `downloads` de `data/mercado.duckdb`: uma linha por tentativa de download
+(`ok` ou `falha`), só recebe inserções e é o histórico auditável (RF-29). Ao lado dele, a tabela
+`cache_disco` (uma linha por `caminho`, regravada com upsert) guarda o mtime do arquivo da última vez
+que ele conferiu com o manifesto pelo sha256; é só um cache da conferência rápida, descartável.
+Invariantes:
+
+- Um `caminho` pertence a uma única URL. Pedir outra URL com um `nome` que já tem download `ok` de
+  outra URL é erro (`ValueError`, antes de qualquer requisição): o bruto é imutável e cada linha `ok`
+  do manifesto continua apontando para o conteúdo que ela registrou (RF-29). Use `nome` distinto.
+- Um arquivo cuja última linha `ok` da mesma URL confere com o disco não é baixado de novo. A
+  conferência rápida compara tamanho (manifesto) e mtime (`cache_disco`); o sha256 completo só é
+  recalculado quando eles divergem, e `conferir_integridade` (relatório `mercado dados qualidade`)
+  recalcula tudo. `tem_ok` usa a mesma conferência, então um bruto apagado ou alterado no disco volta
+  a ser pendente.
+
+Fontes que se sobrescrevem usam `datado=True`: o nome ganha a data local (fuso da B3) do download e
+cada dia vira um arquivo novo, o que dá vintages exatos daqui em diante.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import logging
+import re
+from collections.abc import Callable
+from dataclasses import dataclass
+from datetime import UTC, datetime
+from enum import Enum
+from pathlib import Path, PurePosixPath
+from typing import Any, Literal, NamedTuple
+from urllib.parse import urlsplit
+
+import duckdb
+
+from mercado.config import Config
+from mercado.raw.extracao import extrair_zip
+from mercado.raw.http import ErroHttp, Http
+from mercado.regras import FUSO_B3
+
+log = logging.getLogger(__name__)
+
+_FONTE_VALIDA = re.compile(r"^[a-z0-9_]+$")
+
+Status = Literal["ok", "falha"]
+
+_DDL = """
+CREATE TABLE IF NOT EXISTS downloads (
+    url        VARCHAR     NOT NULL,
+    baixado_em TIMESTAMP   NOT NULL,  -- UTC
+    fonte      VARCHAR     NOT NULL,
+    caminho    VARCHAR     NOT NULL,  -- relativo a data/raw
+    sha256     VARCHAR,
+    status     VARCHAR     NOT NULL CHECK (status IN ('ok', 'falha')),
+    bytes      BIGINT,
+    erro       VARCHAR,
+    carga_id   VARCHAR     NOT NULL,
+    PRIMARY KEY (url, baixado_em)
+);
+CREATE TABLE IF NOT EXISTS cache_disco (
+    caminho    VARCHAR     PRIMARY KEY,  -- relativo a data/raw
+    mtime_ns   BIGINT      NOT NULL      -- mtime do arquivo quando conferiu com o manifesto (o tamanho
+                                         -- vem de downloads.bytes)
+);
+"""
+
+_COLUNAS = "url, baixado_em, fonte, caminho, sha256, status, bytes, erro, carga_id"
+
+
+@dataclass(frozen=True)
+class ResultadoDownload:
+    """Resultado de `Armazem.obter`.
+
+    `baixado_agora` é True só quando o arquivo foi baixado e gravado nesta chamada; é False quando o
+    bruto já estava no armazém e quando o download falhou.
+    """
+
+    fonte: str
+    url: str
+    caminho: Path
+    status: Status
+    sha256: str | None = None
+    bytes: int | None = None
+    erro: str | None = None
+    baixado_agora: bool = False
+
+    @property
+    def ok(self) -> bool:
+        return self.status == "ok"
+
+
+@dataclass(frozen=True)
+class LinhaManifesto:
+    """Uma tentativa de download registrada no manifesto; `baixado_em` em UTC sem fuso."""
+
+    url: str
+    baixado_em: datetime
+    fonte: str
+    caminho: str  # relativo a data/raw, com `/`
+    sha256: str | None
+    status: Status
+    bytes: int | None
+    erro: str | None
+    carga_id: str
+
+    @property
+    def ok(self) -> bool:
+        return self.status == "ok"
+
+
+class Conferencia(Enum):
+    """Como o arquivo no disco foi comparado com a linha `ok` do manifesto."""
+
+    DIVERGE = "diverge"  # ausente, outro tamanho ou outro sha256
+    CACHE = "cache"  # tamanho do manifesto + mtime de `cache_disco`: conferido sem ler o arquivo
+    SHA256 = "sha256"  # sha256 completo conferiu; o mtime atual ainda não está no cache
+
+
+class _ResultadoConferencia(NamedTuple):
+    estado: Conferencia
+    mtime_ns: int | None  # mtime lido no stat da conferência (None se o arquivo não existe)
+
+
+class Armazem:
+    """Porta única de gravação de brutos. Use como context manager ou chame `fechar()`."""
+
+    def __init__(
+        self,
+        cfg: Config,
+        http: Http,
+        *,
+        carga_id: str,
+        agora: Callable[[], datetime] = lambda: datetime.now(UTC),
+    ):
+        self._cfg = cfg
+        self._http = http
+        self._carga_id = carga_id
+        self._agora = agora
+        cfg.data_dir.mkdir(parents=True, exist_ok=True)
+        self._db = duckdb.connect(str(cfg.duckdb_path))
+        self._db.execute(_DDL)
+
+    def __enter__(self) -> Armazem:
+        return self
+
+    def __exit__(self, *_: object) -> None:
+        self.fechar()
+
+    def fechar(self) -> None:
+        self._db.close()
+
+    def obter(
+        self,
+        fonte: str,
+        url: str,
+        nome: str | None = None,
+        *,
+        datado: bool = False,
+        metodo: str = "GET",
+        **kwargs_http: Any,
+    ) -> ResultadoDownload:
+        """Garante o bruto de `url` em `raw/<fonte>/<nome>`; baixa só se ainda não estiver ok no armazém.
+
+        `nome` (padrão: último segmento do caminho da URL) pode ter subpastas, mas não sair de
+        `raw/<fonte>/`, e não pode ser um caminho que já pertence a outra URL. Erros de uso viram
+        `ValueError` antes de qualquer requisição. Uma falha definitiva de rede vira linha `falha` no
+        manifesto e um resultado com `ok=False`; nunca levanta.
+        """
+        momento = self._agora()
+        if momento.tzinfo is None:
+            raise ValueError("o relógio do armazém precisa devolver datetime com fuso")
+        relativo = _caminho_relativo(fonte, url, nome)
+        if datado:
+            relativo = _datar(relativo, momento)
+        dono = self._dono_do_caminho(relativo, outra_que=url)
+        if dono is not None:
+            raise ValueError(f"{relativo} já pertence a {dono}; use `nome` distinto")
+        caminho = self._cfg.raw_dir / relativo
+
+        existente = self._ultimo_ok(url, relativo)
+        if existente is not None:
+            if self._vale_no_disco(existente):
+                log.debug("já no armazém: %s", relativo)
+                return ResultadoDownload(fonte, url, caminho, "ok", existente.sha256, existente.bytes)
+            log.warning("bruto ausente ou alterado no disco, baixando de novo: %s", relativo)
+
+        try:
+            tamanho = self._http.baixar(url, caminho, metodo=metodo, **kwargs_http)
+        except ErroHttp as erro:
+            log.error("falha ao baixar %s (%s): %s", url, fonte, erro.motivo)
+            resultado = ResultadoDownload(fonte, url, caminho, "falha", erro=str(erro))
+            self._registrar(resultado, momento)
+            return resultado
+
+        resultado = ResultadoDownload(fonte, url, caminho, "ok", _sha256(caminho), tamanho, baixado_agora=True)
+        self._registrar(resultado, momento)
+        log.info("baixado %s -> %s (%d bytes)", url, relativo, tamanho)
+        return resultado
+
+    def extrair(self, resultado: ResultadoDownload) -> list[Path]:
+        """Extrai um ZIP do armazém em `data/extraido/<fonte>/<nome sem .zip>/` (refeito a cada chamada)."""
+        if not resultado.ok:
+            raise ValueError(f"não é possível extrair um download com falha: {resultado.url}")
+        relativo = resultado.caminho.relative_to(self._cfg.raw_dir)
+        destino = (self._cfg.extraido_dir / relativo).with_suffix("")
+        return extrair_zip(resultado.caminho, destino, self._cfg.zip)
+
+    def manifesto(self, fonte: str | None = None) -> list[LinhaManifesto]:
+        """Linhas do manifesto em ordem de download (auditoria e relatório de qualidade)."""
+        consulta = f"SELECT {_COLUNAS} FROM downloads"
+        parametros: list[Any] = []
+        if fonte is not None:
+            consulta += " WHERE fonte = ?"
+            parametros.append(fonte)
+        return self._linhas(consulta + " ORDER BY baixado_em, url", parametros)
+
+    def tem_ok(self, fonte: str, url: str, nome: str | None = None) -> bool:
+        """Se `obter(fonte, url, nome)` devolveria o bruto sem baixar: há linha `ok` que confere com o disco.
+
+        Recebe os mesmos argumentos de `obter` e monta o caminho pela mesma regra (sem `datado`, que
+        depende do dia do download). Faz a mesma conferência de `obter` (tamanho + mtime, sha256 se
+        divergirem; pode renovar `cache_disco`), então um bruto apagado ou alterado no disco volta a
+        ser pendente para `Fonte.pendentes`. Argumentos inválidos levantam `ValueError`, como em `obter`.
+        """
+        linha = self._ultimo_ok(url, _caminho_relativo(fonte, url, nome))
+        return linha is not None and self._vale_no_disco(linha)
+
+    def conferir_integridade(self, fonte: str | None = None) -> list[LinhaManifesto]:
+        """Recalcula o sha256 de todo bruto ok e devolve as últimas linhas `ok` que não conferem com o disco.
+
+        Uma linha por caminho (o último download ok dele); arquivo ausente também conta como divergente.
+        É a verificação completa que a conferência rápida de `obter` (tamanho + mtime) não faz.
+        """
+        consulta = (
+            f"SELECT {_COLUNAS} FROM downloads WHERE status = 'ok'"
+            + (" AND fonte = ?" if fonte is not None else "")
+            + " QUALIFY row_number() OVER (PARTITION BY caminho ORDER BY baixado_em DESC) = 1"
+            + " ORDER BY caminho"
+        )
+        divergentes = []
+        for linha in self._linhas(consulta, [] if fonte is None else [fonte]):
+            caminho = self._cfg.raw_dir / linha.caminho
+            if not caminho.is_file() or _sha256(caminho) != linha.sha256:
+                divergentes.append(linha)
+        return divergentes
+
+    def _linhas(self, consulta: str, parametros: list[Any]) -> list[LinhaManifesto]:
+        return [LinhaManifesto(*linha) for linha in self._db.execute(consulta, parametros).fetchall()]
+
+    def _ultimo_ok(self, url: str, relativo: str) -> LinhaManifesto | None:
+        """Último download ok desta URL neste caminho; ainda precisa conferir com o disco."""
+        linhas = self._linhas(
+            f"SELECT {_COLUNAS} FROM downloads WHERE url = ? AND caminho = ? AND status = 'ok' "
+            "ORDER BY baixado_em DESC LIMIT 1",
+            [url, relativo],
+        )
+        return linhas[0] if linhas else None
+
+    def _dono_do_caminho(self, relativo: str, *, outra_que: str) -> str | None:
+        """URL diferente de `outra_que` que já tem download ok em `relativo`, se houver."""
+        linha = self._db.execute(
+            "SELECT url FROM downloads WHERE caminho = ? AND status = 'ok' AND url <> ? LIMIT 1",
+            [relativo, outra_que],
+        ).fetchone()
+        return None if linha is None else str(linha[0])
+
+    def _vale_no_disco(self, linha: LinhaManifesto) -> bool:
+        """Se o arquivo de `linha` confere com o disco; quando conferiu pelo sha256, renova o cache.
+
+        Renovar o cache faz a próxima conferência voltar a ser rápida depois de um mtime novo com o
+        mesmo conteúdo (ex.: `data/` copiado para outro disco).
+        """
+        estado, mtime_ns = self._conferir_com_disco(linha)
+        if estado is Conferencia.SHA256 and mtime_ns is not None:
+            self._guardar_no_cache(linha.caminho, mtime_ns)
+        return estado is not Conferencia.DIVERGE
+
+    def _conferir_com_disco(self, linha: LinhaManifesto) -> _ResultadoConferencia:
+        """Compara o arquivo de `linha` com o que ela registrou (só lê; não altera manifesto nem cache).
+
+        Tamanho igual ao manifesto + mtime igual ao de `cache_disco` bastam (`CACHE`); senão decide
+        pelo sha256 completo (`SHA256` ou `DIVERGE`). O stat é feito antes de ler o conteúdo: se o
+        arquivo mudar durante a leitura, o mtime guardado não casa e a próxima conferência relê.
+        """
+        caminho = self._cfg.raw_dir / linha.caminho
+        try:
+            info = caminho.stat()
+        except FileNotFoundError:
+            return _ResultadoConferencia(Conferencia.DIVERGE, None)
+        if not caminho.is_file() or info.st_size != linha.bytes:
+            return _ResultadoConferencia(Conferencia.DIVERGE, info.st_mtime_ns)
+        cache = self._db.execute("SELECT mtime_ns FROM cache_disco WHERE caminho = ?", [linha.caminho]).fetchone()
+        if cache is not None and cache[0] == info.st_mtime_ns:
+            return _ResultadoConferencia(Conferencia.CACHE, info.st_mtime_ns)
+        estado = Conferencia.SHA256 if _sha256(caminho) == linha.sha256 else Conferencia.DIVERGE
+        return _ResultadoConferencia(estado, info.st_mtime_ns)
+
+    def _guardar_no_cache(self, relativo: str, mtime_ns: int) -> None:
+        """Upsert do mtime de `relativo` em `cache_disco`."""
+        self._db.execute("INSERT OR REPLACE INTO cache_disco (caminho, mtime_ns) VALUES (?, ?)", [relativo, mtime_ns])
+
+    def _registrar(self, resultado: ResultadoDownload, momento: datetime) -> None:
+        """Grava `resultado` como linha do manifesto e, se ok, o mtime do arquivo no cache."""
+        relativo = resultado.caminho.relative_to(self._cfg.raw_dir).as_posix()
+        self._db.execute(
+            f"INSERT INTO downloads ({_COLUNAS}) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            [
+                resultado.url,
+                momento.astimezone(UTC).replace(tzinfo=None),
+                resultado.fonte,
+                relativo,
+                resultado.sha256,
+                resultado.status,
+                resultado.bytes,
+                resultado.erro,
+                self._carga_id,
+            ],
+        )
+        if resultado.ok:
+            self._guardar_no_cache(relativo, resultado.caminho.stat().st_mtime_ns)
+
+
+def _caminho_relativo(fonte: str, url: str, nome: str | None) -> str:
+    """`<fonte>/<nome>` relativo a `data/raw`; `nome` padrão é o último segmento do caminho da URL."""
+    if not _FONTE_VALIDA.fullmatch(fonte):
+        raise ValueError(f"fonte inválida {fonte!r}: use só [a-z0-9_]")
+    if nome is None:
+        nome = PurePosixPath(urlsplit(url).path).name
+        if not nome:
+            raise ValueError(f"a URL {url} não tem nome de arquivo; informe `nome`")
+    partes = PurePosixPath(nome).parts
+    if not nome or "\\" in nome or nome.startswith("/") or ".." in partes:
+        raise ValueError(f"nome inválido {nome!r}: precisa ficar dentro de raw/{fonte}/")
+    return f"{fonte}/{nome}"
+
+
+def _datar(relativo: str, momento: datetime) -> str:
+    """Acrescenta ao nome do arquivo a data local (fuso da B3) de `momento`: `x.csv` -> `x_AAAA-MM-DD.csv`."""
+    arquivo = PurePosixPath(relativo)
+    dia = momento.astimezone(FUSO_B3).date().isoformat()
+    return str(arquivo.with_name(f"{arquivo.stem}_{dia}{arquivo.suffix}"))
+
+
+def _sha256(caminho: Path) -> str:
+    with caminho.open("rb") as arquivo:
+        return hashlib.file_digest(arquivo, "sha256").hexdigest()

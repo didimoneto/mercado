@@ -1,0 +1,19 @@
+# Parâmetros da camada de dados (PRD dados-b3). Caminhos ficam em MERCADO_DATA (padrão ./data).
+http:
+  timeout_s: 60
+  tentativas: 6
+  backoff_base_s: 1.0
+  backoff_max_s: 60.0
+  user_agent: "mercado/0.1 (uso pessoal e educacional; contato via github.com/didimoneto)"
+  intervalo_padrao_s: 1.0
+  intervalo_por_host_s:
+    www.rad.cvm.gov.br: 2.0
+    rad.cvm.gov.br: 2.0
+zip:
+  max_descompactado_bytes: 2147483648        # 2 GiB por arquivo extraído (COTAHIST anual tem ~600 MB)
+  max_total_descompactado_bytes: 8589934592  # 8 GiB somando todos os arquivos de uma extração (inclusive aninhados)
+  max_razao_compressao: 200                  # só avaliada em arquivos acima de 1 MiB
+  max_niveis_aninhados: 3
+  # Entradas tratadas como ZIP interno, pela extensão (não pelo conteúdo: xlsx/docx também são ZIPs).
+  # .itr/.dfp: no formato antigo da CVM o documento dentro do ZIP é outro ZIP.
+  extensoes_aninhadas: [".zip", ".itr", ".dfp"]
