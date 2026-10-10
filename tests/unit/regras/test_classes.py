@@ -12,6 +12,8 @@ from mercado.regras.classes import (
     carregar_etfs,
     expr_classe,
     expr_codbdi_referencia,
+    expr_emissor_do_ticker,
+    ticker_da_especie,
 )
 
 FIXTURES = Path(__file__).parents[2] / "fixtures" / "cotahist"
@@ -128,3 +130,15 @@ def test_codbdi_de_referencia_do_fracionario_e_o_do_lote_quando_houver() -> None
     out = df.select(r=expr_codbdi_referencia(pl.col("tpmerc"), pl.col("codbdi"), pl.col("codbdi_lote")))["r"]
     # lote: o próprio; fracionário: o do lote, ou o 96 se o lote ainda não negociou; outro mercado: o próprio
     assert out.to_list() == ["12", "12", "96", "78"]
+
+
+def test_ticker_da_especie_segue_a_convencao_da_b3() -> None:
+    casos = [("PETR", "ON"), ("PETR", "PN"), ("USIM", "PNA"), ("USIM", "pnb "), ("TAEE", "UNT"), ("XPTO", "DRN")]
+    obtido = [ticker_da_especie(emissor, especie) for emissor, especie in casos]
+    assert obtido == ["PETR3", "PETR4", "USIM5", "USIM6", "TAEE11", None]
+
+
+def test_emissor_do_ticker_usa_os_sufixos_das_especies() -> None:
+    tickers = ["PETR3", "PETR4", "USIM8", "TAEE11", "PETR4F", "PETR9", "PETR", "AB3", "PETR12"]
+    obtido = pl.DataFrame({"t": tickers}).select(expr_emissor_do_ticker(pl.col("t")))["t"].to_list()
+    assert obtido == ["PETR", "PETR", "USIM", "TAEE", None, None, None, None, None]

@@ -115,6 +115,7 @@ def test_antes_do_primeiro_pregao_conhecido_e_indisponivel(cal: Calendario) -> N
 def test_sem_pregoes_passados_usa_so_a_projecao(feriados: Feriados) -> None:
     cal = Calendario([], feriados)
     assert cal.ultimo_pregao_conhecido is None
+    assert cal.primeiro_pregao_conhecido is None
     assert cal.pregoes_entre(date(2026, 12, 21), date(2026, 12, 31)) == [
         date(2026, 12, 21),
         date(2026, 12, 22),
@@ -132,6 +133,7 @@ def test_pregoes_por_ano_da_fixture_real() -> None:
     cal = Calendario(datas, carregar_feriados())
     # Até o último pregão conhecido (30/12/2024): depois dele o calendário projetaria com o YAML, sem 2024.
     assert cal.ultimo_pregao_conhecido == date(2024, 12, 30)
+    assert cal.primeiro_pregao_conhecido == date(2024, 1, 2)
     pregoes = cal.pregoes_entre(date(2024, 1, 2), date(2024, 12, 30))
     assert len(pregoes) == 251  # PETR4 negociou em todos os 251 pregões de 2024
     assert date(2024, 2, 12) not in pregoes and date(2024, 2, 13) not in pregoes  # Carnaval

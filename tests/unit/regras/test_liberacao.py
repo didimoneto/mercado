@@ -14,6 +14,7 @@ from mercado.regras.liberacao import (
     expr_liberado_no_pregao,
     liberado_em,
     liberado_meta_selic,
+    liberado_provento,
     provento_liberado_depois_da_data_com,
     publicacao_focus,
 )
@@ -121,6 +122,20 @@ def test_proventos_pela_aprovacao_com_alerta_se_liberado_depois_da_data_com(cal:
     assert provento_liberado_depois_da_data_com(liberado, data_com=TER)
     assert not provento_liberado_depois_da_data_com(liberado, data_com=QUA)
     assert not provento_liberado_depois_da_data_com(liberado, data_com=date(2026, 1, 20))
+
+
+def test_liberado_provento_e_o_pregao_seguinte_a_aprovacao(cal: Calendario) -> None:
+    assert liberado_provento(TER, cal) == QUA
+    assert liberado_provento(SEX, cal) == date(2026, 1, 12)
+    assert liberado_provento(date(2026, 2, 13), cal) == date(2026, 2, 18)  # projeção: pula o Carnaval
+
+
+def test_aprovacao_antes_do_primeiro_pregao_libera_no_primeiro_pregao(cal: Calendario) -> None:
+    """Conservador: o pregão seguinte à aprovação nunca é depois do primeiro pregão conhecido."""
+    assert liberado_provento(date(2025, 12, 20), cal) == SEG
+    assert liberado_provento(date(2026, 1, 4), cal) == SEG
+    with pytest.raises(CalendarioIndisponivel):
+        liberado_em(date(2025, 12, 20), None, cal)
 
 
 @pytest.mark.parametrize(

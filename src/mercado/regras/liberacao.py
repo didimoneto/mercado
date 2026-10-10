@@ -12,8 +12,8 @@ Cada linha da tabela, com a hora que a fonte passa para `liberado_em`:
 - Preços, opções, índices: publicado no pregão, hora `FECHAMENTO` -> o próprio pregão
   (`expr_liberado_no_pregao`).
 - Demonstrações, IPE, avisos: DT_RECEB / Data_Entrega, sem hora (`None`) -> próximo pregão.
-- Proventos: data_aprovacao, sem hora -> próximo pregão; alerta se liberado depois da data-com
-  (`provento_liberado_depois_da_data_com`).
+- Proventos: data_aprovacao, sem hora -> próximo pregão (`liberado_provento`); alerta se liberado
+  depois da data-com (`provento_liberado_depois_da_data_com`).
 - Focus: `publicacao_focus(data_coleta)` (1º pregão da semana seguinte), `HORA_FOCUS` -> esse pregão.
 - IPCA, PIB, PNAD (>= 2017): data do calendário IBGE, `HORA_IBGE` -> o pregão da divulgação.
 - IPCA, PIB, PNAD (< 2017): defasagem fixa do RF-18a, sem hora -> próximo pregão
@@ -56,6 +56,19 @@ def expr_liberado_no_pregao(data_pregao: pl.Expr) -> pl.Expr:
     depois, índices) chama esta função em vez de repetir `pl.col("data").alias("liberado_em")`.
     """
     return data_pregao
+
+
+def liberado_provento(data_aprovacao: date, cal: Calendario) -> date:
+    """Proventos: o próximo pregão após a aprovação (data sem hora).
+
+    Aprovação antes do primeiro pregão conhecido vira esse primeiro pregão: o verdadeiro `liberado_em`
+    (o pregão seguinte à aprovação) é no máximo ele, então a troca só atrasa a liberação (conservador) e
+    nenhuma consulta da base cai antes dele.
+    """
+    primeiro = cal.primeiro_pregao_conhecido
+    if primeiro is not None and data_aprovacao < primeiro:
+        return primeiro
+    return liberado_em(data_aprovacao, None, cal)
 
 
 def provento_liberado_depois_da_data_com(liberado: date, *, data_com: date) -> bool:

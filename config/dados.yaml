@@ -17,3 +17,11 @@ zip:
   # Entradas tratadas como ZIP interno, pela extensão (não pelo conteúdo: xlsx/docx também são ZIPs).
   # .itr/.dfp: no formato antigo da CVM o documento dentro do ZIP é outro ZIP.
   extensoes_aninhadas: [".zip", ".itr", ".dfp"]
+b3:
+  # Índices diários (indexStatisticsProxy GetPortfolioDay, um ano por chamada). Todos conferidos com
+  # 251 pregões em 2024; AGFS e IFIL não existiam em 2010, IFIX começa em 2010-12-30, ICO2 e BDRX no
+  # meio de 2010 (ano sem dados vira zero linhas).
+  indices: [IBOV, IFIX, IBXX, IBXL, IBRA, SMLL, MLCX, IDIV, IMOB, IFNC, ICON, IEEX, INDX, IMAT, UTIL,
+            IGCX, IGCT, IGNM, ITAG, IVBX, ISEE, ICO2, BDRX, AGFS, IFIL]
+  # pageSize do GetListedCashDividends (o máximo aceito: 200 devolve totalRecords null e nenhum resultado).
+  pagina_proventos: 120

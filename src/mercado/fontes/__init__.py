@@ -29,18 +29,19 @@ class ItemDownload:
     """Um arquivo a baixar, com os mesmos argumentos de `Armazem.obter`.
 
     `alternativas` são tentadas em ordem se o download principal falhar (ex.: COTAHIST mensal no
-    lugar de um diário).
+    lugar de um diário). `datado` pede a cópia datada do dia (fontes que se sobrescrevem).
     """
 
     fonte: str
     url: str
     nome: str | None = None
     alternativas: tuple[ItemDownload, ...] = ()
+    datado: bool = False
 
 
 def baixar_item(armazem: Armazem, item: ItemDownload) -> ResultadoDownload:
     """Baixa `item`; se falhar, tenta as alternativas em ordem e devolve a primeira ok (ou a falha original)."""
-    resultado = armazem.obter(item.fonte, item.url, item.nome)
+    resultado = armazem.obter(item.fonte, item.url, item.nome, datado=item.datado)
     if resultado.ok:
         return resultado
     for alternativa in item.alternativas:
@@ -66,7 +67,8 @@ class Fonte(Protocol[Bruto]):
         ...
 
     def disponiveis(self) -> dict[Bruto, ResultadoDownload]:
-        """Brutos ok no armazém (conferidos com o disco), pela chave da fonte."""
+        """Brutos ok no armazém (conferidos com o disco), pela chave da fonte. Uma fonte com várias cópias
+        do mesmo conteúdo pode devolver só as que valem (ex.: `b3_proventos`, uma cópia por consulta)."""
         ...
 
     def normalizar(self, brutos: Mapping[Bruto, ResultadoDownload]) -> dict[str, pl.DataFrame]:

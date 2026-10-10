@@ -5,6 +5,7 @@ Manter apenas contexto duravel e cross-task. Nao duplicar fatos obvios do reposi
 ## Estado Atual
 - Tarefa 1.0 concluída: `mercado.config`, `mercado.raw.{http,armazem,extracao}`, `mercado.carga`, CLI `mercado dados` com cascas (saem com código 1).
 - Tarefa 2.0 concluída: `mercado.regras.{calendario,lote,opcoes,classes}`, `mercado.fontes.{cotahist_layout,cotahist}` (`CotahistFonte`, `carregar_cotahist`), `mercado.tabelas.escrita`.
+- Tarefa 4.0 concluída: `mercado.regras.ajuste`, `mercado.fontes.{b3_json,b3_indices,b3_proventos}`, `mercado.derivados` (`precos_ajustados.sql`), tabelas `indices` e `proventos`, `BaseEm.precos(ajustado=True)` e `BaseEm.proventos()`. Carga real validada só numa cópia em scratchpad; `data/` ainda **não** tem `indices`/`proventos` (comando em PENDENCIAS).
 - Tarefa 3.0 concluída: `mercado.regras.liberacao`, `mercado.tabelas.{schemas,registro}`, `mercado.pit.base_em.BaseEm`, `mercado.qualidade.estado`, CLI `consultar`. Carga real 2010–2026 do COTAHIST em `data/` já no schema canônico; `data/estado.json` ainda não existe (use `permitir_nao_apta=True` até a 8.0).
 
 ## Decisoes Compartilhadas
@@ -28,10 +29,15 @@ Manter apenas contexto duravel e cross-task. Nao duplicar fatos obvios do reposi
 - Tabela nova = schema em `tabelas/schemas.py` (colunas comuns no fim) + `Tabela(...)` em `tabelas/registro.REGISTRO` (chave, `particao` Date, `Versionamento(coluna, documento)` se reapresentável). Escrita: `escrever_tabelas({nome: df}, raiz, anos=)` valida o schema canônico. Leitura: só `BaseEm(D)`; o teste de propriedade (`tests/integracao/test_anti_lookahead.py`) cobre a tabela sozinho e exige que todo método público novo de `BaseEm` entre em `CHAMADAS`.
 - Versionadas: a vigente em D é a maior versão liberada **por documento** (versão inteira); `<tabela>_versoes` expõe todas as versões liberadas até D.
 - `carga_id` das linhas = carga que baixou o bruto (`ResultadoDownload.carga_id`), não a carga atual: mesmo bruto -> mesmo Parquet (idempotência byte a byte entre cargas).
-- `BaseEm` usa DuckDB em memória travado (sem arquivos, sem variáveis Python, config bloqueada) com `pyarrow.dataset` já filtrados; nunca abre `data/mercado.duckdb`. Métodos sem dados levantam `NotImplementedError` com a tarefa (ex.: `precos(ajustado=True)` -> 4.0, `opcoes(com_gregas=True)` -> 7.0).
+- `BaseEm` usa DuckDB em memória travado (sem arquivos, sem variáveis Python, config bloqueada) com `pyarrow.dataset` já filtrados; nunca abre `data/mercado.duckdb`. Métodos sem dados levantam `NotImplementedError` com a tarefa (ex.: `opcoes(com_gregas=True)` -> 7.0).
+
+- Fonte que se sobrescreve: `ItemDownload(..., datado=True)` e `Armazem.tem_ok/ok_conferido(..., datado=True)` (cópia de hoje); cópias de outros dias são lidas do `manifesto(fonte)` e conferidas com `ok_conferido(fonte, url, nome_com_data)`.
+- Serviços JSON da B3: `mercado.fontes.b3_json` (`url_b3`/`parametros_b3`, `numero_br`, `data_br`, `ler_json`, `ErroFormatoB3`); o nome do bruto é sempre explícito (o base64 pode ter `/`).
+- Proventos ligam ao preço pelo **ISIN**; chave (isin, tipo, data_aprovacao, data_com, parcela). Preço ajustado: fator por (ISIN, data-ex) = `1 − Σdinheiro/fechamento_data_com` × `1/Π razões` (`regras.ajuste.fator_data_ex`/`sql_fator_data_ex`). Units, FIIs e ETFs não recebem dinheiro (a B3 não informa nesses serviços).
+- Testes de fonte sem rede: `tests/fakes/armazem_falso.py` (`armazem_falso(data_dir, {url: bytes})` -> Armazem real + servidor falso + relógio ajustável).
 
 ## Aprendizados Compartilhados
-- Context7 indisponível nas sessões das Tarefas 1.0, 2.0 e 3.0; APIs conferidas por introspecção/experimento (polars 2.0.0: memory/task_2.md; DuckDB 1.5.6/pyarrow 26: memory/task_3.md).
+- Context7 indisponível nas sessões das Tarefas 1.0 a 4.0; APIs conferidas por introspecção/experimento (polars 2.0.0: memory/task_2.md; DuckDB 1.5.6/pyarrow 26: memory/task_3.md).
 - polars `join_asof` com `by` não confere a ordenação: ordenar os dois lados por data e passar `check_sortedness=False`.
 - Dados reais da B3 têm surpresas que fixtures não mostram (TOTREG em duas convenções, FATCOT 10^6, registros repetidos): validar cada fonte nova também contra uma carga real pequena.
 - Testes sem `__init__.py`: nomes de arquivo de teste únicos entre pastas.
@@ -43,6 +49,8 @@ Manter apenas contexto duravel e cross-task. Nao duplicar fatos obvios do reposi
 - Separador `\` em ZIPs antigos da CVM é recusado hoje (ver memory/task_1.md Follow-up).
 
 ## Handoffs
+- Para 8.0: `DiagnosticoProventos.problemas()` (lacunas RF-10, emissores sem cópia, eventos sem ativo, rótulos ignorados) só existe em memória durante `carregar_proventos`; `proventos.liberado_apos_data_com` é o alerta persistido. Evento de dinheiro sem fechamento de referência não ajusta (dá para detectar por SQL: data-com sem preço do ISIN até ela).
+- Para 9.0: `carregar_proventos` re-baixa ~836 emissores por dia (~50 min); `carregar_indices` 25 requisições/dia após a carga histórica.
 - Estrutura `Problema` já existe em `mercado.problemas` (criada pela Tarefa 2.0 do `memoria-vault`): `Problema(severidade, check, onde, descricao, trecho)`, `Severidade` crítico/alerta/informativo, `tem_critico`, `formatar_texto`, `formatar_markdown(titulo=)`. A Tarefa 8.0 deve reutilizá-la (`onde` = `fonte/tabela`, exemplos/contagem no `trecho` ou estendendo a dataclass), sem criar outra.
 - Para 4.0–7.0: cada fonte nova registra suas tabelas e calcula `liberado_em` pela `regras.liberacao`; datas sem hora precisam mapear as datas únicas pelo escalar (não há `expr_` geral).
 - Regravar `data/parquet` do COTAHIST depois de mudar a normalização: `uv run python data/logs/carga_cotahist_task2.py "$PWD/data" 2010-01-01 <hoje>` (~80 s; segura o lock do manifesto).

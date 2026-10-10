@@ -1,5 +1,5 @@
 ---
-status: pending
+status: completed
 title: "Tarefa 4.0: Proventos, preço ajustado sob demanda e índices"
 type: data
 complexity: high
@@ -26,13 +26,13 @@ Trazer dividendos, JCP, desdobramentos, grupamentos, bonificações e subscriç�
 
 ## Subtarefas
 
-- [ ] 4.1 Fixtures JSON reais pequenas (PETR com dividendos, JCP e desdobramento; um emissor deslistado vazio; IBOV de um ano)
-- [ ] 4.2 Normalização de proventos com testes (tipos, datas, valores pt-BR)
-- [ ] 4.3 `regras/ajuste.py` com testes sintéticos de resultado conhecido (dividendo, 1:2, 10:1)
-- [ ] 4.4 SQL de ajuste em `BaseEm` com teste: evento ainda não liberado em D não altera a série vista em D
-- [ ] 4.5 Fonte de índices com testes de parse da matriz dia × mês
-- [ ] 4.6 Teste de integração: COTAHIST + proventos de fixture → `BaseEm(D).precos(ajustado=True)` antes e depois da data-ex e da aprovação
-- [ ] 4.7 Rodar todos os testes (o anti-lookahead da tarefa 3 deve cobrir as tabelas novas automaticamente)
+- [x] 4.1 Fixtures JSON reais pequenas (PETR com dividendos, JCP e desdobramento; um emissor deslistado vazio; IBOV de um ano)
+- [x] 4.2 Normalização de proventos com testes (tipos, datas, valores pt-BR)
+- [x] 4.3 `regras/ajuste.py` com testes sintéticos de resultado conhecido (dividendo, 1:2, 10:1)
+- [x] 4.4 SQL de ajuste em `BaseEm` com teste: evento ainda não liberado em D não altera a série vista em D
+- [x] 4.5 Fonte de índices com testes de parse da matriz dia × mês
+- [x] 4.6 Teste de integração: COTAHIST + proventos de fixture → `BaseEm(D).precos(ajustado=True)` antes e depois da data-ex e da aprovação
+- [x] 4.7 Rodar todos os testes (o anti-lookahead da tarefa 3 deve cobrir as tabelas novas automaticamente)
 
 ## Detalhes de Implementação
 
@@ -47,8 +47,8 @@ Ver techspec: "Modelos de Dados" (`proventos`, `indices`), "Integridade da Avali
 
 ## Testes da Tarefa
 
-- [ ] Testes de unidade: normalização de proventos, fatores de ajuste, parse de índices
-- [ ] Testes de integração: preço ajustado ponto-no-tempo via `BaseEm`; anti-lookahead cobrindo `proventos` e `indices`
+- [x] Testes de unidade: normalização de proventos, fatores de ajuste, parse de índices
+- [x] Testes de integração: preço ajustado ponto-no-tempo via `BaseEm`; anti-lookahead cobrindo `proventos` e `indices`
 
 <critical>SEMPRE CRIE E EXECUTE OS TESTES DA TAREFA ANTES DE CONSIDERÁ-LA FINALIZADA</critical>
 

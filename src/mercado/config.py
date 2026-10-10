@@ -65,10 +65,32 @@ class ZipConfig(_Imutavel):
         return extensoes
 
 
+class B3Config(_Imutavel):
+    """Serviços JSON da B3 (proventos e índices; docs/fontes-de-dados.md).
+
+    A Tarefa 9.0 (orquestração `mercado dados carregar`) passa `indices` para `B3IndicesFonte` e
+    `pagina_proventos` para `B3ProventosFonte` (argumento obrigatório, sem padrão próprio na fonte).
+    """
+
+    # Índices do `indexStatisticsProxy` (um ano por chamada). Códigos da B3, em maiúsculas.
+    indices: tuple[str, ...] = ("IBOV", "IFIX")
+    # pageSize do GetListedCashDividends: 120 funciona; 200 devolve `totalRecords: null` sem resultados.
+    pagina_proventos: int = Field(120, ge=1, le=120)
+
+    @field_validator("indices")
+    @classmethod
+    def _codigos_validos(cls, indices: tuple[str, ...]) -> tuple[str, ...]:
+        invalidos = [i for i in indices if not (i.isalnum() and i.isupper() and 3 <= len(i) <= 6)]
+        if invalidos or len(set(indices)) != len(indices):
+            raise ValueError(f"códigos de índice inválidos ou repetidos: {invalidos or list(indices)}")
+        return indices
+
+
 class Config(_Imutavel):
     data_dir: Path
     http: HttpConfig = Field(default_factory=HttpConfig)
     zip: ZipConfig = Field(default_factory=ZipConfig)
+    b3: B3Config = Field(default_factory=B3Config)
 
     @property
     def raw_dir(self) -> Path:

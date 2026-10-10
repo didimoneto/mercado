@@ -101,6 +101,11 @@ class Calendario:
         self._feriados = feriados
 
     @property
+    def primeiro_pregao_conhecido(self) -> date | None:
+        """Primeiro pregão vindo do COTAHIST; antes dele o calendário não responde."""
+        return self._passados[0] if self._passados else None
+
+    @property
     def ultimo_pregao_conhecido(self) -> date | None:
         """Último pregão vindo do COTAHIST; depois dele vale a projeção."""
         return self._passados[-1] if self._passados else None

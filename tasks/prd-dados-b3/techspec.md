@@ -72,7 +72,7 @@ class BaseEm:
     def sql(self, consulta: str, parametros=None) -> pl.DataFrame: ...  # só as relações já filtradas por D
 ```
 
-`BaseEm` registra, numa conexão DuckDB efêmera em memória, cada tabela de `tabelas/registro.py` como um `pyarrow.dataset` já filtrado por `liberado_em <= D` (o DuckDB nunca recebe o caminho dos Parquets). Para tabelas versionadas, a relação `<tabela>` é uma view com a maior versão liberada de cada **documento** (`QUALIFY versao = max(versao) OVER (PARTITION BY documento)`, a versão inteira, nunca conta a conta), e `<tabela>_versoes` traz todas as versões liberadas até D. A conexão nasce com `enable_external_access=false`, `python_enable_replacements=false` e `lock_configuration=true`: `sql()` não lê arquivos (`read_parquet`, `ATTACH`, `COPY`) nem reabre o acesso. Nenhuma relação sem filtro é exposta pela classe, e `BaseEm` não abre `data/mercado.duckdb` (sem disputa com o lock de escrita do armazém). Métodos cujas tabelas ainda não existem levantam `NotImplementedError` com a tarefa que os entrega (`precos(ajustado=True)` → 4.0, `opcoes(com_gregas=True)` → 7.0). SQL direto em `mercado.duckdb` fica só para exploração manual.
+`BaseEm` registra, numa conexão DuckDB efêmera em memória, cada tabela de `tabelas/registro.py` como um `pyarrow.dataset` já filtrado por `liberado_em <= D` (o DuckDB nunca recebe o caminho dos Parquets). Para tabelas versionadas, a relação `<tabela>` é uma view com a maior versão liberada de cada **documento** (`QUALIFY versao = max(versao) OVER (PARTITION BY documento)`, a versão inteira, nunca conta a conta), e `<tabela>_versoes` traz todas as versões liberadas até D. A conexão nasce com `enable_external_access=false`, `python_enable_replacements=false` e `lock_configuration=true`: `sql()` não lê arquivos (`read_parquet`, `ATTACH`, `COPY`) nem reabre o acesso. Nenhuma relação sem filtro é exposta pela classe, e `BaseEm` não abre `data/mercado.duckdb` (sem disputa com o lock de escrita do armazém). Métodos cujas tabelas ainda não existem levantam `NotImplementedError` com a tarefa que os entrega (ex.: `opcoes(com_gregas=True)` → 7.0). `precos(ajustado=True)` roda `derivados/precos_ajustados.sql` sobre as relações já filtradas e devolve o schema de `precos`, com os preços ajustados e quantidade/volume brutos. SQL direto em `mercado.duckdb` fica só para exploração manual.
 
 ### Modelos de Dados
 
@@ -84,7 +84,7 @@ Colunas comuns a toda tabela normalizada: `publicado_em DATE`, `liberado_em DATE
 | `precos` | data, ticker | codbdi, tpmerc, especi, isin, abertura, maxima, minima, fechamento, medio, vol_financeiro, negocios, quantidade (por unidade, FATCOT aplicado) | COTAHIST (mercados 010/020 à vista, FIIs, ETFs, BDRs) |
 | `opcoes` | data, ticker | tipo (call/put), objeto_isin, objeto_ticker, strike (PREEXE), vencimento (DATVEN), estilo (NOMRES "E"), preços, negócios, volume | COTAHIST 070/080 |
 | `indices` | data, indice | valor | B3 indexStatisticsProxy |
-| `proventos` | ticker, tipo, data_com, valor | data_aprovacao, data_pagamento, fator (desdobramento/grupamento/bonificação) | B3 listedCompaniesProxy |
+| `proventos` | isin, tipo, data_aprovacao, data_com, parcela | emissor, ticker, data_ex, data_pagamento (quando a B3 informa), valor (dinheiro por ação), fator (razão do evento: ações depois ÷ antes), liberado_apos_data_com | B3 listedCompaniesProxy |
 | `empresas` | cnpj, ticker, inicio | fim, denominacao, setor | CVM FCA valor_mobiliario |
 | `demonstracoes` | cnpj, dt_refer, demonstracao, consolidado, cd_conta, **versao** | ds_conta, vl_conta, escala, dt_receb | CVM CSV (última versão) + LINK_DOC (versões anteriores) |
 | `capital` | cnpj, dt_refer, versao | qtd_on, qtd_pn, tesouraria | CVM composição do capital [?] confirmar o arquivo no ZIP DFP/ITR |
@@ -116,7 +116,7 @@ Detalhes e evidências estão em `docs/fontes-de-dados.md`. Tratamento comum: ht
 | Fonte | Como | Idempotência / vintage |
 |---|---|---|
 | COTAHIST | anual até o ano anterior; diário para o ano corrente (mensal como fallback) | arquivo imutável por nome; o anual do ano corrente não é usado |
-| B3 proventos / índices | JSON (parâmetros em base64), um emissor ou ano por chamada | bruto datado `AAAA-MM-DD` a cada carga, para detectar mudanças |
+| B3 proventos / índices | JSON (parâmetros em base64), um emissor ou ano por chamada | proventos: bruto datado `AAAA-MM-DD` a cada carga, uma página por arquivo (vale a cópia completa mais recente de cada emissor); índices: ano fechado baixado uma vez, ano corrente datado a cada carga (só entram pregões anteriores ao dia da cópia) |
 | CVM DFP/ITR/FCA/IPE (ZIPs) | `dados.cvm.gov.br` | **cópia datada a cada carga** (ZIPs mudam semanalmente); daqui em diante dá vintage exato |
 | CVM versões | `LINK_DOC` de toda linha do índice com versão < última | imutável por ID_DOC. O PDF interno é descartado depois da extração |
 | BCB SGS / Focus | python-bcb, séries diárias em blocos de ≤10 anos | relê os últimos 60 dias a cada atualização |
@@ -143,7 +143,7 @@ Detalhes e evidências estão em `docs/fontes-de-dados.md`. Tratamento comum: ht
 | Tesouro / ANBIMA | Data Base | fim do dia | próximo pregão |
 
 - **Versionamento**: `demonstracoes` e `capital` guardam todas as versões. `BaseEm` escolhe a maior versão com `liberado_em <= D`. Quando o download da versão original falha, a linha da última versão recebe `qualidade='revisado'` e o problema vai ao relatório.
-- **Preço ajustado sob demanda**: em `BaseEm(D)`, o fator de cada evento com `data_ex <= D` e `liberado_em <= D` é aplicado a todos os preços anteriores à data-ex. Dividendo/JCP: `1 − valor/fechamento_data_com`. Desdobramento/grupamento/bonificação: fator do evento. Um evento ainda não liberado em D nunca altera a série vista em D.
+- **Preço ajustado sob demanda**: em `BaseEm(D)`, o fator de cada evento com `data_ex <= D` e `liberado_em <= D` é aplicado a todos os preços anteriores à data-ex, ligados pelo ISIN (o fracionário do mesmo ISIN também ajusta). Por (ISIN, data-ex): dinheiro (dividendo/JCP/rendimento) `1 − Σvalor/fechamento_data_com` (fechamento bruto do lote padrão no último pregão até a data-com); desdobramento/grupamento/bonificação `1/razão`. Subscrição fica na tabela sem ajustar. Fórmulas em `regras/ajuste.py` (escalar e SQL); seleção em `derivados/precos_ajustados.sql`. Um evento ainda não liberado em D nunca altera a série vista em D (teste de propriedade `tests/integracao/test_precos_ajustados_pit.py`).
 - **Indicadores** (SQL em `BaseEm`): fluxo TTM = soma dos 4 últimos trimestres liberados (4T = DFP − 9M acumulado do ITR); balanço = último liberado; valor de mercado = Σ classes (preço bruto de D × quantidade da última composição de capital liberada).
 - **Gregas**: só usam dados do pregão D e proventos liberados até D com data-ex entre D e o vencimento.
 - **Sobrevivência**: `precos` e `universo` incluem deslistados. O check `proventos_deslistados` conta emissores do COTAHIST sem nenhum provento na B3 e informa a quantidade.

@@ -299,9 +299,7 @@ def test_fechar_libera_a_conexao(cfg: Config) -> None:
 @pytest.mark.parametrize(
     ("chamada", "tarefa"),
     [
-        (lambda b: b.precos(ajustado=True), "4.0"),
         (lambda b: b.opcoes("PETR4"), "7.0"),
-        (lambda b: b.proventos(), "4.0"),
         (lambda b: b.demonstracoes("00.000.000/0001-91"), "6.0"),
         (lambda b: b.indicadores(), "6.0"),
         (lambda b: b.eventos(date(2020, 1, 1)), "6.0"),
@@ -310,7 +308,7 @@ def test_fechar_libera_a_conexao(cfg: Config) -> None:
     ],
 )
 def test_metodos_ainda_sem_dados_avisam_a_tarefa_em_vez_de_degradar(tmp_path: Path, chamada, tarefa: str) -> None:
-    """Nunca devolver preço bruto como "ajustado" nem opções sem gregas como "com gregas"."""
+    """Nunca devolver opções sem gregas como "com gregas" nem tabela vazia no lugar de dado que não existe."""
     cfg = carregar_config(data_dir=tmp_path)
     with (
         BaseEm(date(2020, 1, 2), cfg=cfg, permitir_nao_apta=True) as b,

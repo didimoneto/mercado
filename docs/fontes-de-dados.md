@@ -11,6 +11,10 @@
 
 ## Proventos / eventos corporativos
 - [V] B3 listedCompaniesProxy (não documentada): `GetListedCashDividends` dá dividendos e JCP desde ~1996, com dateApproval, data-com e valor. `GetListedSupplementCompany` dá desdobramentos, grupamentos, bonificações e subscrições. Lacuna: empresas deslistadas voltam vazias (viés de sobrevivência).
+- [V] Detalhes conferidos na Tarefa 4.0 (2026-10-10). URL: `https://sistemaswebb3-listados.b3.com.br/listedCompaniesProxy/CompanyCall/<Método>/<base64 do JSON>`.
+  - `GetInitialCompanies` `{"language","pageNumber","pageSize"}`: lista de ~3.500 emissores (código de 4 caracteres, `tradingName`, CNPJ, `type`: "1" empresas, "4" BDR/ETP, "7" outros); inclui deslistadas recentes (CIEL).
+  - `GetListedCashDividends` `{"language","pageNumber","pageSize","tradingName"}`: o `tradingName` é o nome de pregão **exato** (sem diferenciar maiúsculas e espaços nas pontas: "BRADESCO" dá 904 registros, "BRADESC" zero), igual ao NOMRES do COTAHIST. `pageSize` até 120; com 200 volta `totalRecords: null` e nenhum resultado (HTTP 200). Cada linha traz `typeStock` (ON/PN/PNA/PNB...; units não têm linha própria), `corporateAction` (DIVIDENDO, JRS CAP PROPRIO, RENDIMENTO), `dateApproval`, `lastDatePriorEx` (data-com), `valueCash`, `quotedPerShares` (1000 antes de ~2000: valor por mil ações) e o fechamento da data-com; **não** traz data de pagamento, e o provento pago em parcelas aparece em linhas idênticas (PETR4 25/04/2024: duas linhas de R$ 0,55015787).
+  - `GetListedSupplementCompany` `{"issuingCompany","language"}`: `stockDividends` (por ISIN; `factor` de DESDOBRAMENTO e BONIFICACAO é o percentual de ações novas — MGLU 2020 1:4 = 300, CIEL 2017 20% = 20 —, o de GRUPAMENTO é a própria razão — MGLU 2024 10:1 = 0,1), `subscriptions` (percentual e preço), `cashDividends` só dos proventos recentes, com `paymentDate`. Rótulos fora desses (ex.: "RESG TOTAL RV" da CIEL em 2024) não são eventos de ajuste. Emissor desconhecido: HTTP 200 com corpo vazio.
 - [V] CVM IPE: data de entrega (sem hora) de avisos aos acionistas, fatos relevantes e comunicados; cobre deslistadas; os valores ficam no documento.
 - [V] yfinance: só data-ex; soma dividendo e JCP da mesma data; sem data de anúncio. Uso só para conferência.
 
@@ -31,6 +35,7 @@
 
 ## Índices B3
 - [V] indexStatisticsProxy GetPortfolioDay (não documentada): IBOV diário desde 1968, IFIX desde 2012, um ano por chamada.
+- [V] Tarefa 4.0 (2026-10-10): `.../indexStatisticsProxy/IndexCall/GetPortfolioDay/<base64 de {"index","language","year"}>` (`year` em texto). `results` é uma matriz dia × mês (`day` 1–31, `rateValue1`..`rateValue12` em pt-BR, nulo sem pregão); `min`/`max` são agregados. 2024: 251 valores = 251 pregões, em todos os 25 índices de `config/dados.yaml` (IBOV, IFIX, IBXX, IBXL, IBRA, SMLL, MLCX, IDIV, IMOB, IFNC, ICON, IEEX, INDX, IMAT, UTIL, IGCX, IGCT, IGNM, ITAG, IVBX, ISEE, ICO2, BDRX, AGFS, IFIL). Ano em que o índice não existia: `results: null` (AGFS, IFIL em 2010); IFIX tem um valor só em 2010 (30/12).
 - [V] Só a carteira teórica atual. Não há histórico gratuito da carteira.
 
 ## yfinance / brapi

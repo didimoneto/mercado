@@ -1,0 +1,24 @@
+# Log da Tarefa 4 - Proventos, preço ajustado sob demanda e índices
+Data: 2026-10-10T05:21:22Z
+Status: completed
+
+## Resumo da Execucao
+- regras/ajuste.py (razão dos eventos da B3, fator por data-ex escalar e SQL, data-ex); liberado_provento; sufixo de ticker por espécie.
+- Tabelas indices e proventos (schemas + registro); BaseEm.precos(ajustado=True) via derivados/precos_ajustados.sql; BaseEm.proventos().
+- Fontes b3_indices (matriz dia × mês, ano fechado único + ano corrente datado) e b3_proventos (empresas, dinheiro paginado, suplemento; cópia datada; diagnóstico RF-10).
+- Armazem.tem_ok/ok_conferido com datado; ItemDownload.datado; Config.b3.
+- Fixtures reais em tests/fixtures/b3; testes unitários, integração, propriedade e rede.
+- Carga real validada numa cópia da base (scratchpad): índices 99.222 linhas, proventos 17.930 linhas.
+
+## Arquivos Modificados
+- Ver memory/task_4.md (Arquivos e Superficies Afetadas).
+
+## Testes Executados
+- uv run pytest -q: 995 passed, 7 deselected (baseline 898).
+- uv run pytest -m rede tests/rede/test_b3_json_rede.py: 2 passed.
+- ruff check/format, mypy: limpos.
+
+## Erros Encontrados
+- test_anti_lookahead_na_base_do_cotahist (Tarefa 3.0) lia toda tabela do registro: ajustado para tabela sem partição.
+- Fator multiplicado por evento trocado por soma do dinheiro por data-ex.
+- SQL lento (14 s para 4 tickers): filtros empurrados para o início (1 s).

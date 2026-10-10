@@ -103,3 +103,25 @@ def expr_classe(codbdi: pl.Expr, especi: pl.Expr, isin: pl.Expr, etfs: frozenset
         .then(pl.lit("acao"))
         .otherwise(pl.lit("outro"))
     )
+
+
+# Sufixo do código de negociação do lote padrão de cada espécie de ação (convenção da B3: PETR3 ON, PETR4
+# PN, USIM5 PNA, USIM6 PNB, ..., TAEE11 unit). Liga ao ativo os proventos que a B3 informa por espécie
+# (`typeStock` do GetListedCashDividends), não por ticker nem ISIN, e dá o emissor (4 caracteres) de um
+# ticker de ação.
+SUFIXO_POR_ESPECIE = {"ON": "3", "PN": "4", "PNA": "5", "PNB": "6", "PNC": "7", "PND": "8", "UNT": "11"}
+_SUFIXOS = "|".join(sorted(set(SUFIXO_POR_ESPECIE.values()), key=lambda s: (-len(s), s)))
+_EMISSOR_DO_TICKER = rf"^([A-Z0-9]{{4}})(?:{_SUFIXOS})$"
+
+
+def ticker_da_especie(emissor: str, especie: str) -> str | None:
+    """Ticker do lote padrão do emissor (4 caracteres, ex.: PETR) para a espécie (ON, PN, PNA...); None
+    se a espécie não tem sufixo conhecido."""
+    sufixo = SUFIXO_POR_ESPECIE.get(especie.strip().upper())
+    return None if sufixo is None else emissor + sufixo
+
+
+def expr_emissor_do_ticker(ticker: pl.Expr) -> pl.Expr:
+    """Emissor (4 primeiros caracteres) de um ticker de ação com sufixo de `SUFIXO_POR_ESPECIE` (PETR4 ->
+    PETR, TAEE11 -> TAEE); nulo nos demais (PETR4F, BOVA11 casa: filtre a classe antes)."""
+    return ticker.str.extract(_EMISSOR_DO_TICKER, 1)

@@ -2,7 +2,16 @@ import polars as pl
 import pytest
 
 from mercado.tabelas.registro import REGISTRO, Tabela, Versionamento, montar_registro
-from mercado.tabelas.schemas import COLUNAS_COMUNS, OPCOES, PRECOS, PREGOES, QUALIDADES, diferencas_de_schema
+from mercado.tabelas.schemas import (
+    COLUNAS_COMUNS,
+    INDICES,
+    OPCOES,
+    PRECOS,
+    PREGOES,
+    PROVENTOS,
+    QUALIDADES,
+    diferencas_de_schema,
+)
 
 SCHEMA_V = pl.Schema(
     {"cnpj": pl.String(), "dt_refer": pl.Date(), "conta": pl.String(), "versao": pl.Int32(), **COLUNAS_COMUNS}
@@ -20,17 +29,24 @@ def test_colunas_comuns_da_techspec() -> None:
     assert QUALIDADES == ("original", "revisado", "aproximado")
 
 
-@pytest.mark.parametrize("schema", [PREGOES, PRECOS, OPCOES])
+@pytest.mark.parametrize("schema", [PREGOES, PRECOS, OPCOES, INDICES])
 def test_schemas_do_cotahist_terminam_com_as_colunas_comuns(schema: pl.Schema) -> None:
     assert list(schema)[-len(COLUNAS_COMUNS) :] == list(COLUNAS_COMUNS)
     assert schema["data"] == pl.Date()
 
 
-def test_registro_tem_as_tabelas_do_cotahist_com_chave_e_particao() -> None:
+def test_schema_de_proventos_termina_com_as_colunas_comuns() -> None:
+    assert list(PROVENTOS)[-len(COLUNAS_COMUNS) :] == list(COLUNAS_COMUNS)
+    assert PROVENTOS["data_com"] == PROVENTOS["data_ex"] == pl.Date()
+
+
+def test_registro_tem_as_tabelas_com_chave_e_particao() -> None:
     assert {nome: (t.chave, t.particao, t.versionamento is not None) for nome, t in REGISTRO.items()} == {
         "pregoes": (("data",), "data", False),
         "precos": (("data", "ticker"), "data", False),
         "opcoes": (("data", "ticker"), "data", False),
+        "indices": (("data", "indice"), "data", False),
+        "proventos": (("isin", "tipo", "data_aprovacao", "data_com", "parcela"), "data_com", False),
     }
     assert all(nome == t.nome for nome, t in REGISTRO.items())
 

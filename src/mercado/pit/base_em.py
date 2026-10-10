@@ -34,7 +34,10 @@ import pyarrow as pa
 import pyarrow.dataset as ds
 
 from mercado.config import Config, carregar_config
+from mercado.derivados import sql_precos_ajustados
 from mercado.qualidade.estado import Estado, EstadoInvalido, ler_estado
+from mercado.regras.ajuste import TIPOS_DE_RAZAO, TIPOS_EM_DINHEIRO
+from mercado.regras.classes import TPMERC_LOTE
 from mercado.tabelas.escrita import anos_gravados, caminho_particao
 from mercado.tabelas.registro import REGISTRO, SUFIXO_VERSOES, Registro, Tabela
 from mercado.tabelas.schemas import SchemaInvalido, diferencas_de_schema
@@ -128,9 +131,15 @@ class BaseEm:
     def precos(
         self, tickers: Sequence[str] | None = None, desde: date | None = None, ajustado: bool = False
     ) -> pl.DataFrame:
-        """Preços brutos (por unidade) até D, ordenados por (data, ticker)."""
+        """Preços (por unidade) até D, ordenados por (data, ticker).
+
+        Brutos por padrão. Com `ajustado=True`, os preços (abertura, máxima, mínima, médio, fechamento e
+        ofertas) vêm multiplicados pelos fatores dos proventos liberados até D com data-ex até D, ligados
+        pelo ISIN (`mercado/derivados/precos_ajustados.sql`, fórmulas de `mercado.regras.ajuste`);
+        quantidade, negócios e volume continuam brutos.
+        """
         if ajustado:
-            raise NotImplementedError("preço ajustado por proventos chega na Tarefa 4.0 (dados-b3)")
+            return self._precos_ajustados(tickers, desde)
         condicoes: list[tuple[str, Any]] = []
         if tickers is not None:
             condicoes.append(("list_contains(?::VARCHAR[], ticker)", list(tickers)))
@@ -145,7 +154,11 @@ class BaseEm:
         return self._linhas("opcoes", [("objeto_ticker = ?", objeto)])
 
     def proventos(self, tickers: Sequence[str] | None = None) -> pl.DataFrame:
-        raise NotImplementedError("proventos chegam na Tarefa 4.0 (dados-b3)")
+        """Proventos e eventos societários liberados até D (aprovados antes de D), na ordem da chave."""
+        condicoes: list[tuple[str, Any]] = []
+        if tickers is not None:
+            condicoes.append(("list_contains(?::VARCHAR[], ticker)", list(tickers)))
+        return self._linhas("proventos", condicoes)
 
     def demonstracoes(self, cnpj: str) -> pl.DataFrame:
         raise NotImplementedError("demonstrações chegam na Tarefa 6.0 (dados-b3)")
@@ -163,6 +176,17 @@ class BaseEm:
         raise NotImplementedError("o Universo chega na Tarefa 7.0 (dados-b3)")
 
     # --- interno ----------------------------------------------------------------------------------
+
+    def _precos_ajustados(self, tickers: Sequence[str] | None, desde: date | None) -> pl.DataFrame:
+        parametros = {
+            "d": self.d,
+            "tpmerc_lote": TPMERC_LOTE,
+            "tickers": None if tickers is None else list(tickers),
+            "desde": desde,
+            "tipos_em_dinheiro": list(TIPOS_EM_DINHEIRO),
+            "tipos_de_razao": list(TIPOS_DE_RAZAO),
+        }
+        return self.sql(sql_precos_ajustados(), parametros).cast(self._registro["precos"].schema)
 
     def _linhas(self, nome: str, condicoes: list[tuple[str, Any]]) -> pl.DataFrame:
         """Linhas de `nome` que satisfazem todas as `condicoes` (SQL com `?`, valor), no schema canônico."""

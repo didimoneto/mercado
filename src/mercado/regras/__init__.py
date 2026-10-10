@@ -1,8 +1,8 @@
 """Regras de mercado da B3: única fonte de calendário, liberação, lote, ajuste e opções (techspec).
 
 Módulos: `calendario` (pregões), `liberacao` (`liberado_em` de cada dado), `lote` (FATCOT), `opcoes`
-(tipo, estilo, dias úteis até o vencimento) e `classes` (classe dos ativos do COTAHIST). `ajuste`
-chega na Tarefa 4.0; datas locais usam o fuso daqui.
+(tipo, estilo, dias úteis até o vencimento), `classes` (classe dos ativos do COTAHIST) e `ajuste`
+(fatores de proventos do preço ajustado); datas locais usam o fuso daqui.
 """
 
 from __future__ import annotations

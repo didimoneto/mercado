@@ -88,6 +88,35 @@ OPCOES = _com_colunas_comuns(
 )
 
 
+# Valor por ação (dinheiro) e razão de eventos dos proventos da B3: até 11 casas decimais no JSON.
+TIPO_VALOR_PROVENTO = pl.Decimal(24, 12)
+
+PROVENTOS = _com_colunas_comuns(
+    {
+        "emissor": pl.String(),  # código de 4 caracteres da B3 (PETR)
+        "ticker": pl.String(),  # ticker do lote padrão do ISIN na data-com
+        "isin": pl.String(),  # o ativo ajustado (o preço ajustado liga evento e preço pelo ISIN)
+        "tipo": pl.String(),  # `mercado.regras.ajuste.TIPOS`
+        "data_aprovacao": pl.Date(),
+        "data_com": pl.Date(),
+        "data_ex": pl.Date(),  # 1º pregão após a data-com; nulo se o calendário ainda não a conhece
+        "data_pagamento": pl.Date(),  # quando a B3 informa (só eventos recentes)
+        "valor": TIPO_VALOR_PROVENTO,  # dinheiro por ação (subscrição: preço de emissão); nulo nos eventos
+        "fator": TIPO_VALOR_PROVENTO,  # razão do evento (ações depois ÷ antes); nulo no dinheiro
+        "parcela": pl.Int32(),  # 1, 2... entre eventos iguais (a B3 repete o provento pago em parcelas)
+        "liberado_apos_data_com": pl.Boolean(),  # alerta: ficou público depois da data-com
+    }
+)
+
+INDICES = _com_colunas_comuns(
+    {
+        "data": pl.Date(),
+        "indice": pl.String(),  # código da B3 (IBOV, IFIX, SMLL...)
+        "valor": pl.Decimal(18, 2),  # pontos no fechamento
+    }
+)
+
+
 class SchemaInvalido(ValueError):
     """Linhas fora do schema canônico da tabela (colunas, tipos ou colunas comuns)."""
 

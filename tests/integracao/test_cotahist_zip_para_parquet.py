@@ -276,8 +276,11 @@ def test_opcao_sobre_deslistado_so_ate_d(carga: Carga) -> None:
 def test_anti_lookahead_na_base_do_cotahist(base_cotahist: Config, d: date) -> None:
     with BaseEm(d, cfg=base_cotahist) as base:
         for nome in REGISTRO:
-            todas = pl.read_parquet(base_cotahist.parquet_dir / nome / "ano=*" / "dados.parquet")
-            esperado = todas.filter(pl.col("liberado_em") <= d).height
+            if not anos_gravados(base_cotahist.parquet_dir, nome):  # tabela de outra fonte: vazia nesta base
+                esperado = 0
+            else:
+                todas = pl.read_parquet(base_cotahist.parquet_dir / nome / "ano=*" / "dados.parquet")
+                esperado = todas.filter(pl.col("liberado_em") <= d).height
             linhas = base.sql(f"SELECT count(*) AS n, max(liberado_em) AS m FROM {nome}").row(0, named=True)
             assert linhas["n"] == esperado
             assert linhas["m"] is None or linhas["m"] <= d

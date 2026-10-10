@@ -179,6 +179,21 @@ def test_copia_datada_um_arquivo_por_dia_e_idempotente_no_mesmo_dia(montar):
     assert len(armazem.manifesto()) == 2
 
 
+def test_tem_ok_datado_confere_a_copia_de_hoje(montar):
+    relogio = Relogio(datetime(2026, 10, 9, 12, 0, tzinfo=UTC))
+    armazem, servidor, _ = montar({URL: [httpx.Response(200, content=b"v1")]}, relogio=relogio)
+    assert not armazem.tem_ok("b3", URL, "p.json", datado=True)
+    copia = armazem.obter("b3", URL, "p.json", datado=True)
+    assert armazem.tem_ok("b3", URL, "p.json", datado=True)
+    assert armazem.ok_conferido("b3", URL, "p.json", datado=True) == dataclasses.replace(copia, baixado_agora=False)
+    assert not armazem.tem_ok("b3", URL, "p.json")  # sem data: outro caminho
+    relogio.atual += timedelta(days=1)
+    assert not armazem.tem_ok("b3", URL, "p.json", datado=True)  # amanhã: falta a cópia do dia
+    (linha,) = armazem.manifesto("b3")
+    assert armazem.conferir(linha) == dataclasses.replace(copia, baixado_agora=False)  # a de ontem, pelo manifesto
+    assert servidor.pedidos == [URL]
+
+
 def test_nome_explicito_com_subpasta(montar):
     armazem, _, cfg = montar({URL: [httpx.Response(200, content=b"x")]})
     r = armazem.obter("cotahist", URL, "2024/COTAHIST_A2024.ZIP")
@@ -380,6 +395,21 @@ def test_ok_conferido_devolve_o_mesmo_resultado_de_obter_sem_baixar(montar):
     assert servidor.pedidos == [URL]
 
 
+def test_conferir_usa_a_ultima_linha_ok_do_caminho_e_o_disco(montar):
+    armazem, servidor, cfg = montar({URL: [httpx.Response(200, content=b"v1"), httpx.Response(200, content=b"v22")]})
+    primeiro = armazem.obter("b3", URL)
+    (cfg.raw_dir / "b3" / "arquivo.csv").unlink()
+    segundo = armazem.obter("b3", URL)  # apagado: baixado de novo, outra linha ok no mesmo caminho
+    antiga, nova = armazem.manifesto("b3")
+    assert antiga.sha256 == primeiro.sha256 != nova.sha256
+    assert armazem.conferir(antiga) == armazem.conferir(nova) == dataclasses.replace(segundo, baixado_agora=False)
+    (cfg.raw_dir / "b3" / "arquivo.csv").write_bytes(b"v3!")  # mesmo tamanho, outro conteúdo
+    assert armazem.conferir(nova) is None
+    (cfg.raw_dir / "b3" / "arquivo.csv").unlink()
+    assert armazem.conferir(nova) is None
+    assert servidor.pedidos == [URL, URL]
+
+
 def test_tem_ok_recusa_bruto_alterado_e_renova_o_cache_quando_so_o_mtime_mudou(montar, monkeypatch):
     armazem, servidor, cfg = montar({URL: [httpx.Response(200, content=b"original")]})
     r = armazem.obter("b3", URL)
@@ -440,3 +470,9 @@ def test_manifesto_so_recebe_insercoes(montar):
     armazem.fechar()
     novas = _downloads(cfg)
     assert novas[: len(linhas)] == linhas and len(novas) == len(linhas) + 1
+
+
+def test_ok_conferido_datado_recusa_relogio_sem_fuso(montar):
+    armazem, _, _ = montar({}, relogio=lambda: datetime(2026, 10, 9, 12, 0))
+    with pytest.raises(ValueError, match="fuso"):
+        armazem.ok_conferido("b3", URL, "p.json", datado=True)

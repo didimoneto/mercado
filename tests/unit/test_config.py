@@ -90,3 +90,18 @@ def test_extensao_aninhada_invalida_e_recusada(tmp_path, extensao):
     arquivo.write_text(f'zip:\n  extensoes_aninhadas: ["{extensao}"]\n')
     with pytest.raises(ValueError, match="extensoes_aninhadas"):
         carregar_config(arquivo, data_dir=tmp_path)
+
+
+def test_parametros_da_b3(tmp_path, monkeypatch):
+    monkeypatch.delenv("MERCADO_CONFIG", raising=False)
+    cfg = carregar_config(data_dir=tmp_path)
+    assert cfg.b3.indices[:2] == ("IBOV", "IFIX")
+    assert {"SMLL", "IDIV", "IMOB"} <= set(cfg.b3.indices)
+    assert cfg.b3.pagina_proventos == 120
+    arquivo = tmp_path / "dados.yaml"
+    arquivo.write_text("b3:\n  pagina_proventos: 200\n")
+    with pytest.raises(ValueError, match="pagina_proventos"):
+        carregar_config(arquivo, data_dir=tmp_path)
+    arquivo.write_text("b3:\n  indices: [IBOV, ibov]\n")
+    with pytest.raises(ValueError, match="índice"):
+        carregar_config(arquivo, data_dir=tmp_path)

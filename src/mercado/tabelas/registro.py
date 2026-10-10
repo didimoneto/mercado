@@ -19,7 +19,7 @@ from types import MappingProxyType
 
 import polars as pl
 
-from mercado.tabelas.schemas import COLUNAS_COMUNS, OPCOES, PRECOS, PREGOES
+from mercado.tabelas.schemas import COLUNAS_COMUNS, INDICES, OPCOES, PRECOS, PREGOES, PROVENTOS
 
 
 @dataclass(frozen=True)
@@ -84,4 +84,11 @@ REGISTRO: Registro = montar_registro(
     Tabela("pregoes", PREGOES, chave=("data",), particao="data"),
     Tabela("precos", PRECOS, chave=("data", "ticker"), particao="data"),
     Tabela("opcoes", OPCOES, chave=("data", "ticker"), particao="data"),
+    Tabela("indices", INDICES, chave=("data", "indice"), particao="data"),
+    Tabela(
+        "proventos",
+        PROVENTOS,
+        chave=("isin", "tipo", "data_aprovacao", "data_com", "parcela"),
+        particao="data_com",
+    ),
 )

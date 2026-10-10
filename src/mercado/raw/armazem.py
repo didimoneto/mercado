@@ -172,9 +172,7 @@ class Armazem:
         `ValueError` antes de qualquer requisição. Uma falha definitiva de rede vira linha `falha` no
         manifesto e um resultado com `ok=False`; nunca levanta.
         """
-        momento = self._agora()
-        if momento.tzinfo is None:
-            raise ValueError("o relógio do armazém precisa devolver datetime com fuso")
+        momento = self._momento()
         relativo = _caminho_relativo(fonte, url, nome)
         if datado:
             relativo = _datar(relativo, momento)
@@ -183,14 +181,10 @@ class Armazem:
             raise ValueError(f"{relativo} já pertence a {dono}; use `nome` distinto")
         caminho = self._cfg.raw_dir / relativo
 
-        existente = self._ultimo_ok(url, relativo)
+        existente = self._resultado_conferido(url, relativo)
         if existente is not None:
-            if self._vale_no_disco(existente):
-                log.debug("já no armazém: %s", relativo)
-                return ResultadoDownload(
-                    fonte, url, caminho, "ok", existente.carga_id, existente.sha256, existente.bytes
-                )
-            log.warning("bruto ausente ou alterado no disco, baixando de novo: %s", relativo)
+            log.debug("já no armazém: %s", relativo)
+            return existente
 
         try:
             tamanho = self._http.baixar(url, caminho, metodo=metodo, **kwargs_http)
@@ -206,6 +200,13 @@ class Armazem:
         self._registrar(resultado, momento)
         log.info("baixado %s -> %s (%d bytes)", url, relativo, tamanho)
         return resultado
+
+    def _momento(self) -> datetime:
+        """O agora do relógio do armazém; recusa relógio sem fuso (o dia da cópia datada depende dele)."""
+        momento = self._agora()
+        if momento.tzinfo is None:
+            raise ValueError("o relógio do armazém precisa devolver datetime com fuso")
+        return momento
 
     def extrair(self, resultado: ResultadoDownload) -> list[Path]:
         """Extrai um ZIP do armazém em `data/extraido/<fonte>/<nome sem .zip>/` (refeito a cada chamada)."""
@@ -230,26 +231,35 @@ class Armazem:
             parametros.append(fonte)
         return self._linhas(consulta + " ORDER BY baixado_em, url", parametros)
 
-    def ok_conferido(self, fonte: str, url: str, nome: str | None = None) -> ResultadoDownload | None:
+    def ok_conferido(
+        self, fonte: str, url: str, nome: str | None = None, *, datado: bool = False
+    ) -> ResultadoDownload | None:
         """O resultado que `obter(fonte, url, nome)` devolveria sem baixar, ou None se precisaria baixar.
 
-        Recebe os mesmos argumentos de `obter` e monta o caminho pela mesma regra (sem `datado`, que
-        depende do dia do download). Faz a mesma conferência de `obter` (tamanho + mtime, sha256 se
-        divergirem; pode renovar `cache_disco`), então um bruto apagado ou alterado no disco volta a
-        ser pendente para `Fonte.pendentes`. Nunca baixa. Argumentos inválidos levantam `ValueError`,
-        como em `obter`.
+        Recebe os mesmos argumentos de `obter` e monta o caminho pela mesma regra; com `datado=True`, o
+        da cópia de hoje (o dia local do relógio do armazém, como em `obter`). Faz a mesma conferência
+        de `obter` (tamanho + mtime, sha256 se divergirem; pode renovar `cache_disco`), então um bruto
+        apagado ou alterado no disco volta a ser pendente para `Fonte.pendentes`. Nunca baixa.
+        Argumentos inválidos levantam `ValueError`, como em `obter`.
         """
         relativo = _caminho_relativo(fonte, url, nome)
-        linha = self._ultimo_ok(url, relativo)
-        if linha is None or not self._vale_no_disco(linha):
-            return None
-        return ResultadoDownload(
-            fonte, url, self._cfg.raw_dir / relativo, "ok", linha.carga_id, linha.sha256, linha.bytes
-        )
+        if datado:
+            relativo = _datar(relativo, self._momento())
+        return self._resultado_conferido(url, relativo)
 
-    def tem_ok(self, fonte: str, url: str, nome: str | None = None) -> bool:
-        """Se `obter(fonte, url, nome)` devolveria o bruto sem baixar (ver `ok_conferido`)."""
-        return self.ok_conferido(fonte, url, nome) is not None
+    def conferir(self, linha: LinhaManifesto) -> ResultadoDownload | None:
+        """O bruto do caminho de `linha` (uma linha do `manifesto`), conferido com o disco; None se não vale.
+
+        Usa a última linha `ok` da mesma URL no mesmo caminho (não necessariamente `linha`: um bruto
+        baixado de novo depois de apagado tem uma linha mais recente) e faz a mesma conferência de
+        `obter`. É como uma fonte confere um bruto que achou no manifesto (ex.: a cópia datada de um dia
+        anterior) sem refazer a regra de nome do armazém. Nunca baixa.
+        """
+        return self._resultado_conferido(linha.url, linha.caminho)
+
+    def tem_ok(self, fonte: str, url: str, nome: str | None = None, *, datado: bool = False) -> bool:
+        """Se `obter(fonte, url, nome, datado=datado)` devolveria o bruto sem baixar (ver `ok_conferido`)."""
+        return self.ok_conferido(fonte, url, nome, datado=datado) is not None
 
     def conferir_integridade(self, fonte: str | None = None) -> list[LinhaManifesto]:
         """Recalcula o sha256 de todo bruto ok e devolve as últimas linhas `ok` que não conferem com o disco.
@@ -281,6 +291,22 @@ class Armazem:
             [url, relativo],
         )
         return linhas[0] if linhas else None
+
+    def _resultado_conferido(self, url: str, relativo: str) -> ResultadoDownload | None:
+        """O último download ok de `url` em `relativo`, se ainda confere com o disco; senão None.
+
+        É a conferência comum de `obter`, `ok_conferido` e `conferir`. Um bruto registrado que sumiu ou
+        mudou no disco gera um aviso (ele volta a ser pendente e é baixado de novo por `obter`).
+        """
+        linha = self._ultimo_ok(url, relativo)
+        if linha is None:
+            return None
+        if not self._vale_no_disco(linha):
+            log.warning("bruto ausente ou alterado no disco: %s", relativo)
+            return None
+        return ResultadoDownload(
+            linha.fonte, url, self._cfg.raw_dir / relativo, "ok", linha.carga_id, linha.sha256, linha.bytes
+        )
 
     def _dono_do_caminho(self, relativo: str, *, outra_que: str) -> str | None:
         """URL diferente de `outra_que` que já tem download ok em `relativo`, se houver."""

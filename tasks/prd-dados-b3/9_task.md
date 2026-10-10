@@ -43,6 +43,13 @@ Fechar o PRD: comando `mercado dados atualizar` idempotente para o último preg�
 
 Ver techspec: "Interfaces de Linha de Comando", "Testes de Sanidade / Regressão de Resultados" e "Sequenciamento" (itens 9 e 10). Pontos a validar no PRD, "Resumo Executivo".
 
+Follow-up da review da Tarefa 4.0 (m8, desempenho da carga diária): `B3ProventosFonte._copias_que_valem`
+materializa em Python o manifesto inteiro de `b3_proventos` (~600 mil linhas/ano) duas vezes por carga
+(`pendentes()` via `emissores()` e `disponiveis()`), e `pendentes()` faz ~1.700 `tem_ok`/`ok_conferido`, cada um
+com um scan de `downloads` (`Armazem._ultimo_ok` sem índice). Fazer: filtrar o manifesto no DuckDB (por endpoint e
+só a última linha ok por caminho, `QUALIFY row_number() ...`) em vez de trazer tudo para Python; criar índice em
+`downloads(url, caminho)` ou conferir em lote. Medir o tempo de `atualizar` com o manifesto de 1+ ano.
+
 ## Critérios de Sucesso
 
 - Base real apta (`estado.json` com `apta=true`) de 2010 até o último pregão publicado
