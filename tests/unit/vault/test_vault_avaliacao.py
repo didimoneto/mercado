@@ -36,10 +36,12 @@ from mercado.vault.avaliacao import (
     data_da_avaliacao,
     indice_de_notas,
     ler_notas_citadas,
+    ordem_do_rotulo,
     pasta_das_copias,
     perguntas_a_avaliar,
     reservar_rotulo,
     resumir,
+    rotulo_da_avaliacao,
     sortear_amostra,
 )
 from mercado.vault.banco import Banco, BancoInvalido
@@ -125,6 +127,28 @@ def test_reservar_rotulo_nao_sobrescreve_nem_divide_execucao(tmp_path: Path) -> 
     (pasta_das_copias(execucoes) / f"{D}-6").mkdir(parents=True)
     assert reservar_rotulo(pasta, execucoes, DIA) == f"{D}-7"
     assert not (execucoes / f"{D}-6").exists()
+
+
+def test_ordem_do_rotulo_inverte_o_rotulo_da_avaliacao() -> None:
+    for n in (1, 2, 3, 10):
+        assert ordem_do_rotulo(rotulo_da_avaliacao(DIA, n), DIA) == n
+    assert rotulo_da_avaliacao(DIA, 1) == D and rotulo_da_avaliacao(DIA, 2) == f"{D}-2"
+    for invalido in (
+        f"{D}-1",
+        f"{D}-02",
+        f"{D}-x",
+        f"{D}2",
+        f"{D}-",
+        f"{D}-0",
+        f"{D}-²",
+        f"{D}-٣",
+        f"{D}x3",
+        "2000-01-01",
+    ):
+        with pytest.raises(ValueError, match="não é de uma avaliação"):
+            ordem_do_rotulo(invalido, DIA)
+    with pytest.raises(ValueError):
+        rotulo_da_avaliacao(DIA, 0)
 
 
 def test_pasta_das_copias_fica_fora_da_pasta_dos_logs(tmp_path: Path) -> None:

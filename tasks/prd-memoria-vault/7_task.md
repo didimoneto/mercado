@@ -1,5 +1,5 @@
 ---
-status: pending
+status: completed
 title: "Tarefa 7.0: Núcleo v1 do Vault (~150 notas aprovadas)"
 type: knowledge
 complexity: high
@@ -31,7 +31,7 @@ Usar o fluxo de lotes para construir o núcleo v1: listas de tópicos por área 
 - [ ] 7.4 Casos históricos datados (lote próprio)
 - [ ] 7.5 Integridade zerada e MOCs completos
 - [ ] 7.6 Avaliação final + calibração do juiz + lotes de lacunas
-- [ ] 7.7 Rodar todos os testes
+- [x] 7.7 Rodar todos os testes
 
 ## Detalhes de Implementação
 

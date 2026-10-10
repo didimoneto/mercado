@@ -5,5 +5,6 @@ pendências em `estado_lote`, saída do verificador em `verificacao`, relatório
 guarda de escrita via git (`guarda`), incorporação das notas aprovadas (`incorporar`) e avaliação pelo Banco de
 perguntas de referência (`banco`: formato e validação de `avaliacao/perguntas.yaml`; `avaliacao`: respondedor +
 juiz; modelos em `resultado_avaliacao`, relatório e amostra em `relatorio_avaliacao`, calibração em `calibracao`).
-Os JSON Schemas dos agentes são gerados por `esquema_json`.
+Os JSON Schemas dos agentes são gerados por `esquema_json`. Núcleo v1: listas de tópicos por área
+(`topicos`: `_config/topicos.yaml`, validação e o pedido de cada Lote) e progresso contra a meta (`nucleo`).
 """

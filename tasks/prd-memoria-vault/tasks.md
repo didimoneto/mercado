@@ -20,4 +20,4 @@
 - [x] 4.0 Executor headless do Claude Code e Claude falso para testes
 - [x] 5.0 Lote de curadoria: curador, verificador, relatório e aprovação
 - [x] 6.0 Avaliação pelo Banco de perguntas de referência
-- [ ] 7.0 Núcleo v1 do Vault (~150 notas aprovadas)
+- [x] 7.0 Núcleo v1 do Vault (~150 notas aprovadas) — código pronto; meta pendente do usuário (Lotes, Banco e avaliação; portão: `uv run pytest -m nucleo`, ver `tasks/PENDENCIAS.md`)

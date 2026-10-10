@@ -9,8 +9,19 @@ Manter apenas contexto duravel e cross-task. Nao duplicar fatos obvios do reposi
 - Tarefa 5.0 concluída: `mercado.vault.lote` (`rodar_lote`, `retomar_lote`, `aprovar`, `analisar`), `mercado.vault.guarda` (git + fotografia), `mercado.vault.incorporar` (`planejar`/`simular`/`aplicar`, `definir_campo`), CLI `vault lote [--retomar]` e `vault aprovar`, prompts `prompts/vault/` (rascunho v001) e `schemas/vault/verificacao.json`.
 - Tarefa 4.0 concluída: `mercado.llm.claude` (`ExecutorClaude`, `RespostaClaude`, `montar_comando`, `interpretar_saida`), Claude falso `tests/fakes/claude_fake.py` e fixture `claude_falso` em `tests/conftest.py`.
 - Tarefa 6.0 concluída (código): `mercado.vault.banco` (Banco de perguntas), `mercado.vault.avaliacao` (`avaliar`, `calibrar`), CLI `vault avaliar`/`vault calibrar`, prompts `respondedor`/`juiz` (rascunho v001) e schemas gerados. `avaliacao/perguntas.yaml` = 72 perguntas em rascunho, **nenhuma aprovada** (decisão do usuário).
+- Tarefa 7.0 (núcleo v1) — código pronto, **meta não atingida**: listas de tópicos em rascunho
+  (`knowledge/_config/topicos.yaml`, `mercado.vault.topicos`, `mercado vault topicos`), `mercado.vault.nucleo.progresso`
+  e o portão `uv run pytest -m nucleo`. 0 Lotes, 0 notas aprovadas: dependem do usuário (PENDENCIAS `[memoria-vault #7]`).
 
 - Avaliação: acerto = coberta (nota citada existente e relevante) e correta; "não encontrado no Vault" não vai ao juiz. Cópia própria em `runs/avaliacao/<D>/vault/` (não o cache `runs/vault/`). Schemas de agentes são gerados de modelos pydantic por `vault.esquema_json.schema_de` (padrão para novos agentes, ex.: PRD 4).
+
+## Núcleo v1 — métricas (RF da Tarefa 7.0; preencher a cada Lote)
+| Lote | Notas (aprovadas/rejeitadas) | Tempo de revisão | Divergências do verificador | Observações |
+|------|------------------------------|------------------|-----------------------------|-------------|
+| (nenhum Lote real até 2026-10-10) | 0 | — | — | listas de tópicos em rascunho |
+
+- Avaliação final: não rodada (Banco com 0 de 72 perguntas aprovadas). Concordância do juiz: não medida.
+- Lote de teste da 5.0 (comportamental, 2 notas, não aprovado) não conta.
 
 ## Decisoes Compartilhadas
 - `Nota.meta` é bruto; validar com `schema.validar_nota` (`FrontmatterInvalido`). Erros de leitura em `Nota.erro`. `listar_notas` mostra duplicados; `carregar_vault` levanta `NomeDuplicado`.
@@ -35,6 +46,9 @@ Manter apenas contexto duravel e cross-task. Nao duplicar fatos obvios do reposi
 
 - Staging `knowledge/_lotes/*` é ignorado pelo git; pedido/relatório/notas-do-curador na raiz do Lote não são notas (`nota.ARQUIVOS_DO_LOTE`). Integridade de Lote = simulação pós-movimento (`incorporar.simular`). Lote/aprovar exigem o repositório inteiro limpo fora de `_lotes/`.
 - Testes com git: `tests/fakes/repo_git.py` (`iniciar_repo`) e `tests/fakes/vault_lote.py` (Vault mínimo, `conceito`, `caso`, `verificacao`); `ClaudeFalso.passos` recomeça o roteiro.
+- Listas de tópicos: `_config/topicos.yaml` (fora da cópia: tem os nomes dos Casos futuros); tópico = nome da nota
+  futura; Lote de Casos pedido na `area_do_lote` (macro). `vault topicos` conta como feito o tópico cujo nome já é
+  nota no Vault. Marcador `nucleo` = portão de aceitação sobre o `knowledge/` real (fora da suíte padrão).
 
 ## Riscos Abertos
 - Formato da Lição (frontmatter vs `_evidencia/`) a decidir pelo usuário antes das Tarefas 3.0/5.0 do revisor.

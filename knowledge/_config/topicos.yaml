@@ -1,0 +1,594 @@
+# Listas de tópicos por área do núcleo v1 (RF-07; Tarefa 7.0 do PRD memoria-vault).
+#
+# RASCUNHO escrito pelo Claude (execução autônoma da Tarefa 7.0): nenhuma lista está aprovada. O Lote de uma
+# área só deve rodar depois que o usuário revisar a lista dela e trocar `aprovada_por_usuario` para true
+# (edite, troque, acrescente ou apague tópicos à vontade: cada área precisa de ao menos 8; o planejado é até 20,
+# e passar disso com os Lotes de lacunas só gera um alerta).
+#
+# Cada tópico é uma nota futura: `nome` (kebab-case, o nome da nota), `tipo` e `escopo` (uma linha, sem ";").
+# Notas de conceito, regra e setor são atemporais: sem anos no nome nem tickers (ano só no escopo de regra:
+# lei e vigência). Regras que mudaram no tempo têm um tópico por versão. As vigências e as datas dos Casos aqui
+# são CANDIDATAS: o curador confirma na fonte oficial e o verificador confere antes da revisão.
+#
+# Validar: `uv run mercado vault topicos`  (mostra o comando `mercado vault lote` de cada lista).
+# Esta pasta (_config/) não é lida como nota e nunca vai para a cópia do analista.
+
+areas:
+  fundamentalista:
+    aprovada_por_usuario: false
+    topicos:
+      - nome: demonstracoes-financeiras-padronizadas
+        tipo: conceito
+        escopo: "DFP e ITR entregues à CVM: o que cada formulário traz, prazos de entrega em geral e onde consultar."
+      - nome: balanco-patrimonial
+        tipo: conceito
+        escopo: "Ativo, passivo e patrimônio líquido, circulante e não circulante, e o que olhar primeiro."
+      - nome: demonstracao-do-resultado
+        tipo: conceito
+        escopo: "Da receita líquida ao lucro líquido: custos, despesas, resultado financeiro e impostos."
+      - nome: demonstracao-dos-fluxos-de-caixa
+        tipo: conceito
+        escopo: "Caixa operacional, de investimento e de financiamento, e por que difere do lucro."
+      - nome: ebitda-e-ebit
+        tipo: conceito
+        escopo: "Definições, EBITDA ajustado, a instrução da CVM sobre divulgação e as limitações do indicador."
+      - nome: preco-sobre-lucro
+        tipo: conceito
+        escopo: "P/L corrente e projetado, lucro por ação e quando o múltiplo engana."
+      - nome: valor-da-firma-e-ev-ebitda
+        tipo: conceito
+        escopo: "Valor da firma (EV), dívida líquida e o múltiplo EV/EBITDA para comparar estruturas de capital."
+      - nome: preco-sobre-valor-patrimonial
+        tipo: conceito
+        escopo: "P/VPA, uso em bancos e empresas intensivas em ativos, e relação com o ROE."
+      - nome: roe-e-roic
+        tipo: conceito
+        escopo: "Retorno sobre patrimônio e sobre capital investido, decomposição DuPont e efeito da alavancagem."
+      - nome: margens-operacionais
+        tipo: conceito
+        escopo: "Margem bruta, EBITDA, operacional e líquida, e como compará-las entre setores."
+      - nome: divida-liquida-e-alavancagem
+        tipo: conceito
+        escopo: "Dívida líquida/EBITDA, cobertura de juros, covenants de debêntures e perfil de vencimentos."
+      - nome: fluxo-de-caixa-descontado
+        tipo: conceito
+        escopo: "Fluxo de caixa livre, WACC, perpetuidade e sensibilidade das premissas."
+      - nome: dividend-yield-e-payout
+        tipo: conceito
+        escopo: "Dividend yield, payout, dividendo mínimo obrigatório da Lei das S.A. e sustentabilidade dos proventos."
+      - nome: qualidade-dos-lucros
+        tipo: conceito
+        escopo: "Itens não recorrentes, accruals, conversão de lucro em caixa e sinais de alerta contábil."
+
+  tecnica:
+    aprovada_por_usuario: false
+    topicos:
+      - nome: tendencia-topos-e-fundos
+        tipo: conceito
+        escopo: "Definição de tendência por topos e fundos, linhas de tendência e mudanças de tendência."
+      - nome: suporte-e-resistencia
+        tipo: conceito
+        escopo: "Zonas de suporte e resistência, inversão de papéis e por que funcionam (ou não)."
+      - nome: medias-moveis
+        tipo: conceito
+        escopo: "Médias simples e exponenciais, cruzamentos e defasagem do sinal."
+      - nome: volume-e-confirmacao
+        tipo: conceito
+        escopo: "Volume financeiro e de negócios como confirmação de movimentos e rompimentos."
+      - nome: indice-de-forca-relativa
+        tipo: conceito
+        escopo: "IFR (RSI): cálculo, sobrecompra e sobrevenda, e divergências."
+      - nome: macd
+        tipo: conceito
+        escopo: "MACD, linha de sinal e histograma: cálculo e leitura."
+      - nome: bandas-de-bollinger
+        tipo: conceito
+        escopo: "Bandas de Bollinger, estreitamento e relação com a volatilidade."
+      - nome: candlesticks
+        tipo: conceito
+        escopo: "Leitura de candles e os padrões mais citados, com a evidência sobre eles."
+      - nome: rompimentos-e-falsos-rompimentos
+        tipo: conceito
+        escopo: "Rompimento de faixas e de máximas, falsos rompimentos e filtros comuns."
+      - nome: gaps-de-preco
+        tipo: conceito
+        escopo: "Gaps de abertura, tipos de gap e o efeito de proventos e leilões no gráfico."
+      - nome: average-true-range
+        tipo: conceito
+        escopo: "ATR como medida de volatilidade para stops e dimensionamento."
+      - nome: limites-da-analise-tecnica
+        tipo: conceito
+        escopo: "O que a evidência acadêmica diz sobre regras técnicas, custos e mineração de dados."
+
+  macro:
+    aprovada_por_usuario: false
+    topicos:
+      - nome: taxa-selic-e-copom
+        tipo: conceito
+        escopo: "Selic meta e over, reuniões do Copom, comunicado e ata, e transmissão aos demais juros."
+      - nome: cdi-e-taxa-di
+        tipo: conceito
+        escopo: "CDI, taxa DI da B3 e por que é a referência de custo de oportunidade no Brasil."
+      - nome: regime-de-metas-de-inflacao
+        tipo: conceito
+        escopo: "IPCA, meta definida pelo CMN, intervalo de tolerância e expectativas do Boletim Focus."
+      - nome: curva-de-juros-e-di-futuro
+        tipo: conceito
+        escopo: "Estrutura a termo dos juros, contratos de DI futuro e o que a inclinação da curva sinaliza."
+      - nome: juro-real-e-ntn-b
+        tipo: conceito
+        escopo: "Juro real, Tesouro IPCA+ (NTN-B), inflação implícita e efeito no valuation."
+      - nome: cambio-e-fluxo-cambial
+        tipo: conceito
+        escopo: "Real contra o dólar, fluxo cambial, swaps cambiais do BCB e reservas internacionais."
+      - nome: balanco-de-pagamentos
+        tipo: conceito
+        escopo: "Transações correntes, conta financeira e investimento direto no país."
+      - nome: politica-fiscal-e-resultado-primario
+        tipo: conceito
+        escopo: "Resultado primário e nominal, regras fiscais em geral e prêmio de risco fiscal."
+      - nome: divida-publica
+        tipo: conceito
+        escopo: "Dívida bruta e líquida do governo geral, composição e sustentabilidade."
+      - nome: pib-e-indicadores-de-atividade
+        tipo: conceito
+        escopo: "PIB do IBGE, IBC-Br do BCB, produção industrial, varejo e serviços."
+      - nome: ciclos-economicos-e-acoes
+        tipo: conceito
+        escopo: "Fases do ciclo, setores cíclicos e defensivos e a relação com o mercado de ações."
+      - nome: risco-pais-e-cds
+        tipo: conceito
+        escopo: "CDS soberano, EMBI e notas de crédito soberano, e efeito sobre juros e câmbio."
+
+  micro:
+    aprovada_por_usuario: false
+    topicos:
+      - nome: oferta-e-demanda
+        tipo: conceito
+        escopo: "Curvas de oferta e demanda, equilíbrio e choques de oferta e de demanda."
+      - nome: elasticidade-preco
+        tipo: conceito
+        escopo: "Elasticidade-preço da demanda e repasse de custos ao consumidor."
+      - nome: estruturas-de-mercado
+        tipo: conceito
+        escopo: "Concorrência perfeita, monopólio, oligopólio e concorrência monopolística."
+      - nome: poder-de-precificacao
+        tipo: conceito
+        escopo: "Pricing power, marcas e diferenciação, e o reflexo nas margens."
+      - nome: economias-de-escala
+        tipo: conceito
+        escopo: "Custos fixos e variáveis, alavancagem operacional e economias de escala e de escopo."
+      - nome: barreiras-de-entrada-e-vantagem-competitiva
+        tipo: conceito
+        escopo: "Barreiras de entrada, custos de troca, efeitos de rede e fossos competitivos."
+      - nome: custo-de-oportunidade
+        tipo: conceito
+        escopo: "Custo de oportunidade do capital e decisões de investimento."
+      - nome: assimetria-de-informacao
+        tipo: conceito
+        escopo: "Seleção adversa, risco moral e sinalização, com exemplos de mercado de capitais."
+      - nome: problema-agente-principal
+        tipo: conceito
+        escopo: "Conflito entre gestores, controladores e minoritários, governança e níveis de listagem."
+      - nome: regulacao-de-setores
+        tipo: conceito
+        escopo: "Agências reguladoras, revisão tarifária e risco regulatório em setores concedidos."
+      - nome: livro-de-ofertas-e-spread
+        tipo: conceito
+        escopo: "Livro de ofertas, melhor compra e venda, spread e formação de preço."
+      - nome: custos-de-transacao-e-impacto-de-mercado
+        tipo: conceito
+        escopo: "Corretagem, emolumentos, spread e impacto de mercado de ordens grandes."
+
+  derivativos:
+    aprovada_por_usuario: false
+    topicos:
+      - nome: opcoes-de-compra-e-de-venda
+        tipo: conceito
+        escopo: "Call e put, titular e lançador, prêmio, preço de exercício e vencimento."
+      - nome: estilos-americano-e-europeu
+        tipo: conceito
+        escopo: "Diferença entre os estilos e quais predominam nas opções sobre ações da B3."
+      - nome: valor-intrinseco-e-valor-extrinseco
+        tipo: conceito
+        escopo: "Decomposição do prêmio e opções dentro, no e fora do dinheiro."
+      - nome: modelo-de-black-scholes
+        tipo: conceito
+        escopo: "Premissas, fórmula, uso com taxa DI e limitações do modelo."
+      - nome: volatilidade-historica
+        tipo: conceito
+        escopo: "Cálculo pelo desvio-padrão dos retornos, anualização e janelas."
+      - nome: volatilidade-implicita
+        tipo: conceito
+        escopo: "Volatilidade implícita no prêmio, comparação com a histórica e índices de volatilidade."
+      - nome: sorriso-de-volatilidade
+        tipo: conceito
+        escopo: "Smile e skew de volatilidade e a estrutura a termo da volatilidade."
+      - nome: delta
+        tipo: conceito
+        escopo: "Delta como sensibilidade ao preço do ativo e como hedge."
+      - nome: gama
+        tipo: conceito
+        escopo: "Gama, convexidade e risco perto do vencimento."
+      - nome: theta
+        tipo: conceito
+        escopo: "Decaimento temporal do prêmio e dias úteis no Brasil."
+      - nome: vega
+        tipo: conceito
+        escopo: "Sensibilidade à volatilidade implícita."
+      - nome: rho
+        tipo: conceito
+        escopo: "Sensibilidade aos juros e relevância com juros altos."
+      - nome: paridade-put-call
+        tipo: conceito
+        escopo: "Relação de não arbitragem entre call, put, ativo e juros, e efeito dos dividendos."
+      - nome: contratos-futuros-e-ajuste-diario
+        tipo: conceito
+        escopo: "Futuros de índice, dólar e DI na B3, ajuste diário e margem."
+      - nome: termo-de-acoes
+        tipo: conceito
+        escopo: "Contrato a termo de ações, taxa implícita e uso como financiamento."
+
+  estrategias-opcoes:
+    aprovada_por_usuario: false
+    topicos:
+      - nome: compra-de-opcoes-a-seco
+        tipo: conceito
+        escopo: "Compra de call ou put sem posição no ativo: perda máxima, ponto de equilíbrio e efeito do theta."
+      - nome: venda-coberta-de-calls
+        tipo: conceito
+        escopo: "Lançamento coberto (financiamento): retorno, risco de exercício e escolha do strike."
+      - nome: venda-de-puts-com-garantia
+        tipo: conceito
+        escopo: "Venda de put com caixa ou garantia: obrigação de compra e margem."
+      - nome: put-protetora
+        tipo: conceito
+        escopo: "Proteção de carteira ou ação com compra de put e custo da proteção."
+      - nome: collar
+        tipo: conceito
+        escopo: "Financiamento da put protetora com venda de call e o perfil de resultado."
+      - nome: trava-de-alta
+        tipo: conceito
+        escopo: "Travas de alta com calls ou com puts: montagem, ganho e perda máximos."
+      - nome: trava-de-baixa
+        tipo: conceito
+        escopo: "Travas de baixa com puts ou com calls: montagem, ganho e perda máximos."
+      - nome: borboleta-e-condor
+        tipo: conceito
+        escopo: "Borboleta e condor: aposta em lateralidade com risco limitado."
+      - nome: straddle-e-strangle
+        tipo: conceito
+        escopo: "Compra e venda de volatilidade com straddle e strangle, e risco da venda descoberta."
+      - nome: travas-de-calendario
+        tipo: conceito
+        escopo: "Spreads de vencimentos diferentes e exposição ao theta e ao vega."
+      - nome: rolagem-de-opcoes
+        tipo: conceito
+        escopo: "Rolar posições para outro strike ou vencimento e o custo envolvido."
+      - nome: gestao-de-estrategias-perto-do-vencimento
+        tipo: conceito
+        escopo: "Risco de exercício, pin risk e decisões na semana do vencimento."
+
+  risco:
+    aprovada_por_usuario: false
+    topicos:
+      - nome: volatilidade-como-medida-de-risco
+        tipo: conceito
+        escopo: "Desvio-padrão dos retornos, limites da medida e caudas gordas."
+      - nome: drawdown
+        tipo: conceito
+        escopo: "Drawdown máximo, duração e tempo de recuperação."
+      - nome: valor-em-risco
+        tipo: conceito
+        escopo: "VaR paramétrico e histórico, CVaR e limitações."
+      - nome: dimensionamento-por-risco-fixo
+        tipo: conceito
+        escopo: "Tamanho da posição a partir do risco por operação e da distância do stop."
+      - nome: criterio-de-kelly
+        tipo: conceito
+        escopo: "Fração de Kelly, Kelly fracionário e sensibilidade a erros de estimativa."
+      - nome: stop-loss-e-regras-de-saida
+        tipo: conceito
+        escopo: "Stops fixos, móveis e por volatilidade, e o efeito de gaps."
+      - nome: correlacao-e-diversificacao
+        tipo: conceito
+        escopo: "Correlação entre ativos, diversificação e aumento de correlação em crises."
+      - nome: beta-e-risco-sistematico
+        tipo: conceito
+        escopo: "Beta contra o Ibovespa, risco sistemático e risco específico."
+      - nome: risco-de-liquidez
+        tipo: conceito
+        escopo: "Volume médio, tamanho da posição relativo ao volume e custo de saída."
+      - nome: alavancagem-e-margem
+        tipo: conceito
+        escopo: "Alavancagem com margem, chamada de margem e liquidação forçada."
+      - nome: indices-de-sharpe-e-sortino
+        tipo: conceito
+        escopo: "Retorno ajustado ao risco, taxa livre de risco pelo CDI e armadilhas de cálculo."
+      - nome: risco-de-ruina
+        tipo: conceito
+        escopo: "Probabilidade de ruína, sequências de perdas e assimetria entre perder e recuperar."
+
+  b3-regras:
+    aprovada_por_usuario: false
+    topicos:
+      - nome: fases-do-pregao
+        tipo: conceito
+        escopo: "Pré-abertura, negociação contínua, call de fechamento e o que acontece em cada fase."
+      - nome: horario-de-negociacao-do-mercado-a-vista
+        tipo: regra
+        escopo: "Horários de negociação de ações e as mudanças sazonais ligadas ao horário de verão. Uma nota por versão relevante, com vigência confirmada nos comunicados da B3."
+      - nome: leiloes-de-abertura-e-fechamento
+        tipo: conceito
+        escopo: "Como o preço teórico do leilão é formado e quando o leilão acontece."
+      - nome: leilao-por-oscilacao-e-tuneis-de-negociacao
+        tipo: regra
+        escopo: "Túneis de negociação e de proteção, leilão por oscilação e prorrogação."
+      - nome: circuit-breaker
+        tipo: regra
+        escopo: "Interrupção do pregão por queda do Ibovespa: limites e tempos de parada, com vigência do regulamento atual."
+      - nome: liquidacao-em-d-mais-tres
+        tipo: regra
+        escopo: "Ciclo de liquidação de ações em três dias úteis (versão anterior), com a data de fim confirmada na B3."
+      - nome: liquidacao-em-d-mais-dois
+        tipo: regra
+        escopo: "Ciclo de liquidação em dois dias úteis, em vigor desde a migração (vigência candidata a partir de 2019, confirmar)."
+      - nome: lote-padrao-e-mercado-fracionario
+        tipo: conceito
+        escopo: "Lote padrão, mercado fracionário e diferenças de liquidez."
+      - nome: proventos-data-com-e-data-ex
+        tipo: conceito
+        escopo: "Data com, data ex, pagamento de dividendos e JCP, e ajuste de preço no dia ex."
+      - nome: vencimento-de-opcoes-na-terceira-segunda-feira
+        tipo: regra
+        escopo: "Vencimento das opções sobre ações na terceira segunda-feira do mês (versão anterior), com data de fim confirmada."
+      - nome: vencimento-de-opcoes-na-terceira-sexta-feira
+        tipo: regra
+        escopo: "Vencimento das opções sobre ações na terceira sexta-feira do mês (vigência candidata a partir de 2021, confirmar)."
+      - nome: ajuste-de-opcoes-por-proventos
+        tipo: regra
+        escopo: "Ajuste do preço de exercício por dividendos, JCP, bonificações e desdobramentos. Uma nota por versão se o critério mudou."
+      - nome: exercicio-de-opcoes
+        tipo: regra
+        escopo: "Exercício manual e automático no vencimento, atribuição ao lançador e liquidação."
+      - nome: emolumentos-e-tarifas-da-b3
+        tipo: regra
+        escopo: "Emolumentos e taxa de liquidação para pessoa física, diferença no day trade e vigência da tabela atual."
+      - nome: aluguel-de-acoes
+        tipo: conceito
+        escopo: "Empréstimo de ativos (BTC), doador e tomador, taxa e venda a descoberto."
+
+  tributacao:
+    aprovada_por_usuario: false
+    topicos:
+      - nome: aliquota-de-acoes-em-operacoes-comuns
+        tipo: regra
+        escopo: "Alíquota de 15% sobre o ganho líquido mensal em operações comuns (swing trade), Lei 11.033/2004."
+      - nome: isencao-de-vendas-de-acoes-ate-vinte-mil
+        tipo: regra
+        escopo: "Isenção para vendas de ações no mercado à vista até R$ 20 mil no mês e o que não entra nela."
+      - nome: tributacao-do-day-trade
+        tipo: regra
+        escopo: "Alíquota de 20% no day trade e IRRF de 1% sobre o resultado."
+      - nome: irrf-em-operacoes-comuns
+        tipo: regra
+        escopo: "Retenção de 0,005% sobre o valor das vendas e como é compensada no DARF."
+      - nome: compensacao-de-prejuizos
+        tipo: regra
+        escopo: "Compensação de prejuízos sem prazo, separação entre day trade e operações comuns."
+      - nome: apuracao-mensal-e-darf
+        tipo: regra
+        escopo: "Apuração mensal pelo próprio investidor, código do DARF, vencimento e valor mínimo."
+      - nome: custo-medio-de-aquisicao
+        tipo: regra
+        escopo: "Preço médio com corretagem e emolumentos e efeito de bonificações e desdobramentos."
+      - nome: tributacao-de-opcoes
+        tipo: regra
+        escopo: "Ganho em opções sem isenção, prêmio, exercício e custo da ação adquirida."
+      - nome: tributacao-de-etfs-de-acoes
+        tipo: regra
+        escopo: "ETFs de renda variável: 15% sem a isenção de R$ 20 mil."
+      - nome: tributacao-de-etfs-de-renda-fixa
+        tipo: regra
+        escopo: "ETFs de renda fixa e a tabela por prazo médio da carteira, Lei 13.043/2014."
+      - nome: tributacao-de-fundos-imobiliarios
+        tipo: regra
+        escopo: "Ganho de capital de 20% na venda de cotas de FII, sem isenção."
+      - nome: isencao-de-rendimentos-de-fii-requisitos-anteriores
+        tipo: regra
+        escopo: "Isenção dos rendimentos de FII para pessoa física com os requisitos originais (Lei 11.196/2005), com fim confirmado."
+      - nome: isencao-de-rendimentos-de-fii-requisitos-atuais
+        tipo: regra
+        escopo: "Requisitos atuais de cotistas e de participação máxima (Lei 14.754/2023), vigência a confirmar."
+      - nome: isencao-integral-de-dividendos
+        tipo: regra
+        escopo: "Dividendos isentos para pessoa física pela Lei 9.249/1995 (versão anterior), com fim confirmado."
+      - nome: retencao-sobre-dividendos-acima-do-limite-mensal
+        tipo: regra
+        escopo: "Retenção de IR sobre dividendos acima do limite mensal por fonte pagadora (Lei 15.270/2025), vigência a confirmar."
+      - nome: tributacao-de-juros-sobre-capital-proprio
+        tipo: regra
+        escopo: "Retenção de IR sobre JCP, tratamento para a empresa e mudanças recentes de alíquota a confirmar."
+
+  setores:
+    aprovada_por_usuario: false
+    topicos:
+      - nome: setor-bancario
+        tipo: setor
+        escopo: "Margem financeira, custo de crédito, índice de Basileia e o que move os bancos."
+      - nome: setor-de-seguros
+        tipo: setor
+        escopo: "Prêmios, sinistralidade, índice combinado e resultado financeiro das seguradoras."
+      - nome: setor-eletrico
+        tipo: setor
+        escopo: "Geração, transmissão e distribuição, contratos, hidrologia e revisão tarifária."
+      - nome: setor-de-saneamento
+        tipo: setor
+        escopo: "Concessões, regulação, tarifa e investimentos em saneamento."
+      - nome: setor-de-petroleo-e-gas
+        tipo: setor
+        escopo: "Preço do petróleo, câmbio, produção, refino e política de preços."
+      - nome: setor-de-mineracao-e-siderurgia
+        tipo: setor
+        escopo: "Minério de ferro, aço, demanda chinesa e ciclos de commodities."
+      - nome: setor-de-papel-e-celulose
+        tipo: setor
+        escopo: "Preço da celulose em dólar, custo caixa e ciclos de capacidade."
+      - nome: setor-de-agronegocio-e-proteinas
+        tipo: setor
+        escopo: "Grãos, carnes, câmbio, custo de ração e exportações."
+      - nome: setor-de-varejo
+        tipo: setor
+        escopo: "Vendas mesmas lojas, margem, capital de giro e sensibilidade a juros e renda."
+      - nome: setor-de-construcao-e-incorporacao
+        tipo: setor
+        escopo: "Lançamentos, vendas sobre oferta, distratos, crédito imobiliário e programas habitacionais."
+      - nome: setor-de-telecomunicacoes
+        tipo: setor
+        escopo: "Receita por usuário, capex de rede, espectro e consolidação."
+      - nome: setor-de-saude
+        tipo: setor
+        escopo: "Hospitais, planos de saúde, sinistralidade e regulação da ANS."
+      - nome: setor-de-concessoes-e-logistica
+        tipo: setor
+        escopo: "Rodovias, ferrovias, portos e aeroportos: contratos de concessão, tráfego e reajustes."
+
+  comportamental:
+    aprovada_por_usuario: false
+    topicos:
+      - nome: aversao-a-perda
+        tipo: conceito
+        escopo: "Teoria do prospecto, perdas pesando mais que ganhos e efeito nas decisões."
+      - nome: efeito-disposicao
+        tipo: conceito
+        escopo: "Vender ganhadores cedo e segurar perdedores, com evidência de investidores no Brasil."
+      - nome: excesso-de-confianca
+        tipo: conceito
+        escopo: "Excesso de confiança, giro excessivo e custo para o investidor."
+      - nome: ancoragem
+        tipo: conceito
+        escopo: "Ancoragem em preços de compra, máximas ou projeções."
+      - nome: vies-de-confirmacao
+        tipo: conceito
+        escopo: "Buscar só a informação que confirma a tese e como mitigar."
+      - nome: heuristica-da-disponibilidade
+        tipo: conceito
+        escopo: "Peso exagerado ao que é recente ou marcante."
+      - nome: comportamento-de-manada
+        tipo: conceito
+        escopo: "Efeito manada, bolhas e cascatas de informação."
+      - nome: contabilidade-mental
+        tipo: conceito
+        escopo: "Separar o dinheiro em contas mentais e efeito nas escolhas de carteira."
+      - nome: vies-de-recencia
+        tipo: conceito
+        escopo: "Extrapolar resultados recentes e efeito em fluxos para fundos."
+      - nome: falacia-do-custo-afundado
+        tipo: conceito
+        escopo: "Decidir pelo que já foi gasto e não pelo que se espera adiante."
+      - nome: vies-de-retrospectiva
+        tipo: conceito
+        escopo: "Achar, depois do fato, que o resultado era previsível, e o risco disso numa revisão de decisões."
+
+  academico:
+    aprovada_por_usuario: false
+    topicos:
+      - nome: hipotese-de-mercados-eficientes
+        tipo: conceito
+        escopo: "Formas fraca, semiforte e forte, testes e críticas."
+      - nome: capm
+        tipo: conceito
+        escopo: "Modelo de precificação de ativos, beta, prêmio de mercado e evidência empírica."
+      - nome: modelo-de-tres-fatores
+        tipo: conceito
+        escopo: "Fatores mercado, tamanho e valor, e extensões com rentabilidade e investimento."
+      - nome: fator-momento
+        tipo: conceito
+        escopo: "Momento de médio prazo, construção da carteira e crashes de momento."
+      - nome: fator-valor
+        tipo: conceito
+        escopo: "Ações baratas por múltiplos e o prêmio de valor."
+      - nome: fator-tamanho
+        tipo: conceito
+        escopo: "Prêmio de empresas pequenas e a controvérsia sobre ele."
+      - nome: fator-qualidade
+        tipo: conceito
+        escopo: "Rentabilidade, baixa alavancagem e estabilidade de lucros como fator."
+      - nome: anomalia-de-baixa-volatilidade
+        tipo: conceito
+        escopo: "Ações de baixo risco com retorno ajustado melhor que o previsto pelo CAPM."
+      - nome: reversao-de-curto-prazo
+        tipo: conceito
+        escopo: "Reversão de retornos em horizontes curtos e o papel da liquidez."
+      - nome: fatores-de-risco-no-brasil
+        tipo: conceito
+        escopo: "O que os estudos com dados brasileiros mostram sobre os fatores, incluindo as séries do NEFIN-USP."
+      - nome: premio-de-risco-das-acoes-no-brasil
+        tipo: conceito
+        escopo: "Retorno das ações contra o CDI no longo prazo e a dificuldade de medir o prêmio."
+      - nome: mineracao-de-dados-e-replicacao
+        tipo: conceito
+        escopo: "Múltiplos testes, p-hacking, replicação de anomalias e decaimento depois da publicação."
+
+# Lote próprio dos Casos históricos (subtarefa 7.4). Pedido na `area_do_lote`; cada Caso vai para `casos/` com a
+# `area` que ilustra e a `data_conhecimento` em que o fato ficou público (candidata: o curador confirma na fonte).
+casos:
+  aprovada_por_usuario: false
+  area_do_lote: macro
+  topicos:
+    - nome: oferta-de-capitalizacao-da-petrobras-2010
+      area: fundamentalista
+      data_conhecimento: 2010-09-23
+      escopo: "Oferta de ações com cessão onerosa, diluição de minoritários e efeito no preço."
+    - nome: rebaixamento-da-nota-dos-eua-2011
+      area: macro
+      data_conhecimento: 2011-08-05
+      escopo: "Primeiro rebaixamento da nota soberana americana e a reação dos mercados globais e da B3."
+    - nome: reducao-de-tarifas-de-energia-mp-579-2012
+      area: setores
+      data_conhecimento: 2012-09-11
+      escopo: "Renovação antecipada das concessões de energia e o risco regulatório no setor elétrico."
+    - nome: taper-tantrum-2013
+      area: macro
+      data_conhecimento: 2013-05-22
+      escopo: "Sinalização de redução de compras de ativos pelo Fed e a alta do dólar e dos juros no Brasil."
+    - nome: deflagracao-da-lava-jato-2014
+      area: setores
+      data_conhecimento: 2014-03-17
+      escopo: "Início da operação e o efeito sobre estatais, construtoras e governança."
+    - nome: perda-do-grau-de-investimento-2015
+      area: macro
+      data_conhecimento: 2015-09-09
+      escopo: "Rebaixamento do Brasil abaixo do grau de investimento e efeitos em juros, câmbio e fluxo."
+    - nome: joesley-day-2017
+      area: risco
+      data_conhecimento: 2017-05-17
+      escopo: "Divulgação da delação, circuit breaker no pregão seguinte e gap de abertura."
+    - nome: greve-dos-caminhoneiros-2018
+      area: macro
+      data_conhecimento: 2018-05-21
+      escopo: "Paralisação nacional, choque de oferta, intervenção na política de preços de combustíveis."
+    - nome: circuit-breakers-na-pandemia-2020
+      area: b3-regras
+      data_conhecimento: 2020-03-09
+      escopo: "Sequência de circuit breakers em março e o que o caso ensina sobre risco de cauda."
+    - nome: selic-na-minima-historica-2020
+      area: macro
+      data_conhecimento: 2020-08-05
+      escopo: "Corte da Selic à mínima histórica, migração de investidores para a bolsa e efeito em múltiplos."
+    - nome: inicio-do-ciclo-de-alta-da-selic-2021
+      area: macro
+      data_conhecimento: 2021-03-17
+      escopo: "Primeira alta depois da mínima, inflação acima da meta e efeito em ações de crescimento."
+    - nome: inconsistencias-contabeis-da-americanas-2023
+      area: fundamentalista
+      data_conhecimento: 2023-01-11
+      escopo: "Fato relevante sobre inconsistências contábeis, colapso do preço e lições de qualidade dos lucros."
+    - nome: pacote-fiscal-e-alta-do-dolar-2024
+      area: macro
+      data_conhecimento: 2024-11-27
+      escopo: "Anúncio do pacote fiscal com mudança no IR, reação do câmbio e da curva de juros."
+    - nome: lei-de-tributacao-de-dividendos-2025
+      area: tributacao
+      data_conhecimento: 2025-11-26
+      escopo: "Sanção da lei que cria retenção sobre dividendos acima do limite mensal e o IR mínimo."

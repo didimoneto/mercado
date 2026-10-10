@@ -192,15 +192,35 @@ def perguntas_a_avaliar(
     return SelecaoDePerguntas(perguntas, filtro, tuple(problemas))
 
 
+def rotulo_da_avaliacao(d: date, n: int) -> str:
+    """O rótulo da `n`-ésima avaliação com data D (n ≥ 1): `AAAA-MM-DD` e, no mesmo dia, `AAAA-MM-DD-N`."""
+    if n < 1:
+        raise ValueError(f"ordem de avaliação inválida: {n}")
+    base = d.isoformat()
+    return base if n == 1 else f"{base}-{n}"
+
+
+def ordem_do_rotulo(rotulo: str, d: date) -> int:
+    """O inverso de `rotulo_da_avaliacao`: a ordem `n` do rótulo entre as avaliações com data D. Ordena as
+    avaliações de um mesmo D sem depender do mtime (que um checkout ou uma cópia mudam)."""
+    base = d.isoformat()
+    sufixo = rotulo.removeprefix(base)
+    digitos = sufixo[1:]
+    if sufixo == "":
+        return 1
+    if digitos.isascii() and digitos.isdecimal() and (n := int(digitos)) >= 1 and rotulo_da_avaliacao(d, n) == rotulo:
+        return n  # a ida e volta rejeita "-1", "-02", "x3"...; isascii/isdecimal barram "²" e "٣" antes do int
+    raise ValueError(f"rótulo {rotulo!r} não é de uma avaliação com D = {base}")
+
+
 def reservar_rotulo(pasta: Path, execucoes: Path, d: date) -> str:
     """`AAAA-MM-DD` de D, com sufixo `-N` se já há resultado, amostra, execução ou cópia do Vault
     (`pasta_das_copias(execucoes)/<rótulo>/`) com esse rótulo; cria `execucoes/<rótulo>/` (`mkdir` exclusivo), então
     nada é sobrescrito nem dividido com outra execução, e a cópia materializada depois é sempre nova."""
     execucoes.mkdir(parents=True, exist_ok=True)
-    base = d.isoformat()
     n = 1
     while True:
-        rotulo = base if n == 1 else f"{base}-{n}"
+        rotulo = rotulo_da_avaliacao(d, n)
         n += 1
         if (
             (pasta / PASTA_RESULTADOS / f"{rotulo}.json").exists()

@@ -47,11 +47,12 @@ packages = ["src/mercado"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
-addopts = "-m 'not rede and not llm and not lento'"
+addopts = "-m 'not rede and not llm and not lento and not nucleo'"
 markers = [
     "rede: acessa fontes externas reais (rodar com -m rede)",
     "llm: chama o Claude Code real e consome o plano (rodar com -m llm)",
     "lento: testes demorados (rodar com -m lento)",
+    "nucleo: metas do núcleo v1 do Vault sobre o knowledge/ real (rodar com -m nucleo depois dos Lotes)",
 ]
 
 [tool.ruff]

@@ -13,7 +13,9 @@ aprovação foi bloqueada (nada muda) e 2 em uso inválido; `avaliar` sai com 0 
 perguntas que falharam: o relatório lista), 1 se a avaliação não pôde rodar (banco ilegível ou com problema
 crítico, prompt ou schema ausente, cópia do Vault não gerada, respondedor que alterou a cópia) e 2 em uso
 inválido (nenhuma pergunta aprovada, área desconhecida, fração da amostra fora de (0, 1]); `calibrar` sai com 0
-quando calcula a concordância (mesmo com perguntas sem marca) e 1 se a amostra ou o resultado não puderam ser lidos.
+quando calcula a concordância (mesmo com perguntas sem marca) e 1 se a amostra ou o resultado não puderam ser lidos;
+`topicos` sai com 0 se as listas de tópicos não têm problema crítico e 1 se são inválidas, têm problema crítico ou o
+Vault não pôde ser lido.
 """
 
 from __future__ import annotations
@@ -52,9 +54,11 @@ from mercado.vault.guarda import ArvoreSuja, ErroGit, GuardaViolada
 from mercado.vault.integridade import PermitidosInvalido, checar_vault
 from mercado.vault.lote import ConfigLote, ResultadoLote, retomar_lote, rodar_lote
 from mercado.vault.materializar import CacheInvalido, DataNaoEPregao, VazamentoNaCopia, materializar
-from mercado.vault.nota import NomeDuplicado
+from mercado.vault.nota import NomeDuplicado, carregar_vault
+from mercado.vault.nucleo import progresso
 from mercado.vault.relatorio_avaliacao import pct
 from mercado.vault.resultado_avaliacao import META_ACERTO
+from mercado.vault.topicos import ARQUIVO_TOPICOS, ListasInvalidas, carregar_topicos, checar_topicos
 
 log = logging.getLogger(__name__)
 
@@ -175,6 +179,44 @@ def integridade(
     except (OSError, PermitidosInvalido) as erro:
         typer.echo(f"erro: {erro}", err=True)
         raise typer.Exit(code=1) from erro
+    if tem_critico(problemas):
+        raise typer.Exit(code=1)
+
+
+@vault.command("topicos")
+def vault_topicos(
+    arquivo: Annotated[
+        Path | None, typer.Option(help=f"Listas de tópicos (padrão: <vault>/{ARQUIVO_TOPICOS.as_posix()}).")
+    ] = None,
+    raiz: Annotated[Path, typer.Option("--vault", help="Raiz do Vault.")] = VAULT_PADRAO,
+) -> None:
+    """Valida as listas de tópicos por área (RF-07) e mostra o progresso do núcleo v1 e o Lote de cada lista.
+
+    Para cada lista: se o usuário já a aprovou, quantos tópicos já viraram nota no Vault e o comando
+    `mercado vault lote` com os tópicos que faltam. No fim, o que falta para a meta do núcleo v1. Saída 0 = listas
+    sem problema crítico (alertas, como lista não aprovada, não mudam a saída), 1 = listas inválidas ou com
+    problema crítico, ou Vault ilegível.
+    """
+    try:
+        listas = carregar_topicos(arquivo, raiz=raiz)
+        vault_aprovado = carregar_vault(raiz)
+    except (OSError, ListasInvalidas, NomeDuplicado) as erro:
+        typer.echo(f"erro: {erro}", err=True)
+        raise typer.Exit(code=1) from erro
+    problemas = checar_topicos(listas)
+    typer.echo(formatar_texto(problemas), nl=False)
+    feitos = set(vault_aprovado)
+    for pedido in listas.pedidos():
+        faltam = pedido.pendentes(feitos)
+        situacao = "aprovada" if pedido.aprovada else "NÃO aprovada (aprove a lista antes do Lote)"
+        n = len(pedido.topicos)
+        typer.echo(f"{pedido.chave}: lista {situacao}; {n - len(faltam)} de {n} tópicos no Vault")
+        if faltam:
+            typer.echo(f"  {pedido.comando(feitos)}")
+    faltas = progresso(vault_aprovado).faltas()
+    typer.echo("\nNúcleo v1:" if faltas else "\nNúcleo v1: meta atingida")
+    for falta in faltas:
+        typer.echo(f"  - {falta}")
     if tem_critico(problemas):
         raise typer.Exit(code=1)
 

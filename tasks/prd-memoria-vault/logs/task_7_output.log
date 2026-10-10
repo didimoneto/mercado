@@ -1,0 +1,39 @@
+# Log da Tarefa 7 - Núcleo v1 do Vault (~150 notas aprovadas)
+Data: 2026-10-10T15:10:20-03:00
+Status: completed (entregável de código/testes; metas do núcleo v1 pendentes do usuário: 0 de ~150 notas)
+
+## Resumo da Execucao
+- Etapa 0: nenhum conflito PRD/techspec/ADRs; dependências 5.0 e 6.0 completed.
+- Etapa 1: memória lida (MEMORY.md, task_5.md, task_6.md). Context7 indisponível (ToolSearch sem resultado).
+- Etapa 3: baseline limpo (HEAD 68269b5), 1515 passed / 17 deselected.
+- Rascunho das listas de tópicos das 12 áreas (156 tópicos, 11–16 por área; 26 de regra em tributação e
+  b3-regras, uma nota por versão onde a regra mudou) + 14 Casos de 2010 a 2025 com data candidata:
+  `knowledge/_config/topicos.yaml` (todas `aprovada_por_usuario: false`).
+- `mercado.vault.topicos`: formato, `checar_topicos` (críticos e alerta de lista não aprovada), item do pedido e
+  `comando_do_lote` (só pendentes).
+- `mercado.vault.nucleo.progresso`: notas aprovadas por área, mapas completos, total vs 150, faltas.
+- CLI `mercado vault topicos`: valida, mostra aprovação/progresso por lista, o comando do Lote e as faltas do núcleo.
+- Testes de integração: Vault real + 14 Casos planejados (sintéticos) materializado em 2012, 2015, 2020 e hoje;
+  Vault real nas mesmas Ds; CLI `vault topicos`. Portão `-m nucleo` (novo marcador) com os critérios de sucesso.
+- Nenhum Lote real rodado (repo precisa estar limpo e commit é proibido nesta execução; RF-07 exige lista
+  aprovada). Nada aprovado em nome do usuário.
+- Etapa 7 (review) pulada por instrução do orquestrador.
+
+## Arquivos Modificados
+- Novos: knowledge/_config/topicos.yaml, src/mercado/vault/topicos.py, src/mercado/vault/nucleo.py,
+  tests/unit/vault/test_vault_topicos.py, tests/unit/vault/test_vault_nucleo.py,
+  tests/integracao/vault/test_vault_nucleo_real.py, tests/integracao/vault/test_vault_nucleo_metas.py,
+  tasks/prd-memoria-vault/7_task_verification.md, tasks/prd-memoria-vault/memory/task_7.md, este log.
+- Modificados: src/mercado/cli.py, pyproject.toml, tasks/prd-memoria-vault/{techspec.md,7_task.md,tasks.md},
+  tasks/prd-memoria-vault/memory/MEMORY.md, tasks/PENDENCIAS.md.
+
+## Testes Executados
+- `uv run pytest -q` → 1575 passed, 24 deselected (exit 0).
+- `uv run mercado vault integridade` → nenhum problema (exit 0).
+- `uv run ruff check src tests`, `ruff format --check`, `uv run mypy` → limpos.
+- `uv run pytest -q -m nucleo` → 1 passed, 6 failed (esperado: metas do usuário ainda não atingidas).
+
+## Erros Encontrados
+- Coleta quebrada por basename repetido (test_vault_nucleo.py em unit e integração) → integração renomeada.
+- `validar_nota` falha na cópia materializada (sem campos de curadoria) → teste lê o frontmatter cru.
+- Escopo com ";" nos dados de teste → corrigido; mypy union-attr em `topicos.py` → corrigido.

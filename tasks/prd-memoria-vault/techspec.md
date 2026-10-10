@@ -38,6 +38,8 @@ Todos os componentes são novos. O pacote compartilha o esqueleto (`pyproject`, 
 | `mercado/vault/materializar.py` | Gera a cópia filtrada do Vault em D, com reescrita de links e limpeza de frontmatter; cache por hash do conjunto visível |
 | `mercado/vault/lote.py` | Orquestra curador → guarda de escrita → verificador → correção → relatório (staging, estado e pendências em `estado_lote.py`; saída do verificador, gerando `schemas/vault/verificacao.json`, em `verificacao.py`; relatório em `relatorio_lote.py`; `aprovar` em `aprovar.py`) |
 | `mercado/vault/avaliacao.py` | Banco de perguntas: respondedor + juiz + amostra para o usuário (formato e validação do banco em `banco.py`; modelos do resultado e das saídas dos agentes em `resultado_avaliacao.py`, com os schemas `resposta.json`/`julgamento.json` gerados deles por `esquema_json.py`, como o da verificação; relatório e amostra em `relatorio_avaliacao.py`; `calibrar` em `calibracao.py`; guarda da cópia pelo núcleo sem git de `guarda.py`, `fotografar_pasta`/`reverter_pasta`) |
+| `mercado/vault/topicos.py` | Listas de tópicos por área (RF-07) em `knowledge/_config/topicos.yaml` (um tópico = nome da nota futura, tipo e escopo; Casos com área e data candidata), validação (`checar_topicos` → `Problema`) e as 13 listas como `PedidoDeLote` (`ListasDeTopicos.pedidos()`: tópicos pendentes e o `--topicos` do Lote de cada lista) |
+| `mercado/vault/nucleo.py` | Progresso do núcleo v1: notas aprovadas por área, mapas que linkam todas e a meta de ~150 notas (`progresso(vault).faltas()`) |
 | `mercado/llm/claude.py` | Executor headless de `claude -p` (compartilhado com PRDs 4 e 5): monta a linha de comando, timeout, retry, parse do JSON, registro de uso |
 | `prompts/vault/` | `curador.md`, `verificador.md`, `respondedor.md`, `juiz.md` (prompts de sistema versionados) |
 | `schemas/vault/` | JSON Schemas: `verificacao.json`, `resposta.json`, `julgamento.json` |
@@ -123,6 +125,7 @@ lote: derivativos-001
 | `mercado vault integridade [--incluir-staging]` | Roda os checks e imprime o relatório. Código 0 = sem erros |
 | `mercado vault lote <area> --topicos "a; b; c"` | Cria `_lotes/<area>-NNN/pedido.md`, roda curador → verificador → (correção) → verificador e escreve `relatorio.md`. Termina com o caminho do relatório. `mercado vault lote --retomar <lote>` retoma um Lote parado a partir da etapa que falhou (`estado.json`) |
 | `mercado vault aprovar <lote> [--rejeitar n1,n2]` | Aplica as edições feitas pelo usuário no staging, move as aprovadas para as áreas (status aprovada), remove as rejeitadas, lista links pendentes, roda a integridade (falha = não move) e faz `git commit -m "vault: lote <lote>"`. A integridade do Lote (no relatório e no `aprovar`) é uma **simulação pós-movimento**: os checks rodam numa cópia do Vault aprovado com as notas do Lote já gravadas nos destinos e os mapas atualizados (`incorporar.simular`), não com `--incluir-staging` (que acusaria toda nota nova como órfã e o mapa sem o link) |
+| `mercado vault topicos [--arquivo X]` | Valida as listas de tópicos (código 0 = sem problema crítico; lista não aprovada é alerta), mostra por lista se está aprovada, quantos tópicos já viraram nota e o `mercado vault lote <area> --topicos "..."` com os que faltam, e o progresso do núcleo v1 |
 | `mercado vault materializar --em D [--destino X]` | Gera a cópia filtrada e imprime o caminho |
 | `mercado vault avaliar [--amostra 0.1] [--area A]` | Materializa o Vault de hoje (D = último pregão até hoje) numa pasta própria da execução (`runs/avaliacao-copias/<data>/<hash16>/`, o cwd do respondedor; logs e uso em `runs/avaliacao/<data>/`, nem acima nem ao lado da cópia, porque o prompt do juiz traz o gabarito), roda o respondedor e o juiz para cada pergunta aprovada (resposta "não encontrado no Vault" não vai ao juiz: incorreta e sem cobertura por regra), gera o resultado por área com as lacunas e `avaliacao/amostra-<data>.md` para o usuário marcar, sem o veredito do juiz. Acerto = coberta (nota relevante citada e existente) **e** correta. Grava o commit de `knowledge/` no resultado |
 | `mercado vault calibrar <amostra.md>` | Lê as marcações do usuário e calcula a concordância com o juiz |
@@ -184,7 +187,7 @@ TDD: cada componente começa pelo teste. O LLM é substituído por um binário f
 
 - `-m llm`: lote real de 2 notas numa área pequena; confere schema da verificação e guarda de escrita com o agente real.
 - `-m llm`: o respondedor numa cópia materializada não consegue citar um Caso oculto (pergunta direta sobre ele → resposta "não encontrado no Vault").
-- Depois do núcleo v1: integridade zerada e Banco de perguntas ≥ 90% (meta do PRD), com a concordância do juiz na amostra registrada.
+- Depois do núcleo v1: integridade zerada e Banco de perguntas ≥ 90% (meta do PRD), com a concordância do juiz na amostra registrada. Portão: `uv run pytest -m nucleo` (`tests/integracao/vault/test_vault_nucleo_metas.py`, fora da suíte padrão: listas aprovadas, integridade, ≥ 8 notas por área nos mapas e ~150 no total, Vault em 2015 sem Caso posterior, Banco aprovado, última avaliação ≥ 90% e concordância ≥ 90%).
 
 ## Sequenciamento de Desenvolvimento
 
