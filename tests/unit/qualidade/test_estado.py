@@ -46,3 +46,17 @@ def test_estado_invalido_levanta(tmp_path: Path, conteudo: str) -> None:
     cfg.estado_path.write_text(conteudo)
     with pytest.raises(EstadoInvalido, match="estado.json"):
         ler_estado(cfg)
+
+
+def test_estado_da_qualidade_e_apto_sem_critico_e_codigo_de_saida() -> None:
+    from mercado.problemas import Problema, Severidade
+    from mercado.qualidade.estado import SAIDA_APTA, SAIDA_NAO_APTA, codigo_de_saida, estado_da_qualidade
+
+    agora = datetime(2026, 10, 10, 22, 0, tzinfo=UTC)
+    alerta = Problema(Severidade.ALERTA, "x", "f/t", "conferir")
+    critico = Problema(Severidade.CRITICO, "y", "f/t", "quebrado")
+    apta = estado_da_qualidade("c1", [alerta], ultimo_pregao=date(2026, 10, 8), agora=agora)
+    assert apta == Estado(apta=True, carga_id="c1", ultima_carga=agora, ultimo_pregao=date(2026, 10, 8))
+    nao_apta = estado_da_qualidade("c2", [alerta, critico], ultimo_pregao=None, agora=agora)
+    assert not nao_apta.apta and nao_apta.ultimo_pregao is None
+    assert (codigo_de_saida(apta), codigo_de_saida(nao_apta)) == (SAIDA_APTA, SAIDA_NAO_APTA) == (0, 2)

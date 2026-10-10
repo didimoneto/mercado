@@ -1,8 +1,10 @@
-"""Linha de comando `mercado`. No grupo `dados`, `consultar` funciona; os demais ainda são cascas.
+"""Linha de comando `mercado`. No grupo `dados`, `consultar` e `qualidade` funcionam; `carregar` e
+`atualizar` ainda são cascas (Tarefa 9.0: terminam com `executar_qualidade` + `gravar_qualidade` e
+`codigo_de_saida`, como `qualidade`).
 
-Códigos de saída do grupo `dados` (techspec `dados-b3`): 0 = base apta, 2 = base não apta (ou uso
-inválido), 1 = erro. `consultar --permitir-nao-apta` sai com 0 mesmo numa base não apta (só para
-exploração).
+Códigos de saída do grupo `dados` (techspec `dados-b3`, `mercado.qualidade.estado`): 0 = base apta, 2 = base
+não apta (ou uso inválido), 1 = erro. `consultar --permitir-nao-apta` sai com 0 mesmo numa base não apta (só
+para exploração).
 
 Grupo `vault` (techspec `memoria-vault`): `integridade` sai com 0 sem problemas, 1 com problemas (ou se o
 Vault não pode ser lido) e 2 em uso inválido; `materializar` sai com 0 e imprime o caminho da cópia, 1 se a
@@ -32,8 +34,11 @@ import typer
 
 from mercado.carga import log_da_carga, novo_carga_id
 from mercado.config import AVALIACAO_PADRAO, COPIAS_VAULT_PADRAO, RUNS_AVALIACAO, VAULT_PADRAO, carregar_config
+from mercado.fontes import yahoo_conferencia
 from mercado.pit.base_em import BaseEm, BaseNaoApta
-from mercado.problemas import formatar_markdown, formatar_texto, tem_critico
+from mercado.problemas import Severidade, formatar_markdown, formatar_texto, tem_critico
+from mercado.qualidade.estado import SAIDA_ERRO, codigo_de_saida
+from mercado.qualidade.execucao import executar_qualidade, gravar_qualidade
 from mercado.regras.calendario import CalendarioIndisponivel, calendario_da_base
 from mercado.tabelas.schemas import SchemaInvalido
 from mercado.vault.aprovar import ResultadoAprovacao, aprovar
@@ -113,9 +118,38 @@ def atualizar() -> None:
 
 
 @dados.command()
-def qualidade() -> None:
-    """Reexecuta os checks de qualidade e gera o relatório."""
-    raise _nao_implementado("qualidade", "Tarefa 8.0")
+def qualidade(
+    conferir_yahoo: Annotated[
+        bool,
+        typer.Option(
+            help="Confere o preço ajustado com o Yahoo Finance (rede; precisa de `uv sync --extra conferencia`)."
+        ),
+    ] = True,
+) -> None:
+    """Reexecuta os checks de qualidade, grava o relatório (data/qualidade/<carga_id>.md) e data/estado.json.
+
+    Saída 0 = base apta, 2 = base não apta (algum problema crítico), 1 = erro (data/estado.json não atualizado).
+    """
+    cfg = carregar_config()
+    agora = datetime.now(UTC)
+    carga_id = novo_carga_id(agora)
+    with log_da_carga(cfg, carga_id) as caminho_log:
+        typer.echo(f"qualidade {carga_id} (log em {caminho_log})", err=True)
+        try:
+            resultado = executar_qualidade(
+                cfg, carga_id, agora=agora, obter_yahoo=yahoo_conferencia.obter_yahoo if conferir_yahoo else None
+            )
+            relatorio, estado = gravar_qualidade(cfg, resultado)
+        except (OSError, duckdb.Error, pl.exceptions.PolarsError, ValueError) as erro:
+            log.exception("qualidade %s falhou", carga_id)
+            typer.echo(f"erro: {erro}", err=True)
+            raise typer.Exit(code=SAIDA_ERRO) from erro
+    criticos = [p for p in resultado.problemas if p.severidade is Severidade.CRITICO]
+    if criticos:
+        typer.echo(formatar_texto(criticos), nl=False)
+    situacao = "base apta" if estado.apta else "base NÃO apta"
+    typer.echo(f"{situacao} (último pregão {estado.ultimo_pregao or 'nenhum'}); relatório em {relatorio}")
+    raise typer.Exit(code=codigo_de_saida(estado))
 
 
 @dados.command()

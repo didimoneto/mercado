@@ -71,7 +71,8 @@ class BaseEm:
     """Leitura ponto-no-tempo: tudo o que estava liberado no fechamento de `d`, e nada depois.
 
     Use como context manager (ou chame `fechar()`). `cfg` (padrão: `carregar_config()`) diz onde está
-    a base; `registro` (padrão: o do projeto) existe para os testes montarem tabelas sintéticas.
+    a base; `registro` (padrão: o do projeto) existe para os testes montarem tabelas sintéticas e para o relatório
+    de qualidade abrir só as tabelas do projeto com schema válido (um subconjunto de `REGISTRO`).
     """
 
     def __init__(
@@ -254,7 +255,7 @@ class BaseEm:
         return df.cast(tabela.schema)
 
     def _expor(self, tabela: Tabela) -> None:
-        arquivos = _particoes_conferidas(self._cfg.parquet_dir, tabela)
+        arquivos = particoes_conferidas(self._cfg.parquet_dir, tabela)
         if arquivos:
             dataset = ds.dataset([str(a) for a in arquivos], format="parquet")
         else:
@@ -288,8 +289,11 @@ def _estado_e_motivo(cfg: Config) -> tuple[Estado | None, str | None]:
     return estado, None
 
 
-def _particoes_conferidas(raiz: Path, tabela: Tabela) -> list[Path]:
-    """Partições gravadas da tabela, cada uma conferida contra o schema canônico."""
+def particoes_conferidas(raiz: Path, tabela: Tabela) -> list[Path]:
+    """Partições gravadas da tabela, cada uma conferida contra o schema canônico (`SchemaInvalido` se divergir).
+
+    Lê só o schema dos Parquets (nunca linhas). Além de `BaseEm`, o relatório de qualidade usa para achar as tabelas
+    com schema quebrado antes de abrir a base (o problema fica só na tabela afetada)."""
     arquivos = [caminho_particao(raiz, tabela.nome, ano) for ano in anos_gravados(raiz, tabela.nome)]
     for arquivo in arquivos:
         diferencas = diferencas_de_schema(pl.Schema(pl.read_parquet_schema(arquivo)), tabela.schema)

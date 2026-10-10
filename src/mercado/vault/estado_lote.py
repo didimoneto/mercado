@@ -19,7 +19,6 @@ destino inválido. O prompt de correção e o relatório só formatam essas pend
 
 from __future__ import annotations
 
-import os
 import re
 from collections import defaultdict
 from collections.abc import Sequence
@@ -30,7 +29,7 @@ from typing import Annotated, Literal
 
 from pydantic import BaseModel, BeforeValidator, ConfigDict, Field, ValidationError
 
-from mercado.arquivos import sha256_arquivo
+from mercado.arquivos import gravar_atomico, sha256_arquivo
 from mercado.problemas import Problema
 from mercado.vault import guarda
 from mercado.vault.incorporar import DestinoInvalido, Movimento, planejar, simular
@@ -121,21 +120,15 @@ def ler_estado(staging: Path) -> Estado:
         raise LoteInvalido(f"{caminho}: estado ilegível: {erro}") from erro
 
 
-def _gravar_atomico(caminho: Path, texto: str) -> None:
-    temporario = caminho.with_name(caminho.name + ".tmp")
-    temporario.write_text(texto, encoding="utf-8")
-    os.replace(temporario, caminho)
-
-
 def gravar_estado(staging: Path, estado: Estado) -> None:
     """Grava `estado.json` e regrava as cópias `verificacao-N.json` (as que sobram de outra rodada saem)."""
-    _gravar_atomico(staging / ARQUIVO_ESTADO, estado.model_dump_json(indent=2) + "\n")
+    gravar_atomico(staging / ARQUIVO_ESTADO, estado.model_dump_json(indent=2) + "\n")
     for caminho in staging.glob("verificacao-*.json"):
         m = _COPIA_DA_VERIFICACAO.match(caminho.name)
         if m and int(m.group("rodada")) not in estado.verificacoes:
             caminho.unlink()
     for rodada, verificacao in estado.verificacoes.items():
-        _gravar_atomico(staging / f"verificacao-{rodada}.json", verificacao.model_dump_json(indent=2) + "\n")
+        gravar_atomico(staging / f"verificacao-{rodada}.json", verificacao.model_dump_json(indent=2) + "\n")
 
 
 def proximo_numero(raiz: Path, area: str) -> int:

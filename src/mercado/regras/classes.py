@@ -111,7 +111,9 @@ def expr_classe(codbdi: pl.Expr, especi: pl.Expr, isin: pl.Expr, etfs: frozenset
 # ticker de ação.
 SUFIXO_POR_ESPECIE = {"ON": "3", "PN": "4", "PNA": "5", "PNB": "6", "PNC": "7", "PND": "8", "UNT": "11"}
 _SUFIXOS = "|".join(sorted(set(SUFIXO_POR_ESPECIE.values()), key=lambda s: (-len(s), s)))
-_EMISSOR_DO_TICKER = rf"^([A-Z0-9]{{4}})(?:{_SUFIXOS})$"
+# Emissor (grupo 1) de um ticker de ação do lote padrão; regex comum ao Polars e ao DuckDB (RE2): use-a no SQL
+# (`regexp_extract`/`regexp_matches`) em vez de reimplementar a convenção (ex.: `left(ticker, 4)`).
+PADRAO_EMISSOR_DO_TICKER = rf"^([A-Z0-9]{{4}})(?:{_SUFIXOS})$"
 
 
 def ticker_da_especie(emissor: str, especie: str) -> str | None:
@@ -124,4 +126,4 @@ def ticker_da_especie(emissor: str, especie: str) -> str | None:
 def expr_emissor_do_ticker(ticker: pl.Expr) -> pl.Expr:
     """Emissor (4 primeiros caracteres) de um ticker de ação com sufixo de `SUFIXO_POR_ESPECIE` (PETR4 ->
     PETR, TAEE11 -> TAEE); nulo nos demais (PETR4F, BOVA11 casa: filtre a classe antes)."""
-    return ticker.str.extract(_EMISSOR_DO_TICKER, 1)
+    return ticker.str.extract(PADRAO_EMISSOR_DO_TICKER, 1)

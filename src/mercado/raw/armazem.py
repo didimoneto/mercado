@@ -11,8 +11,9 @@ Invariantes:
   do manifesto continua apontando para o conteúdo que ela registrou (RF-29). Use `nome` distinto.
 - Um arquivo cuja última linha `ok` da mesma URL confere com o disco não é baixado de novo. A
   conferência rápida compara tamanho (manifesto) e mtime (`cache_disco`); o sha256 completo só é
-  recalculado quando eles divergem, e `conferir_integridade` (relatório `mercado dados qualidade`)
-  recalcula tudo. `tem_ok` usa a mesma conferência, então um bruto apagado ou alterado no disco volta
+  recalculado quando eles divergem, e `conferir_integridade` recalcula tudo (verificação manual; o relatório
+  `mercado dados qualidade` faz só a rápida, existência + tamanho, para não ler GBs de brutos a cada carga).
+  `tem_ok` usa a mesma conferência, então um bruto apagado ou alterado no disco volta
   a ser pendente.
 
 Fontes que se sobrescrevem usam `datado=True`: o nome ganha a data local (fuso da B3) do download e
@@ -25,7 +26,7 @@ import hashlib
 import logging
 import re
 import shutil
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from enum import Enum
@@ -410,6 +411,64 @@ class Armazem:
         )
         if resultado.ok:
             self._guardar_no_cache(relativo, resultado.caminho.stat().st_mtime_ns)
+
+
+class ManifestoIndisponivel(RuntimeError):
+    """O manifesto não pôde ser aberto só para leitura (ex.: uma carga em andamento segura o lock)."""
+
+
+def ler_manifesto(cfg: Config) -> list[LinhaManifesto]:
+    """O manifesto inteiro, em ordem de download, lido sem abrir um `Armazem` (conexão só de leitura).
+
+    É como o relatório de qualidade lê o manifesto fora de uma carga; dentro dela, use `Armazem.manifesto()`
+    (a carga já segura o lock de escrita). Sem `mercado.duckdb` ou sem a tabela, a lista é vazia. Arquivo travado
+    por outro processo levanta `ManifestoIndisponivel`.
+    """
+    if not cfg.duckdb_path.is_file():
+        return []
+    try:
+        con = duckdb.connect(str(cfg.duckdb_path), read_only=True)
+    except duckdb.Error as erro:
+        raise ManifestoIndisponivel(f"{cfg.duckdb_path}: manifesto indisponível para leitura ({erro})") from erro
+    try:
+        existe = con.execute("SELECT count(*) FROM information_schema.tables WHERE table_name = 'downloads'").fetchone()
+        if not existe or not existe[0]:
+            return []
+        consulta = f"SELECT {_COLUNAS} FROM downloads ORDER BY baixado_em, url"
+        return [LinhaManifesto(*linha) for linha in con.execute(consulta).fetchall()]
+    finally:
+        con.close()
+
+
+def brutos_vigentes(linhas: Iterable[LinhaManifesto]) -> list[LinhaManifesto]:
+    """O último download `ok` de cada caminho (o bruto que as tabelas usam), ordenado por caminho."""
+    vigentes: dict[str, LinhaManifesto] = {}
+    for linha in linhas:
+        if linha.ok:
+            atual = vigentes.get(linha.caminho)
+            if atual is None or (linha.baixado_em, linha.url) >= (atual.baixado_em, atual.url):
+                vigentes[linha.caminho] = linha
+    return [vigentes[c] for c in sorted(vigentes)]
+
+
+def por_fonte(linhas: Iterable[LinhaManifesto]) -> dict[str, list[LinhaManifesto]]:
+    """As linhas agrupadas por fonte (fontes em ordem alfabética; dentro de cada uma, a ordem de entrada)."""
+    grupos: dict[str, list[LinhaManifesto]] = {}
+    for linha in linhas:
+        grupos.setdefault(linha.fonte, []).append(linha)
+    return dict(sorted(grupos.items()))
+
+
+def falhas_pendentes(linhas: Iterable[LinhaManifesto]) -> list[LinhaManifesto]:
+    """A última tentativa de cada (url, caminho) quando ela falhou: o que ainda não tem bruto (um `ok` depois
+    resolve a falha). Ordenadas por (fonte, caminho)."""
+    ultimas: dict[tuple[str, str], LinhaManifesto] = {}
+    for linha in linhas:
+        chave = (linha.url, linha.caminho)
+        atual = ultimas.get(chave)
+        if atual is None or linha.baixado_em >= atual.baixado_em:
+            ultimas[chave] = linha
+    return sorted((u for u in ultimas.values() if not u.ok), key=lambda u: (u.fonte, u.caminho, u.url))
 
 
 def _caminho_relativo(fonte: str, url: str, nome: str | None) -> str:

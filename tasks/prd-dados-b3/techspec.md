@@ -17,11 +17,11 @@ Todos os componentes são novos (repositório sem código).
 | `mercado/config.py` | Caminhos (`MERCADO_DATA`, padrão `./data`), parâmetros (limites de liquidez, tolerâncias) lidos de `config/dados.yaml` |
 | `mercado/regras/` | **Única fonte das regras de mercado**: `calendario.py` (pregões passados vindos do COTAHIST, futuros vindos de `config/feriados.yaml`), `liberacao.py` (cálculo de `liberado_em`), `lote.py` (FATCOT), `ajuste.py` (fatores de proventos), `opcoes.py` (estilo pelo NOMRES, dias úteis até o vencimento) |
 | `mercado/raw/` | `http.py` (cliente httpx com retry/backoff e limite de taxa por host), `armazem.py` (grava bruto com sha256 e manifesto, extração segura de ZIP, idempotência) |
-| `mercado/fontes/` | Um módulo por fonte (`baixar()` → bruto; `normalizar()` → DataFrame polars no schema canônico): `cotahist`, `b3_indices`, `b3_proventos`, `cvm_cadastro` (FCA), `cvm_demonstracoes` (CSVs), `cvm_versoes` (LINK_DOC, XML novo e antigo), `cvm_ipe`, `bcb` (via python-bcb: SGS e Focus), `ibge` (SIDRA + calendário), `tesouro`, `anbima_ettj`, `yahoo_conferencia` |
+| `mercado/fontes/` | Um módulo por fonte (`baixar()` → bruto; `normalizar()` → DataFrame polars no schema canônico): `cotahist`, `b3_indices`, `b3_proventos`, `cvm_cadastro` (FCA), `cvm_demonstracoes` (CSVs), `cvm_versoes` (LINK_DOC, XML novo e antigo), `cvm_ipe`, `bcb` (via python-bcb: SGS e Focus), `ibge` (SIDRA + calendário), `tesouro`, `anbima_ettj`, `yahoo_conferencia` (só o adaptador: `obter_yahoo` → ajustados) |
 | `mercado/tabelas/` | Schemas canônicos (`schemas.py`) e escrita/leitura de Parquet particionado, registro de tabelas (`registro.py`: nome, chaves, se é versionada, coluna de liberação) |
 | `mercado/derivados/` | Materializados: `universo.py`, `opcoes_gregas.py`. Sob demanda (SQL usado por `BaseEm`): `precos_ajustados.sql`, `indicadores.sql` |
 | `mercado/pit/base_em.py` | API `BaseEm(D)`, o único ponto de leitura para consumidores |
-| `mercado/qualidade/` | `checks.py` (cada check devolve `Problema`s), `relatorio.py` (markdown) e `estado.py` (`data/estado.json` com `apta`) |
+| `mercado/qualidade/` | `checks.py` (cada check devolve `Problema`s de `mercado.problemas`; registro `CHECKS`, tupla de `CheckPorConsulta` declarativos e `CheckPorFuncao`), `conferencia_yahoo.py` (comparação do ajustado com o Yahoo e veredito; o adaptador fica em `fontes/yahoo_conferencia`), `formato.py` (números pt-BR), `relatorio.py` (markdown), `estado.py` (`data/estado.json` com `apta`, códigos de saída) e `execucao.py` (`executar_qualidade` + `gravar_qualidade`, usados por `qualidade` e, na 9.0, por `carregar`/`atualizar`) |
 | `mercado/cli.py` | `mercado dados carregar | atualizar | qualidade | consultar` (typer) |
 | `config/` | `dados.yaml` e `feriados.yaml` (versionados) |
 | `tests/` | `fixtures/` (recortes reais pequenos), `unit/`, `integracao/`, `rede/` |
@@ -106,7 +106,7 @@ Identificação de classes no COTAHIST pelo CODBDI e pela ESPECI ([?] confirmar 
 |---|---|
 | `mercado dados carregar [--desde 2010-01-01] [--fontes …]` | Carga completa e retomável: para cada fonte, `pendentes → baixar → normalizar`, depois derivados e qualidade. Progresso por fonte. Código de saída 0 = base apta, 2 = base não apta, 1 = erro |
 | `mercado dados atualizar` | Mesmo pipeline com `pendentes(ate=hoje)`. Se o COTAHIST do dia ainda não saiu, termina com código 0 e a mensagem "pregão D ainda não publicado" |
-| `mercado dados qualidade` | Reexecuta só os checks e o relatório |
+| `mercado dados qualidade [--no-conferir-yahoo]` | Reexecuta só os checks, o relatório e o `estado.json` (D = último pregão). Mesmos códigos de saída de `carregar` |
 | `mercado dados consultar --em D "<sql>"` | Atalho para `BaseEm(D).sql` (exploração) |
 
 Não há agentes neste PRD. Os PRDs 4 e 6 importam `BaseEm`.

@@ -11,7 +11,7 @@ import pytest
 
 from mercado.config import HttpConfig, carregar_config
 from mercado.raw import armazem as armazem_mod
-from mercado.raw.armazem import Armazem, LinhaManifesto
+from mercado.raw.armazem import Armazem, LinhaManifesto, por_fonte
 from mercado.raw.http import Http
 
 
@@ -541,3 +541,50 @@ def test_ler_do_zip_de_download_com_falha_e_erro(montar):
     r = armazem.obter("cvm_versoes", "https://enet.exemplo/x?id=9", "x.zip")
     with pytest.raises(ValueError, match="falha"):
         armazem.ler_do_zip(r, "a.xml")
+
+
+def test_ler_manifesto_so_leitura_igual_ao_do_armazem_e_falhas_pendentes(montar, tmp_path):
+    outra = "https://dados.exemplo.gov.br/pasta/outro.csv"
+    armazem, _, cfg = montar(
+        {URL: [httpx.Response(404), httpx.Response(200, content=b"agora")], outra: [httpx.Response(500)]}
+    )
+    with pytest.raises(armazem_mod.ManifestoIndisponivel):  # o armazém aberto segura o banco (use .manifesto())
+        armazem_mod.ler_manifesto(cfg)
+    armazem.obter("b3", URL)
+    armazem.obter("b3", URL)
+    armazem.obter("b3", outra)
+    linhas = armazem.manifesto()
+    armazem.fechar()
+    assert armazem_mod.ler_manifesto(cfg) == linhas
+    [vigente] = armazem_mod.brutos_vigentes(linhas)
+    assert (vigente.caminho, vigente.status) == ("b3/arquivo.csv", "ok")
+    [pendente] = armazem_mod.falhas_pendentes(linhas)  # a falha de URL foi resolvida pelo ok seguinte
+    assert pendente.url == outra and not pendente.ok
+
+
+def test_ler_manifesto_sem_banco_e_vazio_e_travado_e_indisponivel(tmp_path):
+    cfg = carregar_config(data_dir=tmp_path)
+    assert armazem_mod.ler_manifesto(cfg) == []
+    cfg.duckdb_path.write_bytes(b"nao e duckdb")
+    with pytest.raises(armazem_mod.ManifestoIndisponivel, match="manifesto indisponível"):
+        armazem_mod.ler_manifesto(cfg)
+
+
+def test_brutos_vigentes_e_o_ultimo_ok_de_cada_caminho():
+    def linha(quando, status, sha=None):
+        return LinhaManifesto(URL, datetime(2026, 1, 1, quando), "b3", "b3/a.csv", sha, status, 1, None, "c")
+
+    linhas = [linha(1, "ok", "s1"), linha(2, "ok", "s2"), linha(3, "falha")]
+    assert [b.sha256 for b in armazem_mod.brutos_vigentes(linhas)] == ["s2"]
+    assert [f.baixado_em.hour for f in armazem_mod.falhas_pendentes(linhas)] == [3]
+
+
+def test_por_fonte_agrupa_em_ordem_de_fonte_mantendo_a_ordem_de_entrada() -> None:
+    def linha(fonte: str, caminho: str) -> LinhaManifesto:
+        return LinhaManifesto(f"https://x/{caminho}", datetime(2026, 1, 1), fonte, caminho, "s", "ok", 1, None, "c")
+
+    linhas = [linha("cvm", "b"), linha("bcb", "z"), linha("cvm", "a")]
+    agrupado = por_fonte(linhas)
+    assert list(agrupado) == ["bcb", "cvm"]
+    assert [x.caminho for x in agrupado["cvm"]] == ["b", "a"]
+    assert por_fonte([]) == {}

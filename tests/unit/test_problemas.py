@@ -36,3 +36,11 @@ def test_markdown_agrupa_por_onde_e_protege_o_trecho() -> None:
 
 def test_markdown_sem_problemas() -> None:
     assert "nenhum problema" in formatar_markdown([], titulo="X")
+
+
+def test_linha_de_problema_mostra_a_contagem_quando_ha() -> None:
+    from mercado.problemas import linha_de_problema
+
+    contado = Problema(Severidade.ALERTA, "opcoes_sem_objeto", "cotahist/opcoes", "séries sem objeto", "AUAUJ9", 7363)
+    assert linha_de_problema(contado) == "`opcoes_sem_objeto` em `cotahist/opcoes`: séries sem objeto (7363) — `AUAUJ9`"
+    assert linha_de_problema(AVISO) == "`exemplo` em `macro/juros.md`: algo a conferir"

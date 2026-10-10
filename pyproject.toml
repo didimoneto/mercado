@@ -87,3 +87,8 @@ ignore_missing_imports = true
 # QuantLib (SWIG), vollib, lets_be_rational e scipy não publicam tipos (usados em `mercado.derivados.precificacao`).
 module = ["QuantLib", "QuantLib.*", "vollib", "vollib.*", "py_lets_be_rational", "py_lets_be_rational.*", "scipy", "scipy.*"]
 ignore_missing_imports = true
+
+[[tool.mypy.overrides]]
+# yfinance (grupo opcional `conferencia`) não publica tipos (usado só em `mercado.fontes.yahoo_conferencia`).
+module = ["yfinance", "yfinance.*"]
+ignore_missing_imports = true

@@ -40,7 +40,6 @@ def test_dados_help_lista_os_subcomandos():
         ["dados", "carregar"],
         ["dados", "carregar", "--desde", "2015-01-01", "--fontes", "cotahist"],
         ["dados", "atualizar"],
-        ["dados", "qualidade"],
     ],
 )
 def test_subcomandos_vazios_avisam_e_saem_com_erro(args):

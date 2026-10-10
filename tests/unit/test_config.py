@@ -120,3 +120,21 @@ def test_parametros_do_universo_e_das_gregas(tmp_path, monkeypatch):
     arquivo.write_text("gregas:\n  negocios_minimos: 0\n")
     with pytest.raises(ValueError, match="negocios_minimos"):
         carregar_config(arquivo, data_dir=tmp_path)
+
+
+def test_parametros_da_qualidade_e_da_conferencia(tmp_path, monkeypatch):
+    monkeypatch.delenv("MERCADO_CONFIG", raising=False)
+    cfg = carregar_config(data_dir=tmp_path)
+    q = cfg.qualidade
+    assert (q.pregoes_por_ano_minimo, q.pregoes_por_ano_maximo, q.dias_de_semana_sem_pregao) == (245, 252, 3)
+    assert (q.fundo_volume_medio_alto, q.fundo_pregoes_minimos, q.iv_fracao_minima) == (1_000_000, 20, 0.95)
+    c = q.conferencia
+    assert (c.tickers, c.datas, c.tolerancia, c.fracao_minima) == (20, 50, 0.005, 0.98)
+    assert cfg.qualidade_dir == tmp_path / "qualidade"
+    arquivo = tmp_path / "dados.yaml"
+    arquivo.write_text("qualidade:\n  pregoes_por_ano_minimo: 260\n")
+    with pytest.raises(ValueError, match="pregoes_por_ano_minimo"):
+        carregar_config(arquivo, data_dir=tmp_path)
+    arquivo.write_text("qualidade:\n  conferencia:\n    tolerancia: 0\n")
+    with pytest.raises(ValueError, match="tolerancia"):
+        carregar_config(arquivo, data_dir=tmp_path)

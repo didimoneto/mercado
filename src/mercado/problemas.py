@@ -10,6 +10,8 @@ Lote de curadoria e congelar uma Versão).
 - `onde`: o que tem o problema — o caminho da nota no Vault, ou `fonte/tabela` na base de dados.
 - `descricao`: o problema em uma frase.
 - `trecho`: o trecho exato (linha da nota, link, exemplos de linhas da tabela), quando houver.
+- `contagem`: quantas ocorrências o problema resume (linhas, pregões, séries), quando o check conta; os checks de
+  qualidade da base põem os exemplos no `trecho`.
 """
 
 from __future__ import annotations
@@ -34,6 +36,7 @@ class Problema:
     onde: str
     descricao: str
     trecho: str | None = None
+    contagem: int | None = None
 
 
 def tem_critico(problemas: Iterable[Problema]) -> bool:
@@ -72,7 +75,9 @@ def linha_de_problema(problema: Problema) -> str:
     """Um problema numa linha de markdown, sem o marcador de item e sem a severidade (`check` em `onde`:
     descrição — trecho); a mesma no prompt de correção e no relatório do Lote de curadoria."""
     trecho = f" — {_codigo_inline(problema.trecho)}" if problema.trecho else ""
-    return f"{_codigo_inline(problema.check)} em {_codigo_inline(problema.onde)}: {problema.descricao}{trecho}"
+    contagem = f" ({problema.contagem})" if problema.contagem is not None else ""
+    onde = f"{_codigo_inline(problema.check)} em {_codigo_inline(problema.onde)}"
+    return f"{onde}: {problema.descricao}{contagem}{trecho}"
 
 
 def formatar_markdown(problemas: Sequence[Problema], *, titulo: str) -> str:

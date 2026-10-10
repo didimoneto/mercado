@@ -81,6 +81,8 @@ def carregar_feriados(arquivo: Path | None = None) -> Feriados:
         conteudo = _ArquivoFeriados.model_validate(yaml.safe_load(arquivo.read_text(encoding="utf-8")))
     except ValidationError as erro:
         raise ValueError(f"{arquivo}: feriados inválidos\n{erro}") from erro
+    except yaml.YAMLError as erro:
+        raise ValueError(f"{arquivo}: YAML inválido\n{erro}") from erro
     por_ano: dict[int, frozenset[date]] = {}
     for ano, bloco in conteudo.anos.items():
         for dia in bloco.dias:

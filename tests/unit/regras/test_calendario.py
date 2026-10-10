@@ -177,6 +177,14 @@ def _gravar_pregoes(parquet_dir: Path, pregoes: list[date]) -> None:
         df.filter(pl.col("data").dt.year() == ano).write_parquet(caminho)
 
 
+def test_carregar_feriados_com_yaml_invalido_levanta_value_error(tmp_path: Path) -> None:
+    """YAML malformado vira ValueError (a CLI reporta `erro:` em vez de traceback)."""
+    arquivo = tmp_path / "feriados.yaml"
+    arquivo.write_text("anos: [1, 2\n", encoding="utf-8")
+    with pytest.raises(ValueError, match="YAML inválido"):
+        carregar_feriados(arquivo)
+
+
 def test_calendario_da_base_sem_pregoes_e_none(tmp_path: Path, feriados: Feriados) -> None:
     assert calendario_da_base(tmp_path / "parquet", feriados) is None
     (tmp_path / "parquet" / "pregoes").mkdir(parents=True)

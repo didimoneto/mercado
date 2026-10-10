@@ -1,0 +1,27 @@
+# Log da Tarefa 8.0 - Qualidade: checks, relatório, Base apta e conferência com Yahoo
+Data: 2026-10-10T19:40:06Z
+Status: completed
+
+## Resumo da Execucao
+- Etapa 0: sem conflito PRD/TechSpec/ADRs; dependências 4–7 completed. Etapa 7 (review) pulada por instrução do orquestrador.
+- Problema compartilhado (mercado.problemas) reusado com campo novo `contagem`.
+- Checks (qualidade/checks.py, 23 no registro): schema por tabela, tabela vazia, buraco de cobertura, pregões por ano (245–252, anos completos), pregões faltantes (feriados.yaml e 3+ dias de semana), feriado com pregão, pregão sem preços/opções, preços inconsistentes, ativos sem preço, empresas sem preço, opções sem objeto, cotas CODBDI 14 fundo com volume alto, proventos (liberado após data-com, sem preço de referência, emissores sem proventos/deslistados), versões CVM, revisado/aproximado, gregas, Universo, downloads/brutos, divergência Yahoo.
+- Conferência Yahoo (fontes/yahoo_conferencia.py): 20 ações ON/PN × 50 datas sorteadas encadeadas; razão adj(t1)/adj(t2); tolerância 0,5% em 98%; falha do Yahoo = alerta.
+- Relatório markdown (frontmatter, resumo, severidades, cobertura, pregões, revisados, Yahoo, downloads + sha256, tamanho, tempos) + CSV dos brutos; estado.json; CLI qualidade com códigos 0/2/1.
+- Rodado na base real: carga 20261010T193213Z, apta=false (divergência Yahoo 59% sem proventos em data/), ~24 s.
+
+## Arquivos Modificados
+- Novos: src/mercado/qualidade/{checks,execucao,relatorio}.py, src/mercado/fontes/yahoo_conferencia.py, tests/fakes/base_qualidade.py, tests/unit/qualidade/{test_checks,test_relatorio}.py, tests/unit/fontes/test_yahoo_conferencia.py, tests/integracao/test_qualidade_cli.py, tests/rede/test_yahoo_rede.py, tests/fixtures/qualidade/relatorio_esperado.md
+- Alterados: src/mercado/{problemas,config,cli}.py, src/mercado/raw/armazem.py, src/mercado/pit/base_em.py, src/mercado/qualidade/estado.py, config/dados.yaml, pyproject.toml, tests/unit/{test_config,test_problemas,test_cli}.py, tests/unit/qualidade/test_estado.py, tests/unit/raw/test_armazem.py, tasks/prd-dados-b3/techspec.md, tasks/PENDENCIAS.md
+- Dados: data/estado.json, data/qualidade/20261010T193213Z.md e -brutos.csv
+
+## Testes Executados
+- uv run pytest -q: 1635 passed, 25 deselected (baseline 1578)
+- testes da tarefa: 151 passed
+- uv run pytest -m rede tests/rede/test_yahoo_rede.py: 1 passed
+- ruff check/format e mypy strict: limpos
+
+## Erros Encontrados
+- Teste de divergência com deslocamento de nível não divergia (a razão absorve escala): trocado por crescimento diário.
+- versoes_cvm informativo emitido sem reapresentação: condicionado.
+- ler_manifesto com Armazem aberto no mesmo processo: documentado (passar o manifesto) e testado.

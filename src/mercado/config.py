@@ -15,7 +15,7 @@ import os
 from pathlib import Path
 
 import yaml
-from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator
+from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator, model_validator
 
 RAIZ_PROJETO = Path(__file__).resolve().parents[2]
 ARQUIVO_PADRAO = RAIZ_PROJETO / "config" / "dados.yaml"
@@ -122,6 +122,48 @@ class GregasConfig(_Imutavel):
     processos: int = Field(0, ge=0)
 
 
+class ConferenciaConfig(_Imutavel):
+    """Conferência do preço ajustado com o Yahoo Finance (grupo opcional `conferencia`; só checagem, nunca dado).
+
+    `tickers` ações ON/PN do lote padrão de maior volume financeiro nos últimos `janela_pregoes` pregões; para cada
+    uma, `datas` pregões sorteados (semente fixa: o mesmo sorteio para os mesmos dados) encadeados até o último
+    pregão comum, e em cada elo a razão adj(t1)/adj(t2) da base é comparada com a do Yahoo. A base passa se a
+    divergência fica até `tolerancia` em pelo menos `fracao_minima` dos pontos (`mercado.qualidade.conferencia_yahoo`).
+    """
+
+    tickers: int = Field(20, ge=1)
+    datas: int = Field(50, ge=1)
+    janela_pregoes: int = Field(63, ge=1)
+    tolerancia: float = Field(0.005, gt=0, lt=1)
+    fracao_minima: float = Field(0.98, gt=0, le=1)
+    semente: int = 20261010
+
+
+class QualidadeConfig(_Imutavel):
+    """Limites dos checks de qualidade da base (`mercado.qualidade.checks`)."""
+
+    # Pregões por ano completo (ano coberto do início ao fim pela base); fora da faixa é crítico.
+    pregoes_por_ano_minimo: int = Field(245, ge=1)
+    pregoes_por_ano_maximo: int = Field(252, ge=1)
+    # Dias de semana seguidos sem pregão a partir dos quais há pregão faltando (Carnaval e Natal param no máximo 2).
+    dias_de_semana_sem_pregao: int = Field(3, ge=1)
+    # Cota do CODBDI 14 classificada `fundo` com volume financeiro médio diário no ano acima disto (R$), em pelo
+    # menos `fundo_pregoes_minimos` pregões do ano: possível ETF fora de `config/regras/etfs_b3.yaml`.
+    fundo_volume_medio_alto: float = Field(1_000_000.0, gt=0)
+    fundo_pregoes_minimos: int = Field(20, ge=1)
+    # Fração mínima de séries calculáveis (calculada + sem_solucao) com vol implícita (meta do PRD: 95%).
+    iv_fracao_minima: float = Field(0.95, gt=0, le=1)
+    # Exemplos citados por problema no relatório.
+    exemplos: int = Field(5, ge=1)
+    conferencia: ConferenciaConfig = Field(default_factory=ConferenciaConfig)
+
+    @model_validator(mode="after")
+    def _faixa_de_pregoes(self) -> QualidadeConfig:
+        if self.pregoes_por_ano_minimo > self.pregoes_por_ano_maximo:
+            raise ValueError("pregoes_por_ano_minimo maior que pregoes_por_ano_maximo")
+        return self
+
+
 class Config(_Imutavel):
     data_dir: Path
     http: HttpConfig = Field(default_factory=HttpConfig)
@@ -129,6 +171,7 @@ class Config(_Imutavel):
     b3: B3Config = Field(default_factory=B3Config)
     universo: UniversoConfig = Field(default_factory=UniversoConfig)
     gregas: GregasConfig = Field(default_factory=GregasConfig)
+    qualidade: QualidadeConfig = Field(default_factory=QualidadeConfig)
 
     @property
     def raw_dir(self) -> Path:
@@ -152,6 +195,11 @@ class Config(_Imutavel):
     def estado_path(self) -> Path:
         """Se a base está apta (`mercado.qualidade.estado`), lido por `BaseEm`."""
         return self.data_dir / "estado.json"
+
+    @property
+    def qualidade_dir(self) -> Path:
+        """Relatórios de qualidade: `data/qualidade/<carga_id>.md` (+ a lista dos brutos usados)."""
+        return self.data_dir / "qualidade"
 
     @property
     def duckdb_path(self) -> Path:

@@ -1,5 +1,5 @@
 ---
-status: pending
+status: completed
 title: "Tarefa 8.0: Qualidade — checks, relatório, Base apta e conferência com Yahoo"
 type: data
 complexity: medium
@@ -32,13 +32,13 @@ Gerar, a cada carga, o relatório de qualidade em markdown e o `data/estado.json
 
 ## Subtarefas
 
-- [ ] 8.1 Estrutura `Problema` e registro de checks com testes
-- [ ] 8.2 Cada check com fixture defeituosa que o dispara e fixture limpa que não dispara
-- [ ] 8.3 Conferência Yahoo com mock (unidade) e marcador `rede` (real)
-- [ ] 8.4 Relatório markdown com teste de snapshot do texto
-- [ ] 8.5 `estado.json` + integração com `BaseEm` (`BaseNaoApta`)
-- [ ] 8.6 Códigos de saída do CLI com testes
-- [ ] 8.7 Rodar todos os testes
+- [x] 8.1 Estrutura `Problema` e registro de checks com testes
+- [x] 8.2 Cada check com fixture defeituosa que o dispara e fixture limpa que não dispara
+- [x] 8.3 Conferência Yahoo com mock (unidade) e marcador `rede` (real)
+- [x] 8.4 Relatório markdown com teste de snapshot do texto
+- [x] 8.5 `estado.json` + integração com `BaseEm` (`BaseNaoApta`)
+- [x] 8.6 Códigos de saída do CLI com testes (`mercado dados qualidade`: 0/2/1, `tests/integracao/test_qualidade_cli.py`; `carregar`/`atualizar` ficaram para a subtarefa 9.7 da Tarefa 9.0)
+- [x] 8.7 Rodar todos os testes
 
 ## Detalhes de Implementação
 
@@ -52,8 +52,8 @@ Ver techspec: "Monitoramento e Observabilidade", "Testes de Sanidade" e "Visão 
 
 ## Testes da Tarefa
 
-- [ ] Testes de unidade: cada check, relatório, estado
-- [ ] Testes de integração: mini-base de fixtures → `mercado dados qualidade` → estado e relatório; `BaseEm` respeitando o estado
+- [x] Testes de unidade: cada check, relatório, estado
+- [x] Testes de integração: mini-base de fixtures → `mercado dados qualidade` → estado e relatório; `BaseEm` respeitando o estado
 
 <critical>SEMPRE CRIE E EXECUTE OS TESTES DA TAREFA ANTES DE CONSIDERÁ-LA FINALIZADA</critical>
 

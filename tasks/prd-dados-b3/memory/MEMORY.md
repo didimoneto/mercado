@@ -12,10 +12,12 @@ Manter apenas contexto duravel e cross-task. Nao duplicar fatos obvios do reposi
 
 - Tarefa 7.0 concluída: `mercado.derivados.{universo,precificacao,opcoes_gregas}`, tabelas `universo` (mes, ticker; `acoes_etfs`/`objeto_opcoes`) e `opcoes_gregas` (data, ticker; `situacao`), `BaseEm.universo()` (vigente) e `opcoes(com_gregas=True)`. Validado só em cópia no scratchpad (73 min para 2010–2026); `data/` ainda **não** tem as tabelas (depende de macro/proventos em `data/`; comando em PENDENCIAS).
 
+- Tarefa 8.0 concluída: `mercado.qualidade.{checks,execucao,relatorio,estado}`, `mercado.fontes.yahoo_conferencia`, CLI `mercado dados qualidade [--no-conferir-yahoo]` (0 apta, 2 não apta, 1 erro). `data/estado.json` real existe com **apta=false** (só crítico: divergência Yahoo, porque `data/` não tem proventos); consumidores reais continuam com `permitir_nao_apta=True`.
+
 ## Decisoes Compartilhadas
 - Todo download passa por `Armazem.obter(fonte, url, nome=None, *, datado=False, metodo="GET", **kwargs)`; falha de rede nunca levanta (vira linha `falha` no manifesto e `ResultadoDownload.ok=False`). `caminho` relativo a `data/raw/` (`<fonte>/<nome>`, nome padrão = último segmento da URL).
 - Invariante: um `caminho` pertence a uma única URL. Outra URL com um `nome` que já tem `ok` de outra URL levanta `ValueError` antes de requisitar; use `nome` distinto (ex.: codificar parâmetros do POST no nome). A mesma URL em caminhos diferentes é permitida.
-- Idempotência: não baixa de novo se a última linha `ok` de `(url, caminho)` confere com o disco. Conferência rápida = tamanho (manifesto) + mtime (tabela `cache_disco`); sha256 completo só quando divergem. Verificação completa: `Armazem.conferir_integridade(fonte=None) -> list[LinhaManifesto]` (divergentes/ausentes; para `mercado dados qualidade`, Tarefa 8.0).
+- Idempotência: não baixa de novo se a última linha `ok` de `(url, caminho)` confere com o disco. Conferência rápida = tamanho (manifesto) + mtime (tabela `cache_disco`); sha256 completo só quando divergem. Verificação completa: `Armazem.conferir_integridade(fonte=None) -> list[LinhaManifesto]` (divergentes/ausentes; manual — o relatório de qualidade da 8.0 só confere existência + tamanho, `qualidade.checks.brutos_ausentes`).
 - `Fonte.pendentes` (Tarefa 2.0+) filtra com `Armazem.tem_ok(fonte, url, nome=None)` (ou `ok_conferido`, que devolve o resultado), que recebe os mesmos argumentos de `obter`, monta o caminho pela mesma regra (sem `datado`) e faz a mesma conferência com o disco de `obter` (bruto apagado/alterado volta a ser pendente; pode renovar `cache_disco`). Nunca remontar `f"{fonte}/{nome}"` no chamador.
 - `Armazem.manifesto(fonte=None) -> list[LinhaManifesto]` (dataclass frozen; colunas url, baixado_em, fonte, caminho, sha256, status, bytes, erro, carga_id).
 - ZIPs só via `Armazem.extrair(resultado)` / `extrair_zip(...)` (limites em `config/dados.yaml` > `zip`); extraídos vão para `data/extraido/`, nunca para `data/raw/`.
@@ -49,6 +51,9 @@ Manter apenas contexto duravel e cross-task. Nao duplicar fatos obvios do reposi
 - Dados com data de entrega sem hora (CVM): `regras.liberacao.liberado_entrega_cvm` + `liberacoes_por_data(serie, regra)` (uma chamada por data distinta).
 - Indicadores: regras e contas só em `regras.fundamentos` (parâmetros do SQL por `parametros_indicadores`); contas cujo código muda com o plano (lucro, PL) são achadas pela descrição; classe ON/PN pelo sufixo do ticker (o `Valor_Mobiliario` do FCA erra).
 
+- Fim de toda carga (9.0): `executar_qualidade(cfg, carga_id, agora=, manifesto=armazem.manifesto(), problemas_da_carga=..., obter_yahoo=yahoo_conferencia.obter_yahoo)` + `gravar_qualidade` + `codigo_de_saida(estado)`. Com um `Armazem` aberto no mesmo processo, `raw.armazem.ler_manifesto` (só leitura) falha: passe o manifesto. Problema de fonte = `mercado.problemas.Problema` com `onde="fonte/tabela"`, exemplos no `trecho`, `contagem` opcional; crítico deixa a base não apta.
+- Check novo de qualidade: função `@_check(nome, *tabelas)` em `qualidade/checks.py` lendo por `ctx.base.sql(...)` (BaseEm no último pregão, só tabelas de schema válido e com linhas); teste com a mini-base `tests/fakes/base_qualidade.py` (limpa = zero problemas).
+
 ## Aprendizados Compartilhados
 - Context7 indisponível nas sessões das Tarefas 1.0 a 6.0; APIs conferidas por introspecção/experimento (polars 2.0.0: memory/task_2.md; DuckDB 1.5.6/pyarrow 26: memory/task_3.md).
 - polars `join_asof` com `by` não confere a ordenação: ordenar os dois lados por data e passar `check_sortedness=False`.
@@ -69,7 +74,7 @@ Manter apenas contexto duravel e cross-task. Nao duplicar fatos obvios do reposi
 
 ## Handoffs
 - Para 7.0: `empresas` só tem tickers a partir do FCA 2018 (PENDENCIAS); os CNPJs do Universo devem virar `prioritarios` de `CvmVersoesFonte` (passada a `fontes.cvm.carregar_demonstracoes`).
-- Para 8.0: resumos tipados da CVM em `fontes.cvm` (`ResumoCargaCvm`, `ResumoDemonstracoes`); separar versão anterior "pendente" de "falhou" (hoje todas `revisado`); `fontes.cvm_versoes.comparar_com_csv` para check amostral.
+- (Atendido na 8.0, exceto o que depende da orquestração 9.0) Para 8.0: resumos tipados da CVM em `fontes.cvm` (`ResumoCargaCvm`, `ResumoDemonstracoes`); separar versão anterior "pendente" de "falhou" (hoje todas `revisado`); `fontes.cvm_versoes.comparar_com_csv` para check amostral.
 - Para 8.0: `DiagnosticoProventos.problemas()` (lacunas RF-10, emissores sem cópia, eventos sem ativo, rótulos ignorados) só existe em memória durante `carregar_proventos`; `proventos.liberado_apos_data_com` é o alerta persistido. Evento de dinheiro sem fechamento de referência não ajusta (dá para detectar por SQL: data-com sem preço do ISIN até ela).
 - Para 9.0: `carregar_proventos` re-baixa ~836 emissores por dia (~50 min); `carregar_indices` 25 requisições/dia após a carga histórica.
 - Estrutura `Problema` já existe em `mercado.problemas` (criada pela Tarefa 2.0 do `memoria-vault`): `Problema(severidade, check, onde, descricao, trecho)`, `Severidade` crítico/alerta/informativo, `tem_critico`, `formatar_texto`, `formatar_markdown(titulo=)`. A Tarefa 8.0 deve reutilizá-la (`onde` = `fonte/tabela`, exemplos/contagem no `trecho` ou estendendo a dataclass), sem criar outra.

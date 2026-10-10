@@ -38,6 +38,7 @@ Fechar o PRD: comando `mercado dados atualizar` idempotente para o último preg�
 - [ ] 9.4 Testes `-m rede` dos pontos a validar
 - [ ] 9.5 Executar a carga real completa, revisar o relatório, corrigir problemas críticos
 - [ ] 9.6 Rodar **todos** os testes (offline e `-m rede`)
+- [ ] 9.7 Fim de `carregar`/`atualizar` igual a `mercado dados qualidade` (follow-up da review da 8.0): chamar `executar_qualidade(cfg, carga_id, agora=..., manifesto=<manifesto do armazém aberto>, problemas_da_carga=<problemas das fontes>, obter_yahoo=...)`, depois `gravar_qualidade(cfg, resultado)` e sair com `codigo_de_saida(estado)` (0 apta, 2 não apta; 1 só em erro, sem estado novo). Hoje os dois comandos são stub e saem sempre com 1; teste de integração dos três códigos
 
 ## Detalhes de Implementação
 

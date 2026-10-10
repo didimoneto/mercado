@@ -72,6 +72,7 @@ import yaml
 from markdown_it import MarkdownIt
 from pydantic import ValidationError
 
+from mercado.arquivos import gravar_atomico
 from mercado.config import COPIAS_VAULT_PADRAO
 from mercado.regras.calendario import Calendario
 from mercado.vault.nota import (
@@ -418,9 +419,7 @@ def _reaproveitar(copia: Path, digest: str, d: date) -> Path:
         if origem.hash != digest:
             raise CacheInvalido(f"{copia}: {ARQUIVO_ORIGEM} não confere com o conteúdo; apague a pasta para regerar")
         if d < origem.d:
-            temporario = arquivo.with_name(f"{ARQUIVO_ORIGEM}.{os.getpid()}.tmp")
-            temporario.write_text(_json(origem.model_copy(update={"d": d})), encoding="utf-8")
-            temporario.replace(arquivo)
+            gravar_atomico(arquivo, _json(origem.model_copy(update={"d": d})))
     finally:
         os.close(pasta)  # fechar solta a trava
     return copia
