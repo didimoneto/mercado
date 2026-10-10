@@ -1,0 +1,445 @@
+"""Executor headless do Claude Code (`claude -p`), compartilhado pelo Vault (curador, verificador, respondedor,
+juiz) e pelos PRDs 4 e 5 (ADR 0001: o plano do usuário é o único motor LLM).
+
+Uma chamada monta `claude -p --output-format json [--restricted] --tools A,B --allowedTools A,B
+--permission-mode dontAsk --permission-prompts none --strict-mcp-config --no-session-persistence
+--append-system-prompt-file <sistema> [--json-schema '<schema em linha>'] [--model M] [--add-dir D]...`, roda com
+`cwd` e manda o prompt pelo **stdin** (`--tools` e `--add-dir` são variádicos no CLI e engoliriam um prompt
+posicional; o stdin também tira o prompt do `ps` e do limite de argv).
+
+- `--allowedTools` = a mesma lista de `--tools` e `--permission-mode dontAsk`: os tools pedidos rodam sem
+  pergunta, todo o resto é negado. `--permission-prompts none` garante que nada fica esperando uma pessoa.
+  `--strict-mcp-config` deixa os servidores MCP do usuário de fora (tools mínimos).
+- `--json-schema` recebe o **conteúdo** do arquivo (o CLI espera o schema em linha, não um caminho); a saída
+  estruturada vem em `structured_output`.
+- Binário: `MERCADO_CLAUDE_BIN` (dividido com `shlex`, então pode ser `"<python> tests/fakes/claude_fake.py"`),
+  padrão `claude` do PATH. Os testes offline apontam sempre para o falso (`tests/conftest.py`).
+- Timeout (padrão 30 min): mata o grupo de processos inteiro (o CLI cria filhos) e **não** repete — repetir
+  dobraria uma espera de meia hora; quem chama decide se tenta de novo.
+- Retry: 1 nova tentativa em erro de processo (código de saída ≠ 0, `is_error`) ou JSON inválido (stdout que não
+  é o objeto `type: result`, ou `structured_output` ausente/não objeto com schema). Binário que não abre também
+  não repete (não melhora numa segunda tentativa).
+- A tentativa repetida roda no **mesmo** `cwd`, que a tentativa descartada pode já ter alterado (ex.: o curador
+  gravou notas antes de um `is_error` ou de um JSON inválido); nada é desfeito entre as tentativas e a
+  `RespostaClaude` não diz o que a tentativa descartada escreveu. Quem chama (Tarefa 5.0) trata o staging inteiro
+  (das duas tentativas) na guarda de escrita e no relatório, nunca só a saída da última tentativa.
+- A falha final volta como dado (`RespostaClaude.erro`), nunca como exceção: um item que falha não derruba o lote.
+  Argumentos errados de quem chama (arquivo inexistente, schema inválido, tool com nome estranho) levantam
+  `ValueError` antes de chamar o CLI.
+- Cada tentativa grava `<dir_log>/<NNN>-<sistema>-t<k>.log` (comando, cwd, prompt, stdout, stderr) e uma linha em
+  `arquivo_uso` (`.jsonl`): chamada, tentativa, sistema, início, duração, ok/erro, uso e log. O número `NNN` é
+  reservado por `reservar_numero` sob `flock` em `<dir_log>/.numeracao.lock` (criando o log da 1ª tentativa), então
+  executores simultâneos no mesmo `dir_log` nunca repetem número nem sobrescrevem logs.
+- Tentativa que falha e falha final também saem no `logging` (`WARNING`, logger `mercado.llm.claude`), só com
+  chamada, sistema, tentativa e erro (sem prompt nem ambiente), para quem acompanha um lote no terminal.
+"""
+
+from __future__ import annotations
+
+import contextlib
+import fcntl
+import json
+import logging
+import os
+import re
+import shlex
+import signal
+import subprocess
+import time
+from collections.abc import Sequence
+from dataclasses import dataclass, field, fields
+from datetime import UTC, datetime
+from pathlib import Path
+from typing import Any
+
+from mercado.config import VARIAVEL_CLAUDE_BIN
+
+TIMEOUT_PADRAO_S = 1800.0
+TENTATIVAS = 2
+"""Uma chamada + 1 retry (techspec, "Pontos de Integração")."""
+BINARIO_PADRAO = "claude"
+CAMPOS_DE_USO = ("usage", "total_cost_usd", "num_turns", "duration_ms", "duration_api_ms", "modelUsage")
+"""Campos do JSON de saída copiados para `RespostaClaude.uso` e para a linha do `.jsonl`."""
+_GRACA_KILL_S = 5.0
+"""Espera depois do SIGTERM no grupo e, depois do SIGKILL, pelo fim dos pipes (ver `_executar`)."""
+_ARQUIVO_TRAVA = ".numeracao.lock"
+_TOOL_VALIDO = re.compile(r"[A-Za-z][A-Za-z0-9_]*")
+_LOG_NUMERADO = re.compile(r"(\d+)-")
+
+logger = logging.getLogger(__name__)
+
+
+@dataclass(frozen=True, kw_only=True)
+class RespostaClaude:
+    """Resultado de `ExecutorClaude.rodar`. Com `erro`, `resultado` e `json` são `None`."""
+
+    resultado: str | None
+    json: dict[str, Any] | None
+    uso: dict[str, Any]
+    """Uso (custo, tokens, `duration_ms`) só da **última** tentativa; o total de uma chamada repetida é a soma das
+    linhas da chamada no `.jsonl` (uma por tentativa)."""
+    duracao: float
+    """Segundos de relógio somando todas as tentativas."""
+    log_path: Path
+    """Log da última tentativa."""
+    tentativas: int
+    erro: str | None = None
+    permissoes_negadas: list[dict[str, Any]] = field(default_factory=list)
+    """`permission_denials` do CLI: tools que o agente tentou usar e foram negados (ex.: escrita fora do cwd)."""
+
+    @property
+    def ok(self) -> bool:
+        return self.erro is None
+
+    @classmethod
+    def de_saida(cls, saida: SaidaInterpretada, *, duracao: float, log_path: Path, tentativas: int) -> RespostaClaude:
+        """Único ponto de conversão: copia todos os campos de `SaidaInterpretada` (campo novo no parse vem junto)."""
+        copiados = {campo.name: getattr(saida, campo.name) for campo in fields(SaidaInterpretada)}
+        return cls(**copiados, duracao=duracao, log_path=log_path, tentativas=tentativas)
+
+
+@dataclass(frozen=True, kw_only=True)
+class SaidaInterpretada:
+    """Uma tentativa interpretada (`interpretar_saida` / `interpretar_execucao`).
+
+    Todo campo daqui existe com o mesmo nome em `RespostaClaude` (`RespostaClaude.de_saida` copia todos).
+    """
+
+    resultado: str | None
+    json: dict[str, Any] | None
+    uso: dict[str, Any]
+    erro: str | None
+    permissoes_negadas: list[dict[str, Any]]
+
+    @classmethod
+    def falha(
+        cls, erro: str, *, uso: dict[str, Any] | None = None, negadas: list[dict[str, Any]] | None = None
+    ) -> SaidaInterpretada:
+        return cls(resultado=None, json=None, uso=uso or {}, erro=erro, permissoes_negadas=negadas or [])
+
+
+def binario_claude() -> list[str]:
+    """Comando do Claude Code: `MERCADO_CLAUDE_BIN` dividido com `shlex`, ou `claude` do PATH."""
+    return shlex.split(os.environ.get(VARIAVEL_CLAUDE_BIN, "")) or [BINARIO_PADRAO]
+
+
+def _arquivo(caminho: Path, papel: str) -> Path:
+    absoluto = caminho.resolve()
+    if not absoluto.is_file():
+        raise ValueError(f"{papel} não encontrado: {caminho}")
+    return absoluto
+
+
+def _schema_em_linha(schema: Path) -> str:
+    arquivo = _arquivo(schema, "schema")
+    try:
+        conteudo = json.loads(arquivo.read_text(encoding="utf-8"))
+    except json.JSONDecodeError as erro:
+        raise ValueError(f"schema {schema} não é JSON válido: {erro}") from erro
+    if not isinstance(conteudo, dict):
+        raise ValueError(f"schema {schema} precisa ser um objeto JSON")
+    return json.dumps(conteudo, ensure_ascii=False, separators=(",", ":"))
+
+
+def montar_comando(
+    binario: Sequence[str],
+    *,
+    sistema: Path,
+    tools: Sequence[str],
+    add_dirs: Sequence[Path] = (),
+    schema: Path | None = None,
+    restricted: bool = True,
+    modelo: str | None = None,
+) -> list[str]:
+    """Linha de comando de uma chamada (sem o prompt, que vai pelo stdin). Caminhos saem absolutos."""
+    for tool in tools:
+        if not _TOOL_VALIDO.fullmatch(tool):
+            raise ValueError(f"nome de tool inválido: {tool!r} (um nome por item, sem vírgula, espaço ou padrão)")
+    lista = ",".join(tools)
+    argv = [*binario, "-p", "--output-format", "json"]
+    if restricted:
+        argv.append("--restricted")
+    argv += ["--tools", lista]
+    if tools:
+        argv += ["--allowedTools", lista]
+    argv += [
+        "--permission-mode",
+        "dontAsk",
+        "--permission-prompts",
+        "none",
+        "--strict-mcp-config",
+        "--no-session-persistence",
+        "--append-system-prompt-file",
+        str(_arquivo(sistema, "prompt de sistema")),
+    ]
+    if schema is not None:
+        argv += ["--json-schema", _schema_em_linha(schema)]
+    if modelo is not None:
+        argv += ["--model", modelo]
+    for pasta in add_dirs:
+        absoluta = pasta.resolve()
+        if not absoluta.is_dir():
+            raise ValueError(f"--add-dir inexistente: {pasta}")
+        argv += ["--add-dir", str(absoluta)]
+    return argv
+
+
+def _objeto_resultado(stdout: str) -> dict[str, Any] | None:
+    candidatos = [stdout.strip(), *reversed([linha.strip() for linha in stdout.splitlines() if linha.strip()])]
+    for texto in candidatos:
+        try:
+            valor = json.loads(texto)
+        except json.JSONDecodeError:
+            continue
+        if isinstance(valor, dict) and valor.get("type") == "result":
+            return valor
+    return None
+
+
+def interpretar_saida(stdout: str, *, com_schema: bool) -> SaidaInterpretada:
+    """Interpreta o stdout de `--output-format json`: o objeto `type: result` (inteiro ou a última linha)."""
+    objeto = _objeto_resultado(stdout)
+    if objeto is None:
+        return SaidaInterpretada.falha("JSON inválido: stdout sem objeto `type: result`")
+    uso = {campo: objeto[campo] for campo in CAMPOS_DE_USO if campo in objeto}
+    negadas = list(objeto.get("permission_denials") or [])
+    if objeto.get("is_error"):
+        detalhe = str(objeto.get("result", ""))[-500:]
+        erro = f"erro do Claude ({objeto.get('subtype')}): {detalhe}"
+        return SaidaInterpretada.falha(erro, uso=uso, negadas=negadas)
+    resultado = objeto.get("result")
+    if not isinstance(resultado, str):
+        return SaidaInterpretada.falha("JSON inválido: `result` ausente ou não texto", uso=uso, negadas=negadas)
+    if not com_schema:
+        return SaidaInterpretada(resultado=resultado, json=None, uso=uso, erro=None, permissoes_negadas=negadas)
+    estruturado = objeto.get("structured_output")
+    if not isinstance(estruturado, dict):
+        erro = "JSON inválido: `structured_output` ausente ou não objeto"
+        return SaidaInterpretada.falha(erro, uso=uso, negadas=negadas)
+    return SaidaInterpretada(resultado=resultado, json=estruturado, uso=uso, erro=None, permissoes_negadas=negadas)
+
+
+@dataclass(frozen=True, kw_only=True)
+class Execucao:
+    """Uma tentativa crua (processo já terminado ou abandonado), antes de `interpretar_execucao`."""
+
+    codigo: int | None
+    """`None` quando o processo não chegou a rodar ou estourou o timeout."""
+    stdout: str
+    stderr: str
+    duracao: float
+    erro: str | None
+    """Erro antes do parse (timeout, binário que não abre); `None` se o processo terminou."""
+
+
+def _executar(argv: list[str], prompt: str, cwd: Path, timeout_s: float) -> Execucao:
+    inicio = time.monotonic()
+    try:
+        processo = subprocess.Popen(
+            argv,
+            cwd=cwd,
+            stdin=subprocess.PIPE,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            start_new_session=True,
+        )
+    except OSError as erro:
+        erro_abrir = f"não foi possível executar {argv[0]}: {erro}"
+        return Execucao(codigo=None, stdout="", stderr="", duracao=time.monotonic() - inicio, erro=erro_abrir)
+    try:
+        stdout, stderr = processo.communicate(prompt, timeout=timeout_s)
+    except subprocess.TimeoutExpired:
+        _matar_grupo(processo)
+        stdout, stderr = _drenar(processo)
+        duracao = time.monotonic() - inicio
+        return Execucao(
+            codigo=None, stdout=stdout, stderr=stderr, duracao=duracao, erro=f"timeout após {timeout_s:g} s"
+        )
+    duracao = time.monotonic() - inicio
+    return Execucao(codigo=processo.returncode, stdout=stdout, stderr=stderr, duracao=duracao, erro=None)
+
+
+def _matar_grupo(processo: subprocess.Popen[str]) -> None:
+    """SIGTERM no grupo do processo (o CLI e os filhos dele), espera até `_GRACA_KILL_S` e SIGKILL no que sobrou.
+
+    O SIGKILL final vale mesmo se o líder já saiu: um neto vivo seguraria o pipe e travaria o `communicate`.
+    (Reuso do PGID por outro grupo dentro da graça de `_GRACA_KILL_S` é só teórico e não é tratado.)
+    """
+    try:
+        os.killpg(processo.pid, signal.SIGTERM)
+    except ProcessLookupError:
+        return
+    with contextlib.suppress(subprocess.TimeoutExpired):
+        processo.wait(timeout=_GRACA_KILL_S)
+    with contextlib.suppress(ProcessLookupError):
+        os.killpg(processo.pid, signal.SIGKILL)
+
+
+def _drenar(processo: subprocess.Popen[str]) -> tuple[str, str]:
+    """Lê o resto dos pipes depois do kill do grupo, esperando no máximo `_GRACA_KILL_S`.
+
+    Um descendente que criou a própria sessão (`setsid`) escapa do `killpg` e pode segurar os pipes herdados para
+    sempre; sem esse limite o `communicate` não voltaria e o timeout deixaria de valer. Nesse caso os pipes são
+    fechados e segue o que já foi lido (o `TimeoutExpired` traz os bytes acumulados pelos dois `communicate`).
+    """
+    try:
+        return processo.communicate(timeout=_GRACA_KILL_S)
+    except subprocess.TimeoutExpired as estouro:
+        for pipe in (processo.stdout, processo.stderr):
+            if pipe is not None:
+                with contextlib.suppress(OSError):
+                    pipe.close()
+        processo.poll()
+        return _texto(estouro.stdout), _texto(estouro.stderr)
+
+
+def _texto(dados: bytes | str | None) -> str:
+    if dados is None:
+        return ""
+    return dados if isinstance(dados, str) else dados.decode("utf-8", errors="replace")
+
+
+def _cauda(texto: str, n: int = 500) -> str:
+    return texto.strip()[-n:]
+
+
+def interpretar_execucao(execucao: Execucao, *, com_schema: bool) -> SaidaInterpretada:
+    """Uma tentativa inteira: erro antes do parse, depois o stdout e, por fim, o código de saída."""
+    if execucao.erro is not None:
+        return SaidaInterpretada.falha(execucao.erro)
+    saida = interpretar_saida(execucao.stdout, com_schema=com_schema)
+    if execucao.codigo != 0:
+        # O erro já interpretado (ex.: `is_error` com `subtype`/`result`) vem antes; o stderr não se perde.
+        detalhe = " | ".join(p for p in (saida.erro, _cauda(execucao.stderr)) if p) or _cauda(execucao.stdout)
+        erro = f"processo saiu com código {execucao.codigo}: {detalhe}"
+        return SaidaInterpretada.falha(erro, uso=saida.uso, negadas=saida.permissoes_negadas)
+    return saida
+
+
+def reservar_numero(dir_log: Path, sistema: str) -> int:
+    """Reserva o número `NNN` da próxima chamada em `dir_log` (que precisa existir) e devolve-o.
+
+    Segue os logs já existentes (retomada de um lote não sobrescreve) e é único entre **todos** os sistemas. Atômico
+    entre processos e threads: sob `flock` em `dir_log/.numeracao.lock`, calcula `max + 1` e cria vazio o log da 1ª
+    tentativa (`<NNN>-<sistema>-t1.log`, reescrito depois por `ExecutorClaude`). O `flock` é necessário: só o
+    `open(..., "x")` não garante número único entre nomes de sistema diferentes.
+    """
+    with (dir_log / _ARQUIVO_TRAVA).open("a") as trava:
+        fcntl.flock(trava, fcntl.LOCK_EX)
+        try:
+            numeros = [int(m.group(1)) for p in dir_log.iterdir() if (m := _LOG_NUMERADO.match(p.name))]
+            numero = max(numeros, default=0) + 1
+            # Sob a trava o arquivo não pode existir (`max + 1` acabou de ver todo o `dir_log`); o "x" só afirma isso.
+            (dir_log / f"{numero:03d}-{sistema}-t1.log").open("x").close()
+            return numero
+        finally:
+            fcntl.flock(trava, fcntl.LOCK_UN)
+
+
+class ExecutorClaude:
+    """Roda `claude -p` com log por tentativa em `dir_log` e uma linha de uso por tentativa em `arquivo_uso`."""
+
+    def __init__(self, dir_log: Path, arquivo_uso: Path, *, binario: Sequence[str] | None = None) -> None:
+        self.dir_log = dir_log
+        self.arquivo_uso = arquivo_uso
+        self.binario = list(binario) if binario is not None else binario_claude()
+
+    def rodar(
+        self,
+        *,
+        prompt: str,
+        sistema: Path,
+        cwd: Path,
+        tools: Sequence[str],
+        add_dirs: Sequence[Path] = (),
+        schema: Path | None = None,
+        restricted: bool = True,
+        timeout_s: float = TIMEOUT_PADRAO_S,
+        modelo: str | None = None,
+    ) -> RespostaClaude:
+        """Uma chamada com até `TENTATIVAS` tentativas; falha volta em `RespostaClaude.erro` (ver o módulo).
+
+        A tentativa repetida vê o `cwd` como a anterior o deixou (sem desfazer nada): a guarda de escrita e o
+        relatório de quem chama cobrem o staging inteiro, não só a última tentativa.
+        """
+        if not cwd.is_dir():
+            raise ValueError(f"cwd inexistente: {cwd}")
+        if timeout_s <= 0:
+            raise ValueError(f"timeout_s precisa ser positivo: {timeout_s}")
+        argv = montar_comando(
+            self.binario,
+            sistema=sistema,
+            tools=tools,
+            add_dirs=add_dirs,
+            schema=schema,
+            restricted=restricted,
+            modelo=modelo,
+        )
+        cwd = cwd.resolve()
+        self.dir_log.mkdir(parents=True, exist_ok=True)
+        self.arquivo_uso.parent.mkdir(parents=True, exist_ok=True)
+        chamada = reservar_numero(self.dir_log, sistema.stem)
+        duracao = 0.0
+        for tentativa in range(1, TENTATIVAS + 1):
+            log_path = self.dir_log / f"{chamada:03d}-{sistema.stem}-t{tentativa}.log"
+            inicio = datetime.now(UTC)
+            execucao = _executar(argv, prompt, cwd, timeout_s)
+            duracao += execucao.duracao
+            saida = interpretar_execucao(execucao, com_schema=schema is not None)
+            self._gravar_log(log_path, argv, cwd, prompt, tentativa, execucao)
+            self._gravar_uso(chamada, tentativa, sistema.stem, inicio, execucao.duracao, saida, log_path)
+            if saida.erro is None:
+                break
+            # Timeout e binário que não abre (`execucao.erro`) não repetem (ver o módulo).
+            ultima = tentativa == TENTATIVAS or execucao.erro is not None
+            logger.warning(
+                "chamada %03d (%s) tentativa %d/%d falhou%s: %s",
+                chamada,
+                sistema.stem,
+                tentativa,
+                TENTATIVAS,
+                " (falha final)" if ultima else "; repetindo",
+                saida.erro,
+            )
+            if ultima:
+                break
+        return RespostaClaude.de_saida(saida, duracao=duracao, log_path=log_path, tentativas=tentativa)
+
+    @staticmethod
+    def _gravar_log(
+        log_path: Path, argv: list[str], cwd: Path, prompt: str, tentativa: int, execucao: Execucao
+    ) -> None:
+        situacao = execucao.erro if execucao.erro is not None else f"código de saída {execucao.codigo}"
+        log_path.write_text(
+            f"# comando: {shlex.join(argv)}\n# cwd: {cwd}\n# tentativa: {tentativa}/{TENTATIVAS}\n"
+            f"# situação: {situacao}\n# duração: {execucao.duracao:.3f} s\n\n"
+            f"## prompt\n{prompt}\n\n## stdout\n{execucao.stdout}\n\n## stderr\n{execucao.stderr}\n",
+            encoding="utf-8",
+        )
+
+    def _gravar_uso(
+        self,
+        chamada: int,
+        tentativa: int,
+        sistema: str,
+        inicio: datetime,
+        duracao: float,
+        saida: SaidaInterpretada,
+        log_path: Path,
+    ) -> None:
+        linha = {
+            "chamada": chamada,
+            "tentativa": tentativa,
+            "sistema": sistema,
+            "inicio": inicio.isoformat(),
+            "duracao_s": round(duracao, 3),
+            "ok": saida.erro is None,
+            "erro": saida.erro,
+            "uso": saida.uso,
+            "log": str(log_path),
+        }
+        with self.arquivo_uso.open("a", encoding="utf-8") as arquivo:
+            arquivo.write(json.dumps(linha, ensure_ascii=False) + "\n")

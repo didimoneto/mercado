@@ -1,5 +1,5 @@
 ---
-status: pending
+status: completed
 title: "Tarefa 4.0: Executor headless do Claude Code e Claude falso para testes"
 type: agent
 complexity: medium
@@ -24,12 +24,12 @@ Criar o executor que chama `claude -p` de forma controlada (compartilhado com os
 
 ## Subtarefas
 
-- [ ] 4.1 Testes da montagem da linha de comando e implementação
-- [ ] 4.2 Timeout, retry e parse do JSON com o binário falso
-- [ ] 4.3 Logs e registro de uso
-- [ ] 4.4 Binário falso com roteiros
-- [ ] 4.5 Teste `-m llm` de comportamento do `--restricted` e registro no MEMORY
-- [ ] 4.6 Rodar todos os testes
+- [x] 4.1 Testes da montagem da linha de comando e implementação
+- [x] 4.2 Timeout, retry e parse do JSON com o binário falso
+- [x] 4.3 Logs e registro de uso
+- [x] 4.4 Binário falso com roteiros
+- [x] 4.5 Teste `-m llm` de comportamento do `--restricted` e registro no MEMORY
+- [x] 4.6 Rodar todos os testes
 
 ## Detalhes de Implementação
 
@@ -43,8 +43,8 @@ Ver techspec: "Interfaces Principais" (`ExecutorClaude`), "Pontos de Integraçã
 
 ## Testes da Tarefa
 
-- [ ] Testes de unidade: linha de comando, timeout, retry, parse, logs
-- [ ] Testes de integração: executor + binário falso escrevendo arquivos no cwd; `-m llm` com o Claude real
+- [x] Testes de unidade: linha de comando, timeout, retry, parse, logs
+- [x] Testes de integração: executor + binário falso escrevendo arquivos no cwd; `-m llm` com o Claude real
 
 <critical>SEMPRE CRIE E EXECUTE OS TESTES DA TAREFA ANTES DE CONSIDERÁ-LA FINALIZADA</critical>
 

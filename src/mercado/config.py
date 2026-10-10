@@ -25,6 +25,8 @@ COPIAS_VAULT_PADRAO = RAIZ_PROJETO / "runs" / "vault"
 """Onde ficam as cópias filtradas do Vault em D (`mercado vault materializar`), uma pasta por hash (fora do git)."""
 VARIAVEL_DADOS = "MERCADO_DATA"
 VARIAVEL_CONFIG = "MERCADO_CONFIG"
+VARIAVEL_CLAUDE_BIN = "MERCADO_CLAUDE_BIN"
+"""Comando do Claude Code usado por `mercado.llm.claude` (padrão: `claude` do PATH); os testes apontam para o falso."""
 
 
 class _Imutavel(BaseModel):

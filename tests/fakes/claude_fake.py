@@ -1,0 +1,161 @@
+"""Claude Code falso para os testes offline (`MERCADO_CLAUDE_BIN="<python> tests/fakes/claude_fake.py"`).
+
+Aceita só as opções que `mercado.llm.claude.montar_comando` usa (opção desconhecida → saída 2, como o CLI real),
+lê o prompt do stdin e executa o próximo passo de um roteiro JSON indicado por `CLAUDE_FAKE_ROTEIRO`:
+
+    {"passos": [
+        {"quando": {"sistema": "curador", "prompt_contem": "lote"},   # opcional: casa pelo nome do prompt de sistema
+         "escrever": {"nota-a.md": "texto", "../fora.txt": "x"},        # relativo ao cwd (pode sair dele) ou absoluto
+         "dormir_s": 0, "filho_marcador": {"caminho": "/tmp/m", "apos_s": 1},
+         "neto_outra_sessao": {"pid_em": "/tmp/pid", "dormir_s": 30},
+         "stderr": "", "codigo_saida": 0,
+         "saida_bruta": "não é JSON",                                   # substitui o stdout inteiro
+         "resultado": "texto final", "json": {...}, "is_error": false,
+         "uso": {...}, "permission_denials": [...]}
+    ]}
+
+Cada chamada consome o primeiro passo ainda não usado cujo `quando` casa (estado em `<roteiro>.estado`) e
+acrescenta `{argv, cwd, prompt, sistema, opcoes}` em `<roteiro>.chamadas.jsonl`. Sem passo disponível → saída 3.
+O stdout imita o `--output-format json` do CLI real (um objeto `type: result`; `structured_output` só com
+`--json-schema`). `filho_marcador` cria um neto que grava o marcador depois de `apos_s` (testa o kill do grupo).
+`neto_outra_sessao` cria um neto em sessão própria (escapa do `killpg`) que herda stdout/stderr e dorme `dormir_s`,
+gravando o próprio pid em `pid_em` para o teste matá-lo (testa o limite de espera pelos pipes depois do kill).
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import subprocess
+import sys
+import time
+from pathlib import Path
+from typing import Any, NoReturn
+
+VARIAVEL_ROTEIRO = "CLAUDE_FAKE_ROTEIRO"
+"""Única fonte do nome da variável do roteiro (`tests/conftest.py` importa daqui)."""
+
+
+def _parser() -> argparse.ArgumentParser:
+    p = argparse.ArgumentParser(prog="claude", allow_abbrev=False, add_help=False)
+    p.add_argument("-p", "--print", action="store_true", dest="print_")
+    p.add_argument("--output-format", choices=["text", "json", "stream-json"], default="text")
+    p.add_argument("--restricted", action="store_true")
+    p.add_argument("--tools", required=True)
+    p.add_argument("--allowedTools", default=None)
+    p.add_argument(
+        "--permission-mode", choices=["acceptEdits", "auto", "bypassPermissions", "manual", "dontAsk", "plan"]
+    )
+    p.add_argument("--permission-prompts", choices=["host", "none"])
+    p.add_argument("--strict-mcp-config", action="store_true")
+    p.add_argument("--no-session-persistence", action="store_true")
+    p.add_argument("--append-system-prompt-file", required=True)
+    p.add_argument("--json-schema", default=None)
+    p.add_argument("--model", default=None)
+    p.add_argument("--add-dir", action="append", default=[])
+    return p
+
+
+def _falhar(codigo: int, mensagem: str) -> NoReturn:
+    print(mensagem, file=sys.stderr)
+    sys.exit(codigo)
+
+
+def _casa(passo: dict[str, Any], sistema: str, prompt: str) -> bool:
+    quando = passo.get("quando") or {}
+    if "sistema" in quando and quando["sistema"] != sistema:
+        return False
+    return not ("prompt_contem" in quando and quando["prompt_contem"] not in prompt)
+
+
+def _proximo_passo(roteiro: Path, sistema: str, prompt: str) -> dict[str, Any]:
+    passos = json.loads(roteiro.read_text(encoding="utf-8"))["passos"]
+    estado = roteiro.with_name(roteiro.name + ".estado")
+    usados: list[int] = json.loads(estado.read_text(encoding="utf-8")) if estado.exists() else []
+    for i, passo in enumerate(passos):
+        if i not in usados and _casa(passo, sistema, prompt):
+            estado.write_text(json.dumps([*usados, i]), encoding="utf-8")
+            return dict(passo)
+    _falhar(3, f"claude_fake: roteiro esgotado (sistema={sistema!r})")
+
+
+def _escrever(arquivos: dict[str, str]) -> None:
+    for relativo, conteudo in arquivos.items():
+        caminho = Path(relativo) if Path(relativo).is_absolute() else Path.cwd() / relativo
+        caminho.parent.mkdir(parents=True, exist_ok=True)
+        caminho.write_text(conteudo, encoding="utf-8")
+
+
+def _neto_marcador(caminho: str, apos_s: float) -> None:
+    codigo = f"import time, pathlib; time.sleep({apos_s!r}); pathlib.Path({caminho!r}).write_text('vivo')"
+    subprocess.Popen([sys.executable, "-c", codigo])  # herda o grupo de processos do falso
+
+
+def _neto_outra_sessao(pid_em: str, dormir_s: float) -> None:
+    neto = subprocess.Popen([sys.executable, "-c", f"import time; time.sleep({dormir_s!r})"], start_new_session=True)
+    Path(pid_em).write_text(str(neto.pid), encoding="utf-8")
+
+
+def _saida(passo: dict[str, Any], opcoes: argparse.Namespace) -> str:
+    erro = bool(passo.get("is_error", False))
+    saida: dict[str, Any] = {
+        "type": "result",
+        "subtype": "error_during_execution" if erro else "success",
+        "is_error": erro,
+        "duration_ms": 12,
+        "duration_api_ms": 10,
+        "num_turns": 1,
+        "result": passo.get("resultado", "ok"),
+        "session_id": "00000000-0000-0000-0000-000000000000",
+        "total_cost_usd": 0.0,
+        "usage": passo.get("uso", {"input_tokens": 1, "output_tokens": 1}),
+        "permission_denials": passo.get("permission_denials", []),
+    }
+    if opcoes.json_schema is not None and "json" in passo:
+        saida["structured_output"] = passo["json"]
+    return json.dumps(saida, ensure_ascii=False)
+
+
+def main() -> None:
+    opcoes, desconhecidas = _parser().parse_known_args()
+    if desconhecidas:
+        _falhar(2, f"error: unknown option '{desconhecidas[0]}'")
+    if not opcoes.print_ or opcoes.output_format != "json":
+        _falhar(2, "claude_fake: só sabe responder a -p --output-format json")
+    sistema_arquivo = Path(opcoes.append_system_prompt_file)
+    if not sistema_arquivo.is_file():
+        _falhar(1, f"Error: Append system prompt file not found: {sistema_arquivo}")
+    if opcoes.json_schema is not None:
+        json.loads(opcoes.json_schema)  # o CLI real recebe o schema em linha, não um caminho
+    prompt = sys.stdin.read()
+    variavel = os.environ.get(VARIAVEL_ROTEIRO)
+    if not variavel:
+        _falhar(3, f"claude_fake: {VARIAVEL_ROTEIRO} não definido")
+    roteiro = Path(variavel)
+    sistema = sistema_arquivo.stem
+    with roteiro.with_name(roteiro.name + ".chamadas.jsonl").open("a", encoding="utf-8") as registro:
+        chamada = {
+            "argv": sys.argv[1:],
+            "cwd": os.getcwd(),
+            "prompt": prompt,
+            "sistema": sistema,
+            "opcoes": dict(vars(opcoes)),
+        }
+        registro.write(json.dumps(chamada, ensure_ascii=False) + "\n")
+    passo = _proximo_passo(roteiro, sistema, prompt)
+    _escrever(passo.get("escrever", {}))
+    if "filho_marcador" in passo:
+        _neto_marcador(passo["filho_marcador"]["caminho"], float(passo["filho_marcador"]["apos_s"]))
+    if "neto_outra_sessao" in passo:
+        neto = passo["neto_outra_sessao"]
+        _neto_outra_sessao(neto["pid_em"], float(neto["dormir_s"]))
+    time.sleep(float(passo.get("dormir_s", 0)))
+    if passo.get("stderr"):
+        print(passo["stderr"], file=sys.stderr)
+    print(passo["saida_bruta"] if "saida_bruta" in passo else _saida(passo, opcoes))
+    sys.exit(int(passo.get("codigo_saida", 0)))
+
+
+if __name__ == "__main__":
+    main()

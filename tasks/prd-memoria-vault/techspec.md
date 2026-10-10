@@ -75,7 +75,7 @@ class ExecutorClaude:
               restricted=True, timeout_s=1800) -> RespostaClaude: ...
 ```
 
-`ExecutorClaude` chama `claude -p --restricted --tools <lista> --append-system-prompt-file <sistema> --output-format json [--json-schema <schema>] [--add-dir …]` com `cwd` definido, guarda stdout/stderr em log e devolve o resultado e o uso. O binário é configurável (`MERCADO_CLAUDE_BIN`) para os testes usarem um falso.
+`ExecutorClaude` chama `claude -p --output-format json --restricted --tools <lista> --allowedTools <lista> --permission-mode dontAsk --permission-prompts none --strict-mcp-config --no-session-persistence --append-system-prompt-file <sistema> [--json-schema '<conteúdo do schema>'] [--model M] [--add-dir …]` com `cwd` definido e o prompt pelo **stdin** (`--tools` e `--add-dir` são variádicos e engoliriam um prompt posicional), guarda stdout/stderr em log e devolve o resultado e o uso. `--json-schema` recebe o schema em linha (o executor lê o arquivo `schema`), e a saída estruturada vem em `structured_output`. A falha final (depois do retry) volta como dado em `RespostaClaude.erro`, não como exceção; timeout não repete. O binário é configurável (`MERCADO_CLAUDE_BIN`) para os testes usarem um falso.
 
 ### Modelos de Dados
 
@@ -136,7 +136,7 @@ lote: derivativos-001
 | respondedor | cópia materializada | Read, Glob, Grep | JSON (`resposta.json`: resposta, notas usadas) |
 | juiz | diretório temporário vazio | nenhum | JSON (`julgamento.json`: correta, nota_relevante, justificativa) |
 
-[?] Confirmar na implementação que `--tools` reabilita WebFetch/WebSearch sob `--restricted` (o help diz que remove "WebFetch unless --tools names them") e que o comportamento de `--add-dir` sob `--restricted` permite leitura.
+Confirmado na Tarefa 4.0 (`tests/llm/test_llm_claude_restricted.py`, Claude Code 2.1.296): sob `--restricted`, `--tools` com WebFetch reabilita o WebFetch; arquivos em `--add-dir` podem ser lidos; escrita fora do cwd e das pastas de `--add-dir` é negada (aparece em `permission_denials`). Atenção: pelo help ("confines the file tools to the working directories (--add-dir included)") e pela mensagem de negação ("is outside <cwd>, <add-dir>"), as pastas de `--add-dir` também são **graváveis** (não exercitado com escrita real), então o "somente leitura" do `knowledge/` para o curador continua dependendo da guarda de escrita via git.
 
 ## Pontos de Integração
 

@@ -1,0 +1,28 @@
+# Log da Tarefa 4 - Executor headless do Claude Code e Claude falso para testes
+Data: 2026-10-10T00:09:51-03:00
+Status: completed
+
+## Resumo da Execucao
+- `mercado.llm.claude`: `ExecutorClaude.rodar` (linha de comando com --restricted/--tools/--allowedTools/dontAsk/
+  --permission-prompts none/--strict-mcp-config/--no-session-persistence/--append-system-prompt-file/--json-schema em
+  linha/--model/--add-dir; prompt pelo stdin; timeout 30 min com kill do grupo; 1 retry; falha como dado; log por
+  tentativa e linha de uso por tentativa no .jsonl).
+- `tests/fakes/claude_fake.py` (roteiros JSON, cenários de erro) e `tests/conftest.py` (falso por padrão + fixture).
+- Teste -m llm real: (a) WebFetch sob --restricted ok; (b) leitura em --add-dir ok; (c) escrita fora bloqueada.
+- Techspec atualizada (linha do executor; item [?] fechado); MEMORY.md atualizado.
+- Etapa 7 (review) pulada por instrução do workflow (outra etapa faz).
+
+## Arquivos Modificados
+- Novos: src/mercado/llm/__init__.py, src/mercado/llm/claude.py, tests/fakes/claude_fake.py, tests/conftest.py,
+  tests/unit/llm/test_llm_claude.py, tests/integracao/llm/test_llm_claude_fake.py,
+  tests/llm/test_llm_claude_restricted.py, tests/fixtures/claude/saida_real_restricted.json
+- Modificados: src/mercado/config.py, tasks/prd-memoria-vault/techspec.md, 4_task.md, tasks.md, memory/
+
+## Testes Executados
+- uv run pytest -q → 885 passed, 5 deselected (baseline 834)
+- uv run pytest -m llm tests/llm/test_llm_claude_restricted.py -s -q → 4 passed (1 chamada real, US$ 0,029)
+- uv run ruff check src tests → ok; uv run mypy → ok
+
+## Erros Encontrados
+- Chamada direta ao claude via Bash negada pelo classificador do auto mode; a checagem foi feita pelo teste -m llm.
+- ruff SIM105 → contextlib.suppress.

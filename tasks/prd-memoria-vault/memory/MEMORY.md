@@ -6,6 +6,7 @@ Manter apenas contexto duravel e cross-task. Nao duplicar fatos obvios do reposi
 - Tarefa 1.0 concluída: `knowledge/` (estrutura, mapas, modelos, `.obsidian/`), `mercado.vault.nota` e `mercado.vault.schema`.
 - Tarefa 2.0 concluída: `mercado.problemas` (Problema/Severidade/relatórios, compartilhado com `dados-b3`), `mercado.vault.integridade` (`checar`, `checar_vault`, `carregar_permitidos`) e `mercado vault integridade`.
 - Tarefa 3.0 concluída: `mercado.vault.temporal` (`visivel_em`, `PoliticaLicoes`, `licoes_ocultas`), `mercado.vault.materializar` (`materializar`, `VazamentoNaCopia`, `CacheInvalido`, `ARQUIVO_ORIGEM`) e `mercado vault materializar --em D`.
+- Tarefa 4.0 concluída: `mercado.llm.claude` (`ExecutorClaude`, `RespostaClaude`, `montar_comando`, `interpretar_saida`), Claude falso `tests/fakes/claude_fake.py` e fixture `claude_falso` em `tests/conftest.py`.
 
 ## Decisoes Compartilhadas
 - `Nota.meta` é bruto; validar com `schema.validar_nota` (`FrontmatterInvalido`). Erros de leitura em `Nota.erro`. `listar_notas` mostra duplicados; `carregar_vault` levanta `NomeDuplicado`.
@@ -19,9 +20,14 @@ Manter apenas contexto duravel e cross-task. Nao duplicar fatos obvios do reposi
 
 - Cópia em D: `materializar(raiz, d, politica_licoes=licoes_ocultas, destino=COPIAS_VAULT_PADRAO)` devolve `destino/<hash16>/` (pasta por hash do conteúdo, reaproveitada entre Ds; `.origem.json.d` = menor D). Lição só aparece se aprovada **e** a política deixar. Menção a nota oculta fora de link → `VazamentoNaCopia` (nada gravado). Anexos: `nota.caminhos_de_anexos` é a listagem única.
 
+- Executor: `ExecutorClaude(dir_log, arquivo_uso).rodar(...)` nunca levanta por falha do agente: `resposta.ok`/`erro` (1 retry em código ≠ 0, `is_error`, JSON inválido; timeout não repete). Prompt vai pelo stdin; `--json-schema` recebe o conteúdo do arquivo e a saída vem em `resposta.json` (`structured_output`). `resposta.permissoes_negadas` = `permission_denials` do CLI.
+- Testes offline: `tests/conftest.py` (autouse) aponta `MERCADO_CLAUDE_BIN` para o falso em todo teste sem `@pytest.mark.llm`; roteiros pela fixture `claude_falso.passos({...})` (casar por `quando: {sistema: <stem do prompt>}`).
+
 ## Aprendizados Compartilhados
 - Context7 indisponível nas sessões autônomas: conferir APIs por introspecção do pacote instalado.
 - Arquivos de teste precisam de basename único (sem `__init__.py` em `tests/`): usar prefixo `test_vault_`.
+
+- `--restricted` real (Claude Code 2.1.296, teste `-m llm` da Tarefa 4.0): `--tools WebFetch` funciona; `--add-dir` é legível; escrita fora de cwd/add-dirs é negada e aparece em `permission_denials`. Sem divergência da techspec: fallback (`--allowedTools` sem `--restricted`) não aplicado. As pastas de `--add-dir` também são graváveis (help + mensagem de negação): o `knowledge/` "somente leitura" do curador depende da guarda via git.
 
 ## Riscos Abertos
 - Formato da Lição (frontmatter vs `_evidencia/`) a decidir pelo usuário antes das Tarefas 3.0/5.0 do revisor.
