@@ -8,3 +8,6 @@ __pycache__/
 .hypothesis/
 # Obsidian (estado local)
 knowledge/.obsidian/workspace*
+# Obsidian: código dos plugins da comunidade (cada usuário instala; Dataview está em community-plugins.json)
+knowledge/.obsidian/plugins/
+knowledge/.trash/

@@ -1,0 +1,197 @@
+"""Leitura de notas do Vault: frontmatter YAML (`python-frontmatter`), corpo e wikilinks.
+
+Uma `Nota` guarda o frontmatter **bruto** (`meta`), sem validar: a validação por tipo fica em
+`mercado.vault.schema.validar_nota`, para que a integridade (Tarefa 2.0) consiga *reportar* notas com
+frontmatter ausente ou inválido em vez de parar na primeira. Problemas que impedem ler o frontmatter
+(arquivo fora de UTF-8, YAML ilegível, frontmatter que não é um mapeamento, falta do `---` de fechamento)
+viram `Nota.erro`, com `meta` vazia.
+
+Wikilinks reconhecidos (sintaxe do Obsidian): `[[x]]`, `[[x|alias]]`, `[[x#seção]]`, `[[x#^bloco]]`,
+`[[x#seção|alias]]`, os mesmos como embed (`![[x]]`), `[[pasta/x]]`, `[[x.md]]` e o pipe escapado de
+tabelas (`[[x\\|alias]]`). Links dentro de blocos de código e de código inline são ignorados, como no
+Obsidian, e links só para uma seção da própria nota (`[[#seção]]`) também, porque não apontam para outra
+nota. Nomes de nota e alvos de link são normalizados em NFC (o macOS grava nomes de arquivo em NFD).
+
+`carregar_vault` lê as notas de `knowledge/` e devolve um dicionário por nome. Ficam de fora: `_modelos/`
+(templates do Obsidian), `_config/`, `licoes/_evidencia/` (evidência das Lições, nunca é nota), pastas
+ocultas (`.obsidian/`, `.trash/`), arquivos `README.md` (documentação das pastas) e, salvo
+`incluir_staging=True`, os Lotes de curadoria em `_lotes/`.
+"""
+
+from __future__ import annotations
+
+import re
+import unicodedata
+from collections import defaultdict
+from collections.abc import Mapping
+from dataclasses import dataclass
+from pathlib import Path
+from types import MappingProxyType
+
+import yaml
+from frontmatter.default_handlers import YAMLHandler
+
+Frontmatter = Mapping[str, object]
+"""Frontmatter bruto de uma nota, como lido do YAML (datas já chegam como `datetime.date`)."""
+
+PASTA_STAGING = "_lotes"
+PASTAS_IGNORADAS = frozenset({"_modelos", "_config", "_evidencia"})
+ARQUIVOS_IGNORADOS = frozenset({"readme.md"})
+
+_YAML = YAMLHandler()
+
+_BOM = "\ufeff"
+"""Marca de ordem de bytes que alguns editores gravam no início de arquivos UTF-8."""
+
+# `![[alvo#secao|alias]]`: o alvo não tem `[ ] | #` nem quebra de linha; seção e alias são opcionais.
+_WIKILINK = re.compile(
+    r"(?P<embed>!)?\[\[(?P<alvo>[^\[\]|#\n]*)(?:#(?P<secao>[^\[\]|\n]*))?(?:\|(?P<alias>[^\[\]\n]*))?\]\]"
+)
+_BLOCO_CODIGO = re.compile(
+    r"^[ \t]{0,3}(?P<cerca>`{3,}|~{3,})[^\n]*\n.*?(?:^[ \t]{0,3}(?P=cerca)[ \t]*$|\Z)", re.M | re.S
+)
+_CODIGO_INLINE = re.compile(r"(?P<crases>`+)[^\n]+?(?P=crases)")
+
+
+@dataclass(frozen=True)
+class Link:
+    """Um wikilink no corpo de uma nota. `inicio`/`fim` são posições em `Nota.corpo` (`corpo[inicio:fim] == texto`)."""
+
+    alvo: str
+    secao: str | None
+    alias: str | None
+    embed: bool
+    inicio: int
+    fim: int
+    texto: str
+
+    @property
+    def nome(self) -> str:
+        """Nome da nota apontada: o Obsidian resolve `[[pasta/x]]` pelo nome base `x`."""
+        return self.alvo.rsplit("/", 1)[-1]
+
+
+@dataclass(frozen=True)
+class Nota:
+    """Nota lida do disco: `meta` bruto (validar com `schema.validar_nota`), `erro` se a leitura falhou."""
+
+    caminho: Path
+    nome: str
+    meta: Frontmatter
+    corpo: str
+    links: tuple[Link, ...]
+    erro: str | None = None
+
+
+class NomeDuplicado(ValueError):
+    """Duas notas com o mesmo nome: o Obsidian não distinguiria os wikilinks para elas."""
+
+    def __init__(self, nome: str, caminhos: list[Path]) -> None:
+        self.nome = nome
+        self.caminhos = caminhos
+        lista = ", ".join(c.as_posix() for c in caminhos)
+        super().__init__(f"nome de nota duplicado '{nome}': {lista}")
+
+
+def _nfc(texto: str) -> str:
+    return unicodedata.normalize("NFC", texto)
+
+
+def _mascarar_codigo(texto: str) -> str:
+    """Troca blocos e trechos de código por espaços do mesmo tamanho (preserva as posições)."""
+
+    def branco(m: re.Match[str]) -> str:
+        return re.sub(r"[^\n]", " ", m.group(0))
+
+    return _CODIGO_INLINE.sub(branco, _BLOCO_CODIGO.sub(branco, texto))
+
+
+def _limpar(parte: str | None) -> str | None:
+    if parte is None:
+        return None
+    # `\|` dentro de tabelas: a barra invertida fica grudada no fim do alvo ou da seção.
+    limpo = _nfc(parte.removesuffix("\\").strip())
+    return limpo or None
+
+
+def extrair_links(corpo: str) -> list[Link]:
+    """Wikilinks de `corpo`, na ordem em que aparecem, fora de código."""
+    links: list[Link] = []
+    for m in _WIKILINK.finditer(_mascarar_codigo(corpo)):
+        alvo = _limpar(m.group("alvo"))
+        if alvo is None:  # `[[#seção]]` (própria nota) ou `[[ ]]`
+            continue
+        alvo = alvo.removesuffix(".md")
+        links.append(
+            Link(
+                alvo=alvo,
+                secao=_limpar(m.group("secao")),
+                alias=_limpar(m.group("alias")),
+                embed=m.group("embed") is not None,
+                inicio=m.start(),
+                fim=m.end(),
+                texto=corpo[m.start() : m.end()],
+            )
+        )
+    return links
+
+
+def _separar_frontmatter(texto: str) -> tuple[dict[str, object], str, str | None]:
+    """(meta, corpo, erro). Só YAML entre `---` no início do arquivo conta como frontmatter."""
+    if not _YAML.detect(texto):
+        return {}, texto.strip(), None
+    try:
+        bruto, corpo = _YAML.split(texto)
+    except ValueError:
+        return {}, texto.strip(), "frontmatter sem a linha '---' de fechamento"
+    try:
+        meta = _YAML.load(bruto)
+    except yaml.YAMLError as e:
+        return {}, corpo.strip(), f"frontmatter com YAML ilegível: {e}"
+    if meta is None:
+        return {}, corpo.strip(), None
+    if not isinstance(meta, dict) or not all(isinstance(k, str) for k in meta):
+        return {}, corpo.strip(), "frontmatter não é um mapeamento de campos (chave: valor)"
+    return meta, corpo.strip(), None
+
+
+def ler_nota(caminho: Path) -> Nota:
+    """Lê uma nota. Nunca falha por conteúdo ruim: o problema vai para `Nota.erro`."""
+    nome = _nfc(caminho.stem)
+    try:
+        texto = caminho.read_bytes().decode("utf-8")
+    except UnicodeDecodeError as e:
+        return Nota(caminho, nome, MappingProxyType({}), "", (), f"arquivo não está em UTF-8: {e}")
+    texto = texto.removeprefix(_BOM).replace("\r\n", "\n")
+    meta, corpo, erro = _separar_frontmatter(texto)
+    return Nota(caminho, nome, MappingProxyType(meta), corpo, tuple(extrair_links(corpo)), erro)
+
+
+def _e_nota(relativo: Path, *, incluir_staging: bool) -> bool:
+    pastas = relativo.parts[:-1]
+    if any(p.startswith(".") or p in PASTAS_IGNORADAS for p in pastas):
+        return False
+    if not incluir_staging and PASTA_STAGING in pastas:
+        return False
+    return relativo.name.lower() not in ARQUIVOS_IGNORADOS
+
+
+def listar_notas(raiz: Path, *, incluir_staging: bool = False) -> list[Nota]:
+    """Todas as notas do Vault em `raiz`, ordenadas por caminho, inclusive as de nome repetido."""
+    if not raiz.is_dir():
+        raise FileNotFoundError(f"Vault não encontrado: {raiz}")
+    caminhos = sorted(
+        c for c in raiz.rglob("*.md") if c.is_file() and _e_nota(c.relative_to(raiz), incluir_staging=incluir_staging)
+    )
+    return [ler_nota(c) for c in caminhos]
+
+
+def carregar_vault(raiz: Path, *, incluir_staging: bool = False) -> dict[str, Nota]:
+    """Notas do Vault por nome. Nomes repetidos levantam `NomeDuplicado` (use `listar_notas` para inspecionar)."""
+    por_nome: defaultdict[str, list[Nota]] = defaultdict(list)
+    for nota in listar_notas(raiz, incluir_staging=incluir_staging):
+        por_nome[nota.nome].append(nota)
+    for nome, notas in por_nome.items():
+        if len(notas) > 1:
+            raise NomeDuplicado(nome, [n.caminho.relative_to(raiz) for n in notas])
+    return {nome: notas[0] for nome, notas in por_nome.items()}

@@ -1,5 +1,5 @@
 ---
-status: pending
+status: completed
 title: "Tarefa 1.0: Estrutura do Vault, leitura de notas e schemas de frontmatter"
 type: knowledge
 complexity: medium
@@ -27,13 +27,13 @@ Criar a pasta `knowledge/` como um vault Obsidian válido, com a estrutura de á
 
 ## Subtarefas
 
-- [ ] 1.1 Esqueleto mínimo do pacote, se necessário
-- [ ] 1.2 Estrutura de pastas, `00-mapa.md`, MOCs, READMEs de licoes/diario, `.obsidian/`
-- [ ] 1.3 Modelos de nota em `_modelos/`
-- [ ] 1.4 Testes e implementação de `nota.py` (frontmatter, todos os formatos de wikilink, nomes com acento)
-- [ ] 1.5 Testes e implementação de `schema.py` (cada tipo válido e inválido)
-- [ ] 1.6 Teste de integração: carregar o próprio `knowledge/` recém-criado sem erros
-- [ ] 1.7 Rodar todos os testes
+- [x] 1.1 Esqueleto mínimo do pacote, se necessário
+- [x] 1.2 Estrutura de pastas, `00-mapa.md`, MOCs, READMEs de licoes/diario, `.obsidian/`
+- [x] 1.3 Modelos de nota em `_modelos/`
+- [x] 1.4 Testes e implementação de `nota.py` (frontmatter, todos os formatos de wikilink, nomes com acento)
+- [x] 1.5 Testes e implementação de `schema.py` (cada tipo válido e inválido)
+- [x] 1.6 Teste de integração: carregar o próprio `knowledge/` recém-criado sem erros
+- [x] 1.7 Rodar todos os testes
 
 ## Detalhes de Implementação
 
@@ -47,8 +47,8 @@ Ver techspec: "Visão Geral dos Componentes", "Modelos de Dados" (estrutura de p
 
 ## Testes da Tarefa
 
-- [ ] Testes de unidade: `nota.py`, `schema.py`
-- [ ] Testes de integração: carregar o Vault real
+- [x] Testes de unidade: `nota.py`, `schema.py`
+- [x] Testes de integração: carregar o Vault real
 
 <critical>SEMPRE CRIE E EXECUTE OS TESTES DA TAREFA ANTES DE CONSIDERÁ-LA FINALIZADA</critical>
 

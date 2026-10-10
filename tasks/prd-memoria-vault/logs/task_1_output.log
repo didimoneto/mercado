@@ -1,0 +1,25 @@
+# Log da Tarefa 1 - Estrutura do Vault, leitura de notas e schemas de frontmatter
+Data: 2026-10-09T21:13:13-03:00
+Status: completed
+
+## Resumo da Execucao
+- Etapa 0: nenhum conflito PRD/techspec; divergências entre PRDs (Diário, Lição) tratadas como decisão/pendência.
+- Baseline: árvore limpa, 391 passed / 1 deselected.
+- Esqueleto do pacote já existia (dados-b3 1.0); adicionado python-frontmatter 1.3.0.
+- knowledge/: 18 pastas, 00-mapa.md, 12 MOCs + mapa-casos + mapa-fontes, READMEs de licoes/diario, 8 modelos, .obsidian mínima.
+- mercado.vault.nota (Nota, Link, ler_nota, extrair_links, listar_notas, carregar_vault, NomeDuplicado) e
+  mercado.vault.schema (modelos pydantic por tipo, validar_frontmatter, validar_nota, FrontmatterInvalido, AREAS) com TDD.
+- Etapa 7 (review) pulada por instrução do orquestrador (outra etapa faz a review).
+
+## Arquivos Modificados
+- Novos: knowledge/**, src/mercado/vault/{__init__,nota,schema}.py, tests/unit/vault/test_vault_{nota,schema}.py,
+  tests/integracao/vault/test_vault_knowledge_real.py, tasks/prd-memoria-vault/{1_task_verification.md,memory/task_1.md,logs/task_1_output.log}
+- Alterados: pyproject.toml, uv.lock, .gitignore, tasks/prd-memoria-vault/{1_task.md,tasks.md,memory/MEMORY.md}, tasks/PENDENCIAS.md
+
+## Testes Executados
+- uv run pytest -q → 556 passed, 1 deselected (exit 0); vault: 165 passed.
+- uv run ruff check src tests → All checks passed; uv run mypy → Success (28 arquivos).
+
+## Erros Encontrados
+- Teste de acento com desempacotamento errado (corrigido no teste).
+- mypy strict: YAMLHandler não reexportado e Literal.__args__ (corrigidos).
