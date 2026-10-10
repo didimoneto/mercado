@@ -1,0 +1,22 @@
+# Log da Tarefa 5.0 - Lote de curadoria: curador, verificador, relatório e aprovação
+Data: 2026-10-10T11:44:30-03:00
+Status: completed
+
+## Resumo da Execucao
+- Prompts do curador/verificador (rascunho v001) e schema de verificação.
+- mercado.vault.lote (staging, estado.json, etapas, retomada, relatório, aprovar), mercado.vault.guarda (guarda de escrita
+  e commit), mercado.vault.incorporar (destino, mapa, simulação pós-movimento); CLI vault lote [--retomar] / vault aprovar.
+- Staging ignorado pelo git; documentos do Lote não são notas; modelo de regra com Vigência em itens separados.
+- Review (Etapa 7) não executada: feita por outra etapa do workflow.
+
+## Arquivos Modificados
+- Ver memory/task_5.md (Arquivos e Superficies Afetadas).
+
+## Testes Executados
+- uv run pytest -q: 1422 passed, 14 deselected (baseline 1327).
+- uv run pytest -m llm tests/llm/test_llm_vault_lote.py -s: 1 passed (2 chamadas reais, US$ 0,37).
+- ruff check / ruff format --check / mypy strict: limpos.
+
+## Erros Encontrados
+- Roteiro do Claude falso não recomeçava ao trocar passos (corrigido em tests/conftest.py).
+- Teste de nome duplicado disparava correção sem passo no roteiro (max_correcoes=0 no teste).

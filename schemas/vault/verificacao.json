@@ -1,0 +1,90 @@
+{
+  "title": "Verificação de um Lote de curadoria",
+  "additionalProperties": false,
+  "description": "Saída do verificador (prompts/vault/verificador.md): por nota do Lote, cada afirmação factual conferida contra a fonte citada e uma recomendação.",
+  "properties": {
+    "notas": {
+      "items": {
+        "additionalProperties": false,
+        "description": "A verificação de uma nota do Lote.",
+        "properties": {
+          "nota": {
+            "description": "Nome da nota verificada: o nome do arquivo sem .md (ex.: delta-de-opcao).",
+            "minLength": 1,
+            "type": "string"
+          },
+          "afirmacoes": {
+            "description": "Cada afirmação factual da nota (números, regras, prazos, alíquotas, definições com detalhe verificável).",
+            "items": {
+              "additionalProperties": false,
+              "description": "Uma afirmação factual da nota conferida contra a fonte citada.",
+              "properties": {
+                "texto": {
+                  "description": "A afirmação, como está na nota (ou resumida).",
+                  "minLength": 1,
+                  "type": "string"
+                },
+                "fonte_url": {
+                  "description": "URL citada na nota usada para conferir; vazio se a nota não cita fonte para a afirmação.",
+                  "type": "string"
+                },
+                "classificacao": {
+                  "enum": [
+                    "confirmada",
+                    "divergente",
+                    "sem_fonte"
+                  ],
+                  "type": "string"
+                },
+                "comentario": {
+                  "description": "O que a fonte diz (paráfrase curta) ou por que não foi possível conferir.",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "texto",
+                "fonte_url",
+                "classificacao",
+                "comentario"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "trechos_copiados": {
+            "description": "Trechos longos da nota idênticos (ou quase) ao texto da fonte; vazio se não houver.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "recomendacao": {
+            "enum": [
+              "aprovar",
+              "corrigir",
+              "rejeitar"
+            ],
+            "type": "string"
+          },
+          "comentario": {
+            "description": "Resumo para o usuário: o que corrigir, o que conferir ou por que rejeitar.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "nota",
+          "afirmacoes",
+          "trechos_copiados",
+          "recomendacao",
+          "comentario"
+        ],
+        "type": "object"
+      },
+      "type": "array"
+    }
+  },
+  "required": [
+    "notas"
+  ],
+  "type": "object"
+}

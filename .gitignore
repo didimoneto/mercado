@@ -13,3 +13,6 @@ knowledge/.obsidian/workspace*
 # Obsidian: código dos plugins da comunidade (cada usuário instala; Dataview está em community-plugins.json)
 knowledge/.obsidian/plugins/
 knowledge/.trash/
+# Lotes de curadoria em revisão (staging, logs com prompts e texto da web): só as notas aprovadas entram no git
+knowledge/_lotes/*
+!knowledge/_lotes/.gitkeep

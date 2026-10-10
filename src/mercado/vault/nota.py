@@ -14,8 +14,9 @@ nota. Nomes de nota e alvos de link são normalizados em NFC (o macOS grava nome
 
 `carregar_vault` lê as notas de `knowledge/` e devolve um dicionário por nome. Ficam de fora: `_modelos/`
 (templates do Obsidian), `_config/`, `licoes/_evidencia/` (evidência das Lições, nunca é nota), pastas
-ocultas (`.obsidian/`, `.trash/`), arquivos `README.md` (documentação das pastas) e, salvo
-`incluir_staging=True`, os Lotes de curadoria em `_lotes/`.
+ocultas (`.obsidian/`, `.trash/`), arquivos `README.md` (documentação das pastas), os documentos da raiz de
+cada Lote (`ARQUIVOS_DO_LOTE`: pedido, relatório, notas do curador) e, salvo `incluir_staging=True`, os Lotes
+de curadoria em `_lotes/`.
 """
 
 from __future__ import annotations
@@ -37,6 +38,13 @@ Frontmatter = Mapping[str, object]
 PASTA_STAGING = "_lotes"
 PASTAS_IGNORADAS = frozenset({"_modelos", "_config", "_evidencia"})
 ARQUIVOS_IGNORADOS = frozenset({"readme.md"})
+ARQUIVO_PEDIDO = "pedido.md"
+ARQUIVO_RELATORIO = "relatorio.md"
+ARQUIVO_NOTAS_DO_CURADOR = "notas-do-curador.md"
+ARQUIVOS_DO_LOTE = frozenset({ARQUIVO_PEDIDO, ARQUIVO_RELATORIO, ARQUIVO_NOTAS_DO_CURADOR})
+"""Documentos da raiz de um Lote de curadoria (`_lotes/<lote>/`): pedido, relatório do verificador e notas do
+curador. Não são notas do Vault (nem com `incluir_staging`), senão a integridade os acusaria e a guarda da cópia
+em D proibiria as palavras "pedido" e "relatorio" no Vault inteiro enquanto o Lote estivesse em revisão."""
 
 _YAML = YAMLHandler()
 
@@ -97,6 +105,12 @@ class NomeDuplicado(ValueError):
 
 def _nfc(texto: str) -> str:
     return unicodedata.normalize("NFC", texto)
+
+
+def nome_de_nota(referencia: str) -> str:
+    """Nome de nota a partir de uma referência textual (`x`, `x.md`, `./x.md`, `pasta/x.md`), como `Nota.nome`:
+    nome base, sem `.md`, em NFC (usado para casar a resposta do verificador com as notas do staging)."""
+    return _nfc(referencia.strip().replace("\\", "/").rsplit("/", 1)[-1].removesuffix(".md"))
 
 
 def mascarar_codigo(texto: str) -> str:
@@ -196,8 +210,17 @@ def no_vault(relativo: Path, *, incluir_staging: bool) -> bool:
     return incluir_staging or PASTA_STAGING not in pastas
 
 
+def _e_documento_do_lote(relativo: Path) -> bool:
+    partes = relativo.parts
+    return len(partes) == 3 and partes[0] == PASTA_STAGING and partes[2].lower() in ARQUIVOS_DO_LOTE
+
+
 def _e_nota(relativo: Path, *, incluir_staging: bool) -> bool:
-    return no_vault(relativo, incluir_staging=incluir_staging) and relativo.name.lower() not in ARQUIVOS_IGNORADOS
+    return (
+        no_vault(relativo, incluir_staging=incluir_staging)
+        and relativo.name.lower() not in ARQUIVOS_IGNORADOS
+        and not _e_documento_do_lote(relativo)
+    )
 
 
 def caminhos_de_anexos(raiz: Path, *, incluir_staging: bool = False) -> list[Path]:

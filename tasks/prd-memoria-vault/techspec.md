@@ -36,7 +36,7 @@ Todos os componentes são novos. O pacote compartilha o esqueleto (`pyproject`, 
 | `mercado/vault/integridade.py` | Checks do RF-20, cada um devolvendo `Problema` (mesma estrutura de `prd-dados-b3`) |
 | `mercado/vault/temporal.py` | `visivel_em(nota, D, politica_licoes)`: regra de visibilidade por tipo; a política de Lições é injetável (definida no PRD `revisor`) |
 | `mercado/vault/materializar.py` | Gera a cópia filtrada do Vault em D, com reescrita de links e limpeza de frontmatter; cache por hash do conjunto visível |
-| `mercado/vault/lote.py` | Orquestra curador → guarda de escrita → verificador → correção → relatório; `aprovar` |
+| `mercado/vault/lote.py` | Orquestra curador → guarda de escrita → verificador → correção → relatório (staging, estado e pendências em `estado_lote.py`; saída do verificador, gerando `schemas/vault/verificacao.json`, em `verificacao.py`; relatório em `relatorio_lote.py`; `aprovar` em `aprovar.py`) |
 | `mercado/vault/avaliacao.py` | Banco de perguntas: respondedor + juiz + amostra para o usuário |
 | `mercado/llm/claude.py` | Executor headless de `claude -p` (compartilhado com PRDs 4 e 5): monta a linha de comando, timeout, retry, parse do JSON, registro de uso |
 | `prompts/vault/` | `curador.md`, `verificador.md`, `respondedor.md`, `juiz.md` (prompts de sistema versionados) |
@@ -121,8 +121,8 @@ lote: derivativos-001
 | Comando | Comportamento |
 |---|---|
 | `mercado vault integridade [--incluir-staging]` | Roda os checks e imprime o relatório. Código 0 = sem erros |
-| `mercado vault lote <area> --topicos "a; b; c"` | Cria `_lotes/<area>-NNN/pedido.md`, roda curador → verificador → (correção) → verificador e escreve `relatorio.md`. Termina com o caminho do relatório |
-| `mercado vault aprovar <lote> [--rejeitar n1,n2]` | Aplica as edições feitas pelo usuário no staging, move as aprovadas para as áreas (status aprovada), remove as rejeitadas, lista links pendentes, roda a integridade (falha = não move) e faz `git commit -m "vault: lote <lote>"` |
+| `mercado vault lote <area> --topicos "a; b; c"` | Cria `_lotes/<area>-NNN/pedido.md`, roda curador → verificador → (correção) → verificador e escreve `relatorio.md`. Termina com o caminho do relatório. `mercado vault lote --retomar <lote>` retoma um Lote parado a partir da etapa que falhou (`estado.json`) |
+| `mercado vault aprovar <lote> [--rejeitar n1,n2]` | Aplica as edições feitas pelo usuário no staging, move as aprovadas para as áreas (status aprovada), remove as rejeitadas, lista links pendentes, roda a integridade (falha = não move) e faz `git commit -m "vault: lote <lote>"`. A integridade do Lote (no relatório e no `aprovar`) é uma **simulação pós-movimento**: os checks rodam numa cópia do Vault aprovado com as notas do Lote já gravadas nos destinos e os mapas atualizados (`incorporar.simular`), não com `--incluir-staging` (que acusaria toda nota nova como órfã e o mapa sem o link) |
 | `mercado vault materializar --em D [--destino X]` | Gera a cópia filtrada e imprime o caminho |
 | `mercado vault avaliar [--amostra 0.1]` | Materializa o Vault de hoje, roda o respondedor e o juiz para cada pergunta aprovada, gera o resultado por área e `avaliacao/amostra-<data>.md` para o usuário marcar |
 | `mercado vault calibrar <amostra.md>` | Lê as marcações do usuário e calcula a concordância com o juiz |
@@ -142,7 +142,7 @@ Confirmado na Tarefa 4.0 (`tests/llm/test_llm_claude_restricted.py`, Claude Code
 
 - **Claude Code CLI** (≥ 2.1.295, headless): único motor LLM (ADR 0001). Timeout por chamada de 30 min, 1 retry em erro de processo ou JSON inválido; uma falha marca o item como "falhou" no relatório sem derrubar o lote. Uso (tokens e custo, quando presentes no JSON de saída) registrado em `_lotes/<lote>/uso.jsonl`.
 - **Web** (só curador e verificador): fontes abertas da lista do PRD. O prompt do curador traz a lista de domínios preferidos. O verificador tem que usar a URL citada na nota.
-- **git**: `aprovar` faz commit; a guarda de escrita usa `git status --porcelain`. Exige árvore limpa fora de `_lotes/` antes de começar um lote.
+- **git**: `aprovar` faz commit; a guarda de escrita usa `git status --porcelain`. Exige árvore limpa fora de `_lotes/` antes de começar um lote. Antes do commit, a integridade roda sobre o Vault simulado depois do movimento (cópia temporária com as notas aprovadas nos destinos e os mapas atualizados); qualquer problema bloqueia sem mexer no Vault.
 - **Obsidian**: só leitura e edição humana. Nenhum dado essencial depende de plugin; Dataview é conforto.
 
 **Segurança**: conteúdo vindo da web é dado, não instrução. Os prompts do curador e do verificador dizem isso explicitamente, e o `--restricted` remove Bash. Como o curador não pode executar código, uma injeção num site só consegue afetar o texto do staging, que passa pelo verificador e pelo usuário.

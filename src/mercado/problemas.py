@@ -68,6 +68,13 @@ def _codigo_inline(texto: str) -> str:
     return f"{cerca}{texto}{cerca}"
 
 
+def linha_de_problema(problema: Problema) -> str:
+    """Um problema numa linha de markdown, sem o marcador de item e sem a severidade (`check` em `onde`:
+    descrição — trecho); a mesma no prompt de correção e no relatório do Lote de curadoria."""
+    trecho = f" — {_codigo_inline(problema.trecho)}" if problema.trecho else ""
+    return f"{_codigo_inline(problema.check)} em {_codigo_inline(problema.onde)}: {problema.descricao}{trecho}"
+
+
 def formatar_markdown(problemas: Sequence[Problema], *, titulo: str) -> str:
     """Relatório markdown (legível no Obsidian): resumo e problemas agrupados por `onde`, na ordem recebida."""
     linhas = [f"# {titulo}", "", _resumo(problemas)]

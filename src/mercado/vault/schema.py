@@ -94,17 +94,20 @@ def _nao_vazia[T](itens: tuple[T, ...]) -> tuple[T, ...]:
     return itens
 
 
-class _Modelo(BaseModel):
+class ModeloFechado(BaseModel):
+    """Base dos modelos pydantic do Vault: campo desconhecido é erro e a instância é imutável (frontmatter,
+    `estado.json` do Lote e saída do verificador)."""
+
     model_config = ConfigDict(extra="forbid", frozen=True)
 
 
-class Fonte(_Modelo):
+class Fonte(ModeloFechado):
     url: Url
     consultado_em: Data
     titulo: str | None = None
 
 
-class Periodo(_Modelo):
+class Periodo(ModeloFechado):
     inicio: Data
     fim: Data
 
@@ -115,7 +118,7 @@ class Periodo(_Modelo):
         return self
 
 
-class Vigencia(_Modelo):
+class Vigencia(ModeloFechado):
     inicio: Data
     fim: Data | None = None
 
@@ -134,7 +137,7 @@ FontesOpcionais = Annotated[tuple[Fonte, ...], BeforeValidator(_nulo_vazio)]
 """`fontes` opcional (moc, licao): em branco no YAML (`fontes:`) é o mesmo que ausente, sem erro."""
 
 
-class _Obsidian(_Modelo):
+class _Obsidian(ModeloFechado):
     """Campos que o Obsidian grava por conta própria (Properties)."""
 
     aliases: tuple[str, ...] = ()

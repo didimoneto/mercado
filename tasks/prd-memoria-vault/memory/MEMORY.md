@@ -6,6 +6,7 @@ Manter apenas contexto duravel e cross-task. Nao duplicar fatos obvios do reposi
 - Tarefa 1.0 concluída: `knowledge/` (estrutura, mapas, modelos, `.obsidian/`), `mercado.vault.nota` e `mercado.vault.schema`.
 - Tarefa 2.0 concluída: `mercado.problemas` (Problema/Severidade/relatórios, compartilhado com `dados-b3`), `mercado.vault.integridade` (`checar`, `checar_vault`, `carregar_permitidos`) e `mercado vault integridade`.
 - Tarefa 3.0 concluída: `mercado.vault.temporal` (`visivel_em`, `PoliticaLicoes`, `licoes_ocultas`), `mercado.vault.materializar` (`materializar`, `VazamentoNaCopia`, `CacheInvalido`, `ARQUIVO_ORIGEM`) e `mercado vault materializar --em D`.
+- Tarefa 5.0 concluída: `mercado.vault.lote` (`rodar_lote`, `retomar_lote`, `aprovar`, `analisar`), `mercado.vault.guarda` (git + fotografia), `mercado.vault.incorporar` (`planejar`/`simular`/`aplicar`, `definir_campo`), CLI `vault lote [--retomar]` e `vault aprovar`, prompts `prompts/vault/` (rascunho v001) e `schemas/vault/verificacao.json`.
 - Tarefa 4.0 concluída: `mercado.llm.claude` (`ExecutorClaude`, `RespostaClaude`, `montar_comando`, `interpretar_saida`), Claude falso `tests/fakes/claude_fake.py` e fixture `claude_falso` em `tests/conftest.py`.
 
 ## Decisoes Compartilhadas
@@ -28,6 +29,9 @@ Manter apenas contexto duravel e cross-task. Nao duplicar fatos obvios do reposi
 - Arquivos de teste precisam de basename único (sem `__init__.py` em `tests/`): usar prefixo `test_vault_`.
 
 - `--restricted` real (Claude Code 2.1.296, teste `-m llm` da Tarefa 4.0): `--tools WebFetch` funciona; `--add-dir` é legível; escrita fora de cwd/add-dirs é negada e aparece em `permission_denials`. Sem divergência da techspec: fallback (`--allowedTools` sem `--restricted`) não aplicado. As pastas de `--add-dir` também são graváveis (help + mensagem de negação): o `knowledge/` "somente leitura" do curador depende da guarda via git.
+
+- Staging `knowledge/_lotes/*` é ignorado pelo git; pedido/relatório/notas-do-curador na raiz do Lote não são notas (`nota.ARQUIVOS_DO_LOTE`). Integridade de Lote = simulação pós-movimento (`incorporar.simular`). Lote/aprovar exigem o repositório inteiro limpo fora de `_lotes/`.
+- Testes com git: `tests/fakes/repo_git.py` (`iniciar_repo`) e `tests/fakes/vault_lote.py` (Vault mínimo, `conceito`, `caso`, `verificacao`); `ClaudeFalso.passos` recomeça o roteiro.
 
 ## Riscos Abertos
 - Formato da Lição (frontmatter vs `_evidencia/`) a decidir pelo usuário antes das Tarefas 3.0/5.0 do revisor.

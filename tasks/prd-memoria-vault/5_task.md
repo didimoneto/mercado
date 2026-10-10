@@ -1,5 +1,5 @@
 ---
-status: pending
+status: completed
 title: "Tarefa 5.0: Lote de curadoria — curador, verificador, relatório e aprovação"
 type: agent
 complexity: high
@@ -24,7 +24,7 @@ Implementar o fluxo completo de um Lote de curadoria: `mercado vault lote <área
   - curador (cwd = staging; tools Read, Write, Edit, Glob, Grep, WebSearch, WebFetch; `--add-dir knowledge`)
   - **guarda de escrita**: `git status --porcelain`; qualquer alteração fora do staging aborta e reverte
   - verificador com `--json-schema`; no máximo 1 ciclo de correção pelo curador + nova verificação
-  - integridade (tarefa 2) com `--incluir-staging` sobre as notas do lote
+  - integridade (tarefa 2) com `--incluir-staging` sobre as notas do lote — **implementada como simulação pós-movimento** (`incorporar.simular`: cópia do Vault com as notas do Lote nos destinos e os mapas atualizados), porque `--incluir-staging` acusaria toda nota nova como órfã; ver a techspec (`aprovar`, Pontos de Integração)
   - `relatorio.md`: notas com pendências primeiro, afirmações divergentes/sem fonte com link, recomendação por nota, resultado da integridade
 - `aprovar <lote> [--rejeitar n1,n2]`: preserva edições do usuário no staging, move aprovadas para as áreas com `status: aprovada`, remove rejeitadas, lista links pendentes, roda a integridade (falha = não move nada), atualiza o MOC da área e faz `git commit -m "vault: lote <lote>"`
 - Logs e uso em `_lotes/<lote>/log/` e `uso.jsonl`
@@ -32,15 +32,15 @@ Implementar o fluxo completo de um Lote de curadoria: `mercado vault lote <área
 
 ## Subtarefas
 
-- [ ] 5.1 Prompts e schema de verificação
-- [ ] 5.2 Criação do staging, `estado.json` e retomada, com testes
-- [ ] 5.3 Guarda de escrita com testes (Claude falso escrevendo fora → abortado e revertido)
-- [ ] 5.4 Orquestração curador → verificador → correção (no máximo 1×), com testes usando o Claude falso
-- [ ] 5.5 Relatório markdown com teste de conteúdo
-- [ ] 5.6 `aprovar` transacional com testes (rejeição, edição do usuário preservada, integridade falhando bloqueia)
-- [ ] 5.7 Teste de integração ponta a ponta num repositório git temporário com o Claude falso
-- [ ] 5.8 Teste `-m llm`: lote real de 2 notas numa área pequena
-- [ ] 5.9 Rodar todos os testes
+- [x] 5.1 Prompts e schema de verificação
+- [x] 5.2 Criação do staging, `estado.json` e retomada, com testes
+- [x] 5.3 Guarda de escrita com testes (Claude falso escrevendo fora → abortado e revertido)
+- [x] 5.4 Orquestração curador → verificador → correção (no máximo 1×), com testes usando o Claude falso
+- [x] 5.5 Relatório markdown com teste de conteúdo
+- [x] 5.6 `aprovar` transacional com testes (rejeição, edição do usuário preservada, integridade falhando bloqueia)
+- [x] 5.7 Teste de integração ponta a ponta num repositório git temporário com o Claude falso
+- [x] 5.8 Teste `-m llm`: lote real de 2 notas numa área pequena
+- [x] 5.9 Rodar todos os testes
 
 ## Detalhes de Implementação
 
@@ -55,11 +55,11 @@ Ver techspec: "Interfaces de Linha de Comando e Agentes" (tabela de agentes), "P
 
 ## Testes da Tarefa
 
-- [ ] Testes de unidade: staging, guarda, orquestração, relatório, aprovar
-- [ ] Testes de integração: ponta a ponta com o Claude falso; `-m llm` com o Claude real
+- [x] Testes de unidade: staging, guarda, orquestração, relatório, aprovar
+- [x] Testes de integração: ponta a ponta com o Claude falso; `-m llm` com o Claude real
 
 <critical>SEMPRE CRIE E EXECUTE OS TESTES DA TAREFA ANTES DE CONSIDERÁ-LA FINALIZADA</critical>
 
 ## Arquivos relevantes
-- `src/mercado/vault/lote.py`, `prompts/vault/{curador,verificador}.md`, `schemas/vault/verificacao.json`, `src/mercado/cli.py`
+- `src/mercado/vault/{lote,estado_lote,verificacao,relatorio_lote,aprovar}.py`, `prompts/vault/{curador,verificador}.md`, `schemas/vault/verificacao.json` (gerado de `vault/verificacao.py`), `src/mercado/cli.py`
 - `tests/unit/vault/test_lote.py`, `tests/integracao/vault/`

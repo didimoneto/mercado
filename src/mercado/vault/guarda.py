@@ -1,0 +1,263 @@
+"""Guarda de escrita dos agentes do Vault e operações git do Lote de curadoria (techspec, "Pontos de Integração").
+
+O curador roda com `--restricted`, cwd no staging do Lote e `--add-dir knowledge` (para ler o Vault aprovado). As
+pastas de `--add-dir` também são graváveis (Tarefa 4.0), então o "somente leitura" do Vault é garantido aqui:
+
+1. `exigir_arvore_limpa`: antes de um Lote (e do `aprovar`), `git status --porcelain` do repositório inteiro não
+   pode ter nada fora de `knowledge/_lotes/` — toda alteração que aparecer depois é do agente.
+2. `fotografar` antes de cada chamada de agente e `conferir_e_reverter` depois: qualquer arquivo do Vault criado,
+   alterado ou apagado fora do staging do Lote é desfeito (conteúdo restaurado byte a byte, arquivos e pastas novos
+   apagados) e a chamada é acusada. Fora do Vault, o que aparece no `git status` é desfeito pelo git (arquivo
+   versionado volta ao `HEAD`, arquivo novo é apagado).
+
+A fotografia do Vault cobre também o que o git não vê: arquivos ignorados (ex.: `.obsidian/plugins/`, onde uma
+injeção poderia plantar código que o Obsidian executa) e os outros Lotes em revisão em `_lotes/` (ignorados pelo
+git). Só `.obsidian/workspace*` (estado de janelas que o Obsidian regrava sozinho enquanto está aberto) fica de
+fora. Fora do Vault, arquivos ignorados pelo git (`data/`, `runs/`) não são conferidos: sob `--restricted`, o
+agente não alcança pastas fora do cwd e das pastas de `--add-dir`.
+"""
+
+from __future__ import annotations
+
+import os
+import subprocess
+from collections.abc import Sequence
+from dataclasses import dataclass
+from pathlib import Path
+
+from mercado.vault.nota import PASTA_STAGING
+
+_OBSIDIAN = ".obsidian"
+
+
+class ErroGit(RuntimeError):
+    """Um comando git falhou (repositório ausente, commit recusado...)."""
+
+
+class ArvoreSuja(RuntimeError):
+    """Há alterações no repositório fora de `knowledge/_lotes/`: um Lote não pode começar (nem ser aprovado)."""
+
+    def __init__(self, caminhos: Sequence[str]) -> None:
+        self.caminhos = list(caminhos)
+        lista = ", ".join(self.caminhos[:10]) + (" ..." if len(self.caminhos) > 10 else "")
+        super().__init__(
+            f"árvore git com alterações fora de _lotes/ ({len(self.caminhos)}): {lista}; faça commit ou descarte antes"
+        )
+
+
+class GuardaViolada(RuntimeError):
+    """Um agente escreveu fora do staging do Lote; `alteracoes` (caminhos relativos ao repositório) foram desfeitas."""
+
+    def __init__(self, alteracoes: Sequence[str]) -> None:
+        self.alteracoes = list(alteracoes)
+        super().__init__("escrita fora do staging do Lote (desfeita): " + ", ".join(self.alteracoes))
+
+
+def git(repo: Path, *args: str) -> str:
+    """Roda `git -C repo args...` e devolve o stdout; código ≠ 0 vira `ErroGit` com o stderr."""
+    try:
+        feito = subprocess.run(["git", "-C", str(repo), *args], capture_output=True, text=True, check=False)
+    except OSError as erro:
+        raise ErroGit(f"git indisponível: {erro}") from erro
+    if feito.returncode != 0:
+        raise ErroGit(f"git {' '.join(args[:2])} falhou ({feito.returncode}): {feito.stderr.strip()}")
+    return feito.stdout
+
+
+def raiz_do_repositorio(caminho: Path) -> Path:
+    """Raiz do repositório git que contém `caminho` (o Vault fica dentro do repositório do projeto)."""
+    return Path(git(caminho, "rev-parse", "--show-toplevel").strip()).resolve()
+
+
+@dataclass(frozen=True)
+class EntradaStatus:
+    """Uma linha do `git status --porcelain=v1`: `codigo` (XY) e caminho relativo à raiz do repositório."""
+
+    codigo: str
+    caminho: str
+
+    @property
+    def versionado(self) -> bool:
+        return self.codigo != "??"
+
+
+def status(repo: Path) -> list[EntradaStatus]:
+    """`git status --porcelain=v1 -z --untracked-files=all` (renomeações viram duas entradas: destino e origem)."""
+    bruto = git(repo, "status", "--porcelain=v1", "-z", "--untracked-files=all")
+    partes = bruto.split("\0")
+    entradas: list[EntradaStatus] = []
+    i = 0
+    while i < len(partes):
+        item = partes[i]
+        i += 1
+        if not item:
+            continue
+        codigo, caminho = item[:2], item[3:]
+        entradas.append(EntradaStatus(codigo, caminho))
+        if codigo[0] in "RC" and i < len(partes):  # `R  novo\0velho\0`
+            entradas.append(EntradaStatus(codigo, partes[i]))
+            i += 1
+    return entradas
+
+
+def _relativo(repo: Path, caminho: Path) -> str:
+    return caminho.resolve().relative_to(repo).as_posix()
+
+
+def _dentro(caminho: str, prefixo: str) -> bool:
+    return caminho == prefixo or caminho.startswith(prefixo.rstrip("/") + "/")
+
+
+def exigir_arvore_limpa(vault: Path) -> Path:
+    """Levanta `ArvoreSuja` se o repositório do Vault tem alterações fora de `<vault>/_lotes/`; devolve a raiz."""
+    repo = raiz_do_repositorio(vault)
+    staging = _relativo(repo, vault / PASTA_STAGING)
+    sujos = [e.caminho for e in status(repo) if not _dentro(e.caminho, staging)]
+    if sujos:
+        raise ArvoreSuja(sujos)
+    return repo
+
+
+@dataclass(frozen=True)
+class Fotografia:
+    """Estado do Vault (fora do staging do Lote) e do `git status` antes de uma chamada de agente."""
+
+    repo: Path
+    vault: Path
+    staging: Path
+    arquivos: dict[str, bytes]
+    """Conteúdo de cada arquivo do Vault fora do staging, por caminho relativo ao Vault (links: `b"->alvo"`)."""
+    pastas: frozenset[str]
+    status: frozenset[EntradaStatus]
+
+
+def _ignorado(relativo: str) -> bool:
+    partes = relativo.split("/")
+    return len(partes) == 2 and partes[0] == _OBSIDIAN and partes[1].startswith("workspace")
+
+
+def _ler_vault(vault: Path, staging: Path) -> tuple[dict[str, bytes], frozenset[str]]:
+    arquivos: dict[str, bytes] = {}
+    pastas: set[str] = set()
+    for atual, subpastas, nomes in os.walk(vault):
+        base = Path(atual)
+        if base == staging:
+            subpastas[:] = []
+            continue
+        for sub in list(subpastas):
+            caminho = base / sub
+            if caminho == staging:
+                continue
+            if caminho.is_symlink():  # os.walk não segue links de pasta: registrar como arquivo
+                subpastas.remove(sub)
+                nomes.append(sub)
+            else:
+                pastas.add(caminho.relative_to(vault).as_posix())
+        for nome in nomes:
+            caminho = base / nome
+            relativo = caminho.relative_to(vault).as_posix()
+            if _ignorado(relativo):
+                continue
+            if caminho.is_symlink():
+                arquivos[relativo] = b"->" + os.fsencode(os.readlink(caminho))
+            elif caminho.is_file():
+                arquivos[relativo] = caminho.read_bytes()
+    return arquivos, frozenset(pastas)
+
+
+def fotografar(vault: Path, staging: Path) -> Fotografia:
+    """Fotografa o Vault (fora de `staging`) e o `git status` do repositório antes de rodar um agente."""
+    vault, staging = vault.resolve(), staging.resolve()
+    repo = raiz_do_repositorio(vault)
+    arquivos, pastas = _ler_vault(vault, staging)
+    return Fotografia(repo, vault, staging, arquivos, pastas, frozenset(status(repo)))
+
+
+def _restaurar(caminho: Path, conteudo: bytes) -> None:
+    if caminho.is_symlink() or caminho.is_file():
+        caminho.unlink()
+    elif caminho.is_dir():
+        _apagar_pasta(caminho)
+    caminho.parent.mkdir(parents=True, exist_ok=True)
+    if conteudo.startswith(b"->"):
+        os.symlink(os.fsdecode(conteudo[2:]), caminho)
+    else:
+        caminho.write_bytes(conteudo)
+
+
+def _apagar_pasta(pasta: Path) -> None:
+    for atual, subpastas, nomes in os.walk(pasta, topdown=False):
+        for nome in nomes:
+            (Path(atual) / nome).unlink()
+        for sub in subpastas:
+            alvo = Path(atual) / sub
+            alvo.unlink() if alvo.is_symlink() else alvo.rmdir()
+    pasta.rmdir()
+
+
+def _reverter_vault(foto: Fotografia) -> list[str]:
+    depois, pastas_depois = _ler_vault(foto.vault, foto.staging)
+    alteradas: list[str] = []
+    for relativo in sorted(set(foto.arquivos) | set(depois)):
+        antes = foto.arquivos.get(relativo)
+        if antes == depois.get(relativo):
+            continue
+        alteradas.append(relativo)
+        caminho = foto.vault / relativo
+        if antes is None:
+            caminho.unlink()
+        else:
+            _restaurar(caminho, antes)
+    for relativo in sorted(pastas_depois - foto.pastas, key=lambda p: p.count("/"), reverse=True):
+        pasta = foto.vault / relativo
+        if pasta.is_dir() and not pasta.is_symlink():
+            alteradas.append(relativo + "/")
+            _apagar_pasta(pasta)
+    return alteradas
+
+
+def _no_head(repo: Path, caminho: str) -> bool:
+    try:
+        git(repo, "cat-file", "-e", f"HEAD:{caminho}")
+    except ErroGit:
+        return False
+    return True
+
+
+def _reverter_fora_do_vault(foto: Fotografia) -> list[str]:
+    vault = _relativo(foto.repo, foto.vault)
+    novas = [e for e in status(foto.repo) if e not in foto.status and not _dentro(e.caminho, vault)]
+    for entrada in novas:
+        caminho = foto.repo / entrada.caminho
+        if entrada.versionado and _no_head(foto.repo, entrada.caminho):
+            git(foto.repo, "restore", "--source=HEAD", "--staged", "--worktree", "--", entrada.caminho)
+        elif entrada.versionado:  # acrescentado ao índice (ou destino de renomeação): não existe no HEAD
+            git(foto.repo, "rm", "-q", "-f", "--cached", "--", entrada.caminho)
+            if caminho.is_symlink() or caminho.is_file():
+                caminho.unlink()
+        elif caminho.is_symlink() or caminho.is_file():
+            caminho.unlink()
+        elif caminho.is_dir():
+            _apagar_pasta(caminho)
+    return [e.caminho for e in novas]
+
+
+def conferir_e_reverter(foto: Fotografia) -> None:
+    """Desfaz toda escrita fora do staging desde `foto` e levanta `GuardaViolada` com a lista do que foi desfeito."""
+    prefixo = _relativo(foto.repo, foto.vault)
+    alteradas = [f"{prefixo}/{r}" for r in _reverter_vault(foto)]
+    alteradas += _reverter_fora_do_vault(foto)
+    if alteradas:
+        raise GuardaViolada(alteradas)
+
+
+def commitar(repo: Path, caminhos: Sequence[Path], mensagem: str) -> str:
+    """`git add` + `git commit` só de `caminhos` (o resto do índice fica de fora); devolve o hash do commit."""
+    relativos = [_relativo(repo, c) if c.is_absolute() else c.as_posix() for c in caminhos]
+    git(repo, "add", "-A", "--", *relativos)
+    try:
+        git(repo, "commit", "-q", "-m", mensagem, "--", *relativos)
+    except ErroGit:
+        git(repo, "restore", "--staged", "--", *relativos)
+        raise
+    return git(repo, "rev-parse", "HEAD").strip()

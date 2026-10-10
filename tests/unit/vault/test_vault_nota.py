@@ -251,6 +251,19 @@ def test_carregar_vault_com_staging(tmp_path: Path) -> None:
     assert sorted(vault) == ["00-mapa", "delta", "gama", "mapa-derivativos"]
 
 
+def test_arquivos_do_lote_nao_sao_notas(tmp_path: Path) -> None:
+    # pedido, relatório e notas do curador ficam na raiz do Lote e não são notas do Vault (nem com staging).
+    montar_vault(tmp_path)
+    for nome in ("pedido.md", "relatorio.md", "notas-do-curador.md", "Relatorio.md"):
+        escrever(tmp_path, f"_lotes/derivativos-002/{nome}", "documento do Lote")
+    escrever(tmp_path, "_lotes/derivativos-002/sub/pedido.md", "---\ntipo: conceito\n---\n")
+    escrever(tmp_path, "derivativos/relatorio.md", FM_CONCEITO)
+    vault = carregar_vault(tmp_path, incluir_staging=True)
+    assert sorted(vault) == ["00-mapa", "delta", "gama", "mapa-derivativos", "pedido", "relatorio"]
+    assert vault["relatorio"].caminho == tmp_path / "derivativos" / "relatorio.md"
+    assert vault["pedido"].caminho == tmp_path / "_lotes" / "derivativos-002" / "sub" / "pedido.md"
+
+
 def test_listar_notas_ordena_por_caminho_e_mostra_duplicadas(tmp_path: Path) -> None:
     escrever(tmp_path, "macro/juros.md", "a")
     escrever(tmp_path, "micro/juros.md", "b")

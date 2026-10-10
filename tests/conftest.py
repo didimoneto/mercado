@@ -44,7 +44,9 @@ class ClaudeFalso:
         self.roteiro = roteiro
 
     def passos(self, *passos: dict[str, Any]) -> None:
+        """Troca o roteiro e recomeça a contagem dos passos usados (as chamadas registradas continuam)."""
         self.roteiro.write_text(json.dumps({"passos": list(passos)}, ensure_ascii=False), encoding="utf-8")
+        self.roteiro.with_name(self.roteiro.name + ".estado").unlink(missing_ok=True)
 
     def chamadas(self) -> list[dict[str, Any]]:
         registro = self.roteiro.with_name(self.roteiro.name + ".chamadas.jsonl")

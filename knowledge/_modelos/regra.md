@@ -19,7 +19,9 @@ vigencia:
 
 ## Vigência
 
-- Vale de AAAA-MM-DD até (em vigor). Versão anterior: [[regra-anterior]]. Versão seguinte: —.
+- Vale a partir de AAAA-MM-DD.
+- Versão anterior: [[regra-anterior]].
+- Versão seguinte: [[regra-seguinte]] (a partir de AAAA-MM-DD). <!-- o fim da vigência só aparece aqui e no frontmatter: o item sai da cópia enquanto a versão seguinte não vale -->
 
 ## Como se aplica
 

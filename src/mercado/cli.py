@@ -6,14 +6,17 @@ exploração).
 
 Grupo `vault` (techspec `memoria-vault`): `integridade` sai com 0 sem problemas, 1 com problemas (ou se o
 Vault não pode ser lido) e 2 em uso inválido; `materializar` sai com 0 e imprime o caminho da cópia, 1 se a
-cópia não pôde ser gerada e 2 em uso inválido (inclusive D que não é pregão).
+cópia não pôde ser gerada e 2 em uso inválido (inclusive D que não é pregão); `lote` sai com 0 e imprime o
+caminho do relatório quando o Lote termina, 1 se ele parou (árvore suja, escrita fora do staging, agente que
+falhou: o relatório parcial diz o quê) e 2 em uso inválido; `aprovar` sai com 0 depois do commit, 1 se a
+aprovação foi bloqueada (nada muda) e 2 em uso inválido.
 """
 
 from __future__ import annotations
 
 import logging
 import sys
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime
 from pathlib import Path
 from typing import Annotated
 
@@ -27,7 +30,11 @@ from mercado.pit.base_em import BaseEm, BaseNaoApta
 from mercado.problemas import formatar_markdown, formatar_texto, tem_critico
 from mercado.regras.calendario import CalendarioIndisponivel, calendario_da_base
 from mercado.tabelas.schemas import SchemaInvalido
+from mercado.vault.aprovar import ResultadoAprovacao, aprovar
+from mercado.vault.estado_lote import LoteInvalido, LoteNaoPronto, separar_topicos
+from mercado.vault.guarda import ArvoreSuja, ErroGit, GuardaViolada
 from mercado.vault.integridade import PermitidosInvalido, checar_vault
+from mercado.vault.lote import ConfigLote, ResultadoLote, retomar_lote, rodar_lote
 from mercado.vault.materializar import CacheInvalido, DataNaoEPregao, VazamentoNaCopia, materializar
 from mercado.vault.nota import NomeDuplicado
 
@@ -182,3 +189,87 @@ def vault_materializar(
         typer.echo(f"erro: {erro}", err=True)
         raise typer.Exit(code=1) from erro
     typer.echo(str(copia))
+
+
+@vault.command("lote")
+def vault_lote(
+    area: Annotated[str | None, typer.Argument(help="Área do núcleo (ex.: derivativos).")] = None,
+    topicos: Annotated[str | None, typer.Option(help='Tópicos separados por ";" (ex.: "delta; gama").')] = None,
+    retomar: Annotated[
+        str | None, typer.Option(help="Retoma um Lote parado (ex.: derivativos-001) a partir da etapa que falhou.")
+    ] = None,
+    modelo: Annotated[str | None, typer.Option(help="Modelo do Claude Code (padrão: o do CLI).")] = None,
+    raiz: Annotated[Path, typer.Option("--vault", help="Raiz do Vault.")] = VAULT_PADRAO,
+) -> None:
+    """Roda um Lote de curadoria: curador → verificador → correção (no máximo 1x) → relatório em _lotes/<lote>/.
+
+    Saída 0 = relatório pronto para revisão (caminho no stdout), 1 = Lote parado (árvore git suja, escrita fora
+    do staging desfeita, agente que falhou — retome com --retomar), 2 = uso inválido.
+    """
+    cfg = ConfigLote(modelo=modelo)
+    try:
+        if retomar is not None:
+            if area is not None or topicos is not None:
+                raise LoteInvalido("--retomar não aceita área nem --topicos (o pedido está no Lote)")
+            resultado = retomar_lote(raiz, retomar, cfg=cfg)
+        else:
+            if area is None or topicos is None:
+                raise LoteInvalido("informe a área e --topicos (ou --retomar <lote>)")
+            resultado = rodar_lote(raiz, area, separar_topicos(topicos), hoje=date.today(), cfg=cfg)
+    except (LoteInvalido, LoteNaoPronto) as erro:
+        typer.echo(f"erro: {erro}", err=True)
+        raise typer.Exit(code=2) from erro
+    except (ArvoreSuja, GuardaViolada, ErroGit, OSError) as erro:
+        typer.echo(f"erro: {erro}", err=True)
+        raise typer.Exit(code=1) from erro
+    _informar_lote(resultado)
+
+
+def _informar_lote(resultado: ResultadoLote) -> None:
+    if resultado.concluido:
+        typer.echo(str(resultado.relatorio))
+        return
+    typer.echo(f"Lote {resultado.lote} parou: {resultado.estado.erro}", err=True)
+    typer.echo(f"relatório parcial: {resultado.relatorio}", err=True)
+    typer.echo(f"retome com: mercado vault lote --retomar {resultado.lote}", err=True)
+    raise typer.Exit(code=1)
+
+
+@vault.command("aprovar")
+def vault_aprovar(
+    lote: Annotated[str, typer.Argument(help="Lote a aprovar (ex.: derivativos-001).")],
+    rejeitar: Annotated[str, typer.Option(help="Notas rejeitadas, separadas por vírgula (ex.: gama,vega).")] = "",
+    raiz: Annotated[Path, typer.Option("--vault", help="Raiz do Vault.")] = VAULT_PADRAO,
+) -> None:
+    """Incorpora o Lote ao Vault: aprovadas para as áreas (status aprovada), rejeitadas removidas, mapas
+    atualizados e um commit "vault: lote <lote>". Usa as notas como estão no staging (com as edições do usuário).
+
+    Saída 0 = commit feito, 1 = bloqueado (link para nota rejeitada, integridade com problema, árvore suja: nada
+    muda), 2 = uso inválido (Lote inexistente ou não concluído, nota a rejeitar fora do Lote).
+    """
+    try:
+        resultado = aprovar(raiz, lote, rejeitar=[r for r in rejeitar.split(",") if r.strip()])
+    except (LoteInvalido, LoteNaoPronto) as erro:
+        typer.echo(f"erro: {erro}", err=True)
+        raise typer.Exit(code=2) from erro
+    except (ArvoreSuja, ErroGit, OSError) as erro:
+        typer.echo(f"erro: {erro}", err=True)
+        raise typer.Exit(code=1) from erro
+    _informar_aprovacao(resultado)
+
+
+def _informar_aprovacao(resultado: ResultadoAprovacao) -> None:
+    for nota, rejeitada in resultado.links_pendentes:
+        typer.echo(f"link pendente: [[{rejeitada}]] (rejeitada) em {nota}", err=True)
+    for nota, erro in sorted(resultado.erros_de_destino.items()):
+        typer.echo(f"destino: {nota}: {erro}", err=True)
+    if resultado.problemas:
+        typer.echo(formatar_texto(list(resultado.problemas)), err=True, nl=False)
+    if not resultado.aprovado:
+        typer.echo(f"aprovação do Lote {resultado.lote} bloqueada: nada foi movido", err=True)
+        raise typer.Exit(code=1)
+    for destino in resultado.destinos:
+        typer.echo(f"aprovada: {destino.as_posix()}")
+    for nome in resultado.rejeitadas:
+        typer.echo(f"rejeitada: {nome}")
+    typer.echo(f"commit: {resultado.commit}" if resultado.commit else "nenhuma nota aprovada: nada a commitar")
