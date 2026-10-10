@@ -1,0 +1,555 @@
+# Banco de perguntas de referência do Vault (RF-22; techspec memoria-vault, "Modelos de Dados").
+#
+# Fica FORA de knowledge/ para o respondedor da avaliação nunca ver as respostas esperadas.
+# RASCUNHO gerado com ajuda do Claude (Tarefa 6.0): nenhuma pergunta conta até o usuário aprovar.
+# Para aprovar, revise pergunta e resposta esperada e troque `aprovada_por_usuario` para true (edite, troque
+# ou apague o que não servir). Meta: >= 60 aprovadas, >= 5 por área (12 áreas).
+# Perguntas conceituais: sem anos (1900-2099) nem códigos de negociação (validado por `mercado vault avaliar`).
+# As respostas de tributação e de regras da B3 descrevem a regra vigente: confira antes de aprovar.
+
+perguntas:
+- id: fundamentalista-01
+  area: fundamentalista
+  pergunta: O que mede o índice preço/lucro (P/L) e quais são as limitações dele?
+  resposta_esperada: P/L é o preço da ação dividido pelo lucro por ação dos últimos 12 meses (ou valor de mercado
+    dividido pelo lucro líquido). Indica quantos anos do lucro atual "pagam" o preço. P/L baixo pode indicar ação
+    barata, mas também lucro em queda, lucro não recorrente ou risco maior; não faz sentido com lucro negativo e
+    precisa ser comparado com empresas do mesmo setor.
+  aprovada_por_usuario: false
+- id: fundamentalista-02
+  area: fundamentalista
+  pergunta: O que é o ROE e por que um ROE alto nem sempre indica uma empresa melhor?
+  resposta_esperada: 'ROE (retorno sobre o patrimônio líquido) é o lucro líquido dividido pelo patrimônio líquido:
+    mede o retorno sobre o capital dos acionistas. Pode estar inflado por alavancagem (muita dívida e pouco patrimônio),
+    por lucro não recorrente ou por patrimônio reduzido por recompras ou prejuízos passados; deve ser comparado
+    com o custo de capital próprio.'
+  aprovada_por_usuario: false
+- id: fundamentalista-03
+  area: fundamentalista
+  pergunta: Por que analistas usam EV/EBITDA em vez de P/L para comparar empresas com estruturas de capital diferentes?
+  resposta_esperada: 'EV (valor da firma) soma o valor de mercado das ações à dívida líquida, e o EBITDA é o resultado
+    operacional antes de juros, impostos, depreciação e amortização. Como numerador e denominador pertencem a todos
+    os financiadores (acionistas e credores), o múltiplo é neutro à alavancagem, ao contrário do P/L, que é afetado
+    pelos juros da dívida. Limitação: o EBITDA ignora investimentos (capex), capital de giro e impostos.'
+  aprovada_por_usuario: false
+- id: fundamentalista-04
+  area: fundamentalista
+  pergunta: O que indica o indicador dívida líquida/EBITDA?
+  resposta_esperada: Dívida líquida é a dívida bruta menos caixa e aplicações financeiras; dividida pelo EBITDA
+    de 12 meses, indica quantos anos de geração operacional de caixa seriam necessários para quitar a dívida. Quanto
+    maior, mais alavancada a empresa; contratos de dívida (covenants de debêntures) costumam impor limites a esse
+    indicador.
+  aprovada_por_usuario: false
+- id: fundamentalista-05
+  area: fundamentalista
+  pergunta: Como funciona a avaliação por fluxo de caixa descontado (DCF) e qual a principal fragilidade dela?
+  resposta_esperada: Projeta os fluxos de caixa livres futuros e os traz a valor presente por uma taxa de desconto
+    (o custo médio ponderado de capital, WACC, para o fluxo da firma, ou o custo do capital próprio para o fluxo
+    do acionista), somando um valor terminal (perpetuidade). O resultado é muito sensível às premissas, sobretudo
+    à taxa de desconto e ao crescimento na perpetuidade, que costuma responder por grande parte do valor.
+  aprovada_por_usuario: false
+- id: fundamentalista-06
+  area: fundamentalista
+  pergunta: Qual a diferença entre dividend yield e payout?
+  resposta_esperada: 'Dividend yield é o total de proventos em dinheiro (dividendos e juros sobre capital próprio)
+    por ação nos últimos 12 meses dividido pelo preço da ação: o retorno em proventos para quem compra hoje. Payout
+    é a fração do lucro líquido distribuída aos acionistas. Yield alto pode refletir queda do preço ou lucro extraordinário
+    que não se repete.'
+  aprovada_por_usuario: false
+- id: tecnica-01
+  area: tecnica
+  pergunta: O que são suporte e resistência na análise técnica?
+  resposta_esperada: Suporte é uma região de preço em que a demanda historicamente interrompeu quedas; resistência
+    é uma região em que a oferta interrompeu altas. Quando rompido de forma clara, um suporte tende a passar a funcionar
+    como resistência e vice-versa. São regiões aproximadas, não preços exatos.
+  aprovada_por_usuario: false
+- id: tecnica-02
+  area: tecnica
+  pergunta: Qual a diferença entre média móvel simples e média móvel exponencial?
+  resposta_esperada: A média móvel simples é a média aritmética dos últimos N fechamentos, com o mesmo peso para
+    todos; a exponencial dá peso maior aos preços mais recentes e por isso reage mais rápido a mudanças. As duas
+    são indicadores atrasados (seguem o preço) e são usadas para identificar tendência e em sinais de cruzamento.
+  aprovada_por_usuario: false
+- id: tecnica-03
+  area: tecnica
+  pergunta: O que é o índice de força relativa (IFR, ou RSI) e como ele é interpretado?
+  resposta_esperada: É um oscilador de 0 a 100 calculado a partir da razão entre a média dos ganhos e a média das
+    perdas em N períodos (tipicamente 14). Leituras acima de 70 costumam ser vistas como sobrecompra e abaixo de
+    30 como sobrevenda; divergências entre o IFR e o preço são usadas como sinal de enfraquecimento da tendência.
+    Em tendências fortes, o indicador pode ficar muito tempo nas zonas extremas.
+  aprovada_por_usuario: false
+- id: tecnica-04
+  area: tecnica
+  pergunta: Por que o volume é usado para confirmar um rompimento de preço?
+  resposta_esperada: Um rompimento acompanhado de volume acima da média indica participação ampla de compradores
+    ou vendedores e tende a ser mais confiável; um rompimento com volume baixo sugere pouco interesse e maior chance
+    de ser falso (o preço volta para dentro da faixa).
+  aprovada_por_usuario: false
+- id: tecnica-05
+  area: tecnica
+  pergunta: O que são as Bandas de Bollinger?
+  resposta_esperada: São faixas traçadas em torno de uma média móvel (tipicamente de 20 períodos) a uma distância
+    de k desvios-padrão (tipicamente 2) para cima e para baixo. Elas se alargam quando a volatilidade sobe e se
+    estreitam quando cai; o estreitamento costuma anteceder movimentos fortes. Tocar uma banda não é, por si só,
+    sinal de compra ou venda.
+  aprovada_por_usuario: false
+- id: tecnica-06
+  area: tecnica
+  pergunta: O que é um gap de preço no gráfico?
+  resposta_esperada: 'É um intervalo de preço sem negócios entre dois pregões consecutivos: o ativo abre acima da
+    máxima ou abaixo da mínima do pregão anterior, normalmente por causa de notícias fora do horário de negociação.
+    Costuma ser classificado em gap comum, de fuga (rompimento), de continuação e de exaustão.'
+  aprovada_por_usuario: false
+- id: macro-01
+  area: macro
+  pergunta: O que é o Copom e como ele conduz a política monetária no Brasil?
+  resposta_esperada: O Comitê de Política Monetária do Banco Central define a meta da taxa Selic, o principal instrumento
+    da política monetária, com o objetivo de levar a inflação (IPCA) à meta definida pelo Conselho Monetário Nacional.
+    Reúne-se oito vezes por ano e divulga comunicado e ata com a avaliação do cenário.
+  aprovada_por_usuario: false
+- id: macro-02
+  area: macro
+  pergunta: Como funciona o regime de metas de inflação no Brasil?
+  resposta_esperada: O Conselho Monetário Nacional fixa uma meta para a inflação medida pelo IPCA, com um intervalo
+    de tolerância, e o Banco Central usa a taxa Selic para cumpri-la. Quando a meta é descumprida, o presidente
+    do Banco Central precisa explicar publicamente os motivos e as providências em carta aberta ao Ministro da Fazenda.
+  aprovada_por_usuario: false
+- id: macro-03
+  area: macro
+  pergunta: O que é a taxa de juros real e como ela é calculada?
+  resposta_esperada: 'É a taxa de juros nominal descontada a inflação: (1 + juros nominal) / (1 + inflação) − 1
+    (equação de Fisher); para valores pequenos, aproxima-se de juros nominal menos inflação. A taxa real ex ante
+    usa a inflação esperada e é a que importa para decisões de investimento e consumo.'
+  aprovada_por_usuario: false
+- id: macro-04
+  area: macro
+  pergunta: Por que uma alta da Selic tende a pressionar o preço das ações?
+  resposta_esperada: Juros maiores aumentam a taxa de desconto, reduzindo o valor presente dos lucros futuros; encarecem
+    o crédito e a dívida das empresas; desaceleram consumo e atividade; e tornam a renda fixa mais atraente, o que
+    tira demanda das ações. Empresas muito endividadas e com lucros concentrados no futuro (de crescimento) costumam
+    ser as mais sensíveis.
+  aprovada_por_usuario: false
+- id: macro-05
+  area: macro
+  pergunta: Como a depreciação do real afeta empresas exportadoras e importadoras?
+  resposta_esperada: Com o real mais fraco, exportadoras com receita em dólar e custos em reais (como as de commodities)
+    recebem mais reais pela mesma venda e tendem a ganhar margem. Importadoras e empresas com dívida em dólar sem
+    proteção (hedge) têm custo e dívida maiores em reais e tendem a perder.
+  aprovada_por_usuario: false
+- id: macro-06
+  area: macro
+  pergunta: Qual a diferença entre o IPCA e o IGP-M?
+  resposta_esperada: O IPCA, calculado pelo IBGE, mede a variação de preços ao consumidor e é o índice oficial da
+    meta de inflação. O IGP-M, calculado pela FGV, tem grande peso dos preços ao produtor (atacado), por isso é
+    mais sensível ao câmbio e às commodities; é usado como indexador em contratos como os de aluguel e em parte
+    das tarifas reguladas.
+  aprovada_por_usuario: false
+- id: micro-01
+  area: micro
+  pergunta: O que é a elasticidade-preço da demanda e por que ela importa para o poder de preço de uma empresa?
+  resposta_esperada: É a variação percentual da quantidade demandada dividida pela variação percentual do preço.
+    Se a demanda é elástica (módulo maior que 1), um aumento de preço reduz a receita; se é inelástica, aumenta
+    a receita. Empresas com demanda inelástica (produtos essenciais, sem substitutos próximos) têm mais poder de
+    preço e conseguem repassar custos.
+  aprovada_por_usuario: false
+- id: micro-02
+  area: micro
+  pergunta: Em concorrência perfeita, até que ponto uma empresa produz e quando ela deixa de operar no curto prazo?
+  resposta_esperada: Produz até o ponto em que o preço de mercado se iguala ao custo marginal. No curto prazo continua
+    operando enquanto o preço cobre o custo variável médio, mesmo com prejuízo, porque os custos fixos existem de
+    qualquer forma; abaixo disso, é melhor parar de produzir.
+  aprovada_por_usuario: false
+- id: micro-03
+  area: micro
+  pergunta: Como um monopolista define preço e quantidade, comparado à concorrência perfeita?
+  resposta_esperada: O monopolista produz onde a receita marginal se iguala ao custo marginal e cobra o preço que
+    a demanda aceita para essa quantidade, acima do custo marginal. Resulta em quantidade menor e preço maior que
+    na concorrência perfeita, com lucro econômico sustentado por barreiras à entrada.
+  aprovada_por_usuario: false
+- id: micro-04
+  area: micro
+  pergunta: O que são economias de escala?
+  resposta_esperada: É a queda do custo médio por unidade quando a produção aumenta, principalmente pela diluição
+    de custos fixos, por especialização e por maior poder de negociação com fornecedores. Geram vantagem competitiva
+    para empresas grandes e funcionam como barreira à entrada de concorrentes.
+  aprovada_por_usuario: false
+- id: micro-05
+  area: micro
+  pergunta: O que é uma externalidade e como ela pode ser corrigida?
+  resposta_esperada: É um custo ou benefício que uma atividade impõe a terceiros sem que isso esteja refletido no
+    preço (por exemplo, poluição, uma externalidade negativa). Leva a produção acima (negativa) ou abaixo (positiva)
+    do nível socialmente ótimo; pode ser corrigida com tributos ou subsídios (pigouvianos), regulação ou mercados
+    de direitos, como o de emissões.
+  aprovada_por_usuario: false
+- id: micro-06
+  area: micro
+  pergunta: Qual a diferença entre seleção adversa e risco moral?
+  resposta_esperada: 'As duas vêm da assimetria de informação. Seleção adversa acontece antes do contrato: a parte
+    menos informada não distingue bons e maus riscos e acaba atraindo os piores (o "mercado de limões"). Risco moral
+    acontece depois do contrato: a parte protegida muda de comportamento e assume mais risco. Mitigam-se com sinalização,
+    garantias, franquias e monitoramento.'
+  aprovada_por_usuario: false
+- id: derivativos-01
+  area: derivativos
+  pergunta: Qual a diferença entre uma opção de compra (call) e uma opção de venda (put)?
+  resposta_esperada: A call dá ao titular o direito, não a obrigação, de comprar o ativo-objeto pelo preço de exercício
+    (strike); a put dá o direito de vender o ativo-objeto pelo strike. O titular paga um prêmio por esse direito;
+    o lançador (vendedor) recebe o prêmio e assume a obrigação de vender (call) ou comprar (put) se for exercido.
+  aprovada_por_usuario: false
+- id: derivativos-02
+  area: derivativos
+  pergunta: Qual a diferença entre opção americana e opção europeia?
+  resposta_esperada: A opção americana pode ser exercida em qualquer dia útil até o vencimento; a europeia só pode
+    ser exercida na data de vencimento. As duas podem ser negociadas (compradas e vendidas) a qualquer momento antes
+    do vencimento. Na B3 há séries dos dois estilos, informado na especificação de cada série.
+  aprovada_por_usuario: false
+- id: derivativos-03
+  area: derivativos
+  pergunta: O que é o delta de uma opção e para que ele é usado?
+  resposta_esperada: Delta é a variação do prêmio da opção para uma variação de uma unidade no preço do ativo-objeto.
+    Vai de 0 a 1 nas calls e de −1 a 0 nas puts; opções no dinheiro têm delta perto de 0,5 em módulo. Indica a exposição
+    equivalente em ações e é usado para montar proteções (hedge delta-neutro); também é lido, de forma aproximada,
+    como a probabilidade de a opção terminar dentro do dinheiro.
+  aprovada_por_usuario: false
+- id: derivativos-04
+  area: derivativos
+  pergunta: O que é o theta de uma opção?
+  resposta_esperada: Theta é a perda de valor da opção com a passagem do tempo, mantidos os demais fatores constantes
+    (decaimento temporal). É negativo para o titular e favorável ao lançador; o decaimento se acelera perto do vencimento,
+    principalmente nas opções no dinheiro.
+  aprovada_por_usuario: false
+- id: derivativos-05
+  area: derivativos
+  pergunta: Qual a diferença entre volatilidade implícita e volatilidade histórica?
+  resposta_esperada: 'A volatilidade histórica é o desvio-padrão anualizado dos retornos passados do ativo. A implícita
+    é a volatilidade que, colocada num modelo de precificação (como Black-Scholes), faz o preço teórico igualar
+    o prêmio negociado no mercado: reflete a expectativa do mercado para a volatilidade futura e a demanda por opções.'
+  aprovada_por_usuario: false
+- id: derivativos-06
+  area: derivativos
+  pergunta: O que acontece com o preço de exercício (strike) de uma opção quando a empresa paga dividendo ou outro
+    provento em dinheiro na B3?
+  resposta_esperada: 'A B3 ajusta as séries de opções de ações por proventos: quando a empresa distribui dividendos
+    ou juros sobre capital próprio, o preço de exercício é reduzido pelo valor do provento por ação a partir da
+    data ex, para que o titular não seja prejudicado pela queda do preço da ação. Em bonificações, desdobramentos
+    e grupamentos, o strike e a quantidade de cada opção são ajustados na proporção do evento.'
+  aprovada_por_usuario: false
+- id: estrategias-opcoes-01
+  area: estrategias-opcoes
+  pergunta: Como funciona a venda coberta de calls (covered call) e qual o risco dela?
+  resposta_esperada: 'O investidor tem as ações e lança calls sobre elas, recebendo o prêmio, que gera renda ou
+    reduz o custo da posição. Em troca, o ganho fica limitado ao strike mais o prêmio recebido: se a ação subir
+    além disso, as ações são exercidas. O risco de queda da ação continua, apenas amortecido pelo prêmio.'
+  aprovada_por_usuario: false
+- id: estrategias-opcoes-02
+  area: estrategias-opcoes
+  pergunta: O que é uma trava de alta com calls e qual o ganho e a perda máximos?
+  resposta_esperada: Compra-se uma call de strike menor e vende-se uma call de strike maior, mesmo ativo e mesmo
+    vencimento, pagando um custo líquido (débito). A perda máxima é esse custo, se o ativo ficar abaixo do strike
+    menor; o ganho máximo é a diferença entre os strikes menos o custo, se o ativo terminar acima do strike maior.
+  aprovada_por_usuario: false
+- id: estrategias-opcoes-03
+  area: estrategias-opcoes
+  pergunta: Quando faz sentido montar um straddle comprado?
+  resposta_esperada: Straddle comprado é comprar uma call e uma put com o mesmo strike e o mesmo vencimento. Ganha
+    com um movimento grande do ativo em qualquer direção ou com alta da volatilidade implícita; a perda máxima é
+    a soma dos prêmios pagos, se o ativo terminar no strike. Sofre com o decaimento temporal (theta negativo).
+  aprovada_por_usuario: false
+- id: estrategias-opcoes-04
+  area: estrategias-opcoes
+  pergunta: Para que serve uma put protetora?
+  resposta_esperada: 'É comprar uma put sobre ações que se tem em carteira: funciona como um seguro, porque limita
+    a perda abaixo do strike da put até o vencimento, mantendo o ganho em caso de alta. O custo é o prêmio pago,
+    que reduz o retorno se a proteção não for usada.'
+  aprovada_por_usuario: false
+- id: estrategias-opcoes-05
+  area: estrategias-opcoes
+  pergunta: O que é uma borboleta com calls e em que cenário ela ganha?
+  resposta_esperada: Compra-se uma call de strike baixo, vendem-se duas calls de strike intermediário e compra-se
+    uma call de strike alto, com strikes equidistantes e mesmo vencimento. O custo é baixo e é a perda máxima; o
+    ganho máximo acontece se o ativo terminar exatamente no strike intermediário. É uma aposta em pouca oscilação
+    (baixa volatilidade) até o vencimento.
+  aprovada_por_usuario: false
+- id: estrategias-opcoes-06
+  area: estrategias-opcoes
+  pergunta: O que é um collar (fence) com opções?
+  resposta_esperada: Sobre ações em carteira, compra-se uma put de strike abaixo do preço atual e vende-se uma call
+    de strike acima, de modo que o prêmio recebido pela call pague total ou parcialmente a put. A posição fica com
+    perda limitada abaixo do strike da put e ganho limitado acima do strike da call, a custo baixo ou nulo.
+  aprovada_por_usuario: false
+- id: risco-01
+  area: risco
+  pergunta: O que é o Value at Risk (VaR) e qual a principal limitação dele?
+  resposta_esperada: VaR é a perda que não deve ser superada num horizonte de tempo com um dado nível de confiança
+    (por exemplo, 1 dia a 95%), em condições normais de mercado. Não diz o tamanho da perda nos casos que passam
+    do VaR (a cauda) e depende das premissas sobre a distribuição dos retornos; o expected shortfall (CVaR), média
+    das perdas além do VaR, complementa essa lacuna.
+  aprovada_por_usuario: false
+- id: risco-02
+  area: risco
+  pergunta: Por que a diversificação reduz o risco de uma carteira?
+  resposta_esperada: Quando os ativos não são perfeitamente correlacionados (correlação menor que 1), as oscilações
+    se compensam em parte e a volatilidade da carteira fica abaixo da média ponderada das volatilidades dos ativos.
+    A diversificação elimina boa parte do risco específico de cada empresa, mas não o risco sistemático (de mercado);
+    em crises, as correlações tendem a subir e o benefício diminui.
+  aprovada_por_usuario: false
+- id: risco-03
+  area: risco
+  pergunta: O que é o critério de Kelly e por que na prática se usa uma fração dele?
+  resposta_esperada: É a fração do capital a arriscar que maximiza o crescimento esperado do logaritmo do patrimônio
+    no longo prazo; numa aposta binária, f = p − (1 − p) / b, com p a probabilidade de ganho e b a razão entre ganho
+    e perda. Na prática usa-se uma fração (por exemplo, meio Kelly) porque as probabilidades são estimadas com erro
+    e o Kelly cheio gera oscilações e quedas muito grandes.
+  aprovada_por_usuario: false
+- id: risco-04
+  area: risco
+  pergunta: O que é o drawdown máximo e por que perdas grandes são tão difíceis de recuperar?
+  resposta_esperada: 'Drawdown máximo é a maior queda percentual do patrimônio de um pico até o vale seguinte. A
+    recuperação exige um ganho percentual maior que a perda: depois de perder 50%, é preciso ganhar 100% para voltar
+    ao pico, por isso limitar perdas grandes é central na gestão de risco.'
+  aprovada_por_usuario: false
+- id: risco-05
+  area: risco
+  pergunta: Como dimensionar uma posição pelo risco fixo por operação?
+  resposta_esperada: Define-se a perda máxima aceitável por operação como uma fração do capital (por exemplo, 1%)
+    e um ponto de saída (stop). A quantidade é o valor em risco dividido pela distância entre o preço de entrada
+    e o stop, por ação. Assim, operações com stop mais distante recebem posição menor e a perda de cada operação
+    fica limitada.
+  aprovada_por_usuario: false
+- id: risco-06
+  area: risco
+  pergunta: O que mede o índice de Sharpe?
+  resposta_esperada: 'É o retorno da carteira acima da taxa livre de risco (no Brasil, em geral o CDI) dividido
+    pelo desvio-padrão dos retornos: retorno em excesso por unidade de risco total. Penaliza igualmente a volatilidade
+    para cima e para baixo; o índice de Sortino usa só a volatilidade das perdas.'
+  aprovada_por_usuario: false
+- id: b3-regras-01
+  area: b3-regras
+  pergunta: Em quanto tempo é liquidada uma compra de ações no mercado à vista da B3?
+  resposta_esperada: 'Em D+2: a liquidação (entrega das ações ao comprador e do dinheiro ao vendedor) acontece no
+    segundo dia útil depois do pregão da operação, pela câmara de compensação da B3, que atua como contraparte central
+    e garante a liquidação.'
+  aprovada_por_usuario: false
+- id: b3-regras-02
+  area: b3-regras
+  pergunta: O que é o leilão de fechamento (call de fechamento) na B3?
+  resposta_esperada: É uma fase no fim do pregão em que as ofertas são acumuladas sem que negócios sejam fechados
+    e, ao final, um preço teórico único é definido de modo a maximizar a quantidade negociada. O preço resultante
+    é o preço de fechamento do ativo. Leilões também acontecem na abertura e quando um ativo oscila além dos limites
+    permitidos.
+  aprovada_por_usuario: false
+- id: b3-regras-03
+  area: b3-regras
+  pergunta: Como funciona o circuit breaker na B3?
+  resposta_esperada: 'É a interrupção de todos os negócios do mercado de ações quando o Ibovespa cai muito em relação
+    ao fechamento anterior: queda de 10% suspende os negócios por 30 minutos; ao voltar, queda de 15% suspende por
+    mais uma hora; queda de 20% leva a uma suspensão por prazo definido pela B3. Serve para dar tempo ao mercado
+    de absorver as informações em momentos de pânico.'
+  aprovada_por_usuario: false
+- id: b3-regras-04
+  area: b3-regras
+  pergunta: O que são a data com e a data ex de um provento?
+  resposta_esperada: Quem tem a ação ao final do pregão da data com tem direito ao provento declarado (dividendo,
+    juros sobre capital próprio, bonificação etc.). A partir da data ex, que é o pregão seguinte, a ação passa a
+    ser negociada sem o direito ao provento, e o preço costuma cair aproximadamente pelo valor dele.
+  aprovada_por_usuario: false
+- id: b3-regras-05
+  area: b3-regras
+  pergunta: Por que quem lança opções a descoberto precisa depositar margem de garantia na B3?
+  resposta_esperada: Porque o lançador assume a obrigação de vender ou comprar o ativo se for exercido e pode ter
+    perdas grandes. A câmara da B3, como contraparte central, exige garantias (margem) calculadas pelo risco da
+    posição; se o risco aumenta, há chamada de margem e o investidor precisa depositar mais garantias, sob pena
+    de ter a posição encerrada.
+  aprovada_por_usuario: false
+- id: b3-regras-06
+  area: b3-regras
+  pergunta: Como funciona o aluguel de ações (empréstimo de ativos) na B3?
+  resposta_esperada: O doador empresta ações ao tomador em troca de uma taxa, com registro na B3, que atua como
+    contraparte e exige garantias do tomador. O tomador costuma usá-las para vender a descoberto (apostando na queda)
+    ou para cobrir posições; o doador mantém o direito econômico aos proventos do período, que o tomador reembolsa,
+    e pode pedir as ações de volta conforme o contrato.
+  aprovada_por_usuario: false
+- id: tributacao-01
+  area: tributacao
+  pergunta: Como é tributado o ganho na venda de ações em operações comuns (swing trade) pela pessoa física?
+  resposta_esperada: O ganho líquido mensal é tributado a 15%, apurado pelo próprio investidor e pago por DARF até
+    o último dia útil do mês seguinte. Há retenção na fonte de 0,005% sobre o valor das vendas (o "dedo-duro"),
+    que pode ser deduzida do imposto devido. Prejuízos em operações comuns podem ser compensados com ganhos futuros
+    de operações comuns.
+  aprovada_por_usuario: false
+- id: tributacao-02
+  area: tributacao
+  pergunta: Como funciona a isenção de R$ 20 mil na venda de ações?
+  resposta_esperada: A pessoa física que vende até R$ 20.000,00 por mês em ações no mercado à vista da bolsa tem
+    o ganho dessas vendas isento de imposto de renda. O limite é sobre o total vendido no mês, não sobre o lucro.
+    A isenção não vale para day trade, opções, futuros, ETFs, BDRs nem cotas de fundos imobiliários.
+  aprovada_por_usuario: false
+- id: tributacao-03
+  area: tributacao
+  pergunta: Como é tributado o day trade de ações?
+  resposta_esperada: O ganho líquido mensal em day trade é tributado a 20%, com retenção na fonte de 1% sobre o
+    resultado positivo do dia, que é deduzida do imposto devido; o pagamento é por DARF até o último dia útil do
+    mês seguinte. Não há isenção de R$ 20 mil, e prejuízos de day trade só podem ser compensados com ganhos de day
+    trade.
+  aprovada_por_usuario: false
+- id: tributacao-04
+  area: tributacao
+  pergunta: Como é tributada a venda de opção em swing trade?
+  resposta_esperada: Ganhos com opções em operações comuns entram na apuração mensal da renda variável e são tributados
+    a 15% sobre o ganho líquido (20% se for day trade), por DARF até o último dia útil do mês seguinte, sem a isenção
+    de R$ 20 mil. Se a opção é exercida, o prêmio pago ou recebido passa a compor o custo ou o preço de venda das
+    ações; se a opção vira pó, o prêmio vira ganho do lançador e perda do titular.
+  aprovada_por_usuario: false
+- id: tributacao-05
+  area: tributacao
+  pergunta: Como são tributados os rendimentos e a venda de cotas de fundos imobiliários (FIIs) pela pessoa física?
+  resposta_esperada: Os rendimentos distribuídos são isentos de imposto de renda para a pessoa física quando as
+    cotas são negociadas em bolsa, o fundo tem um número mínimo de cotistas e o investidor não detém participação
+    relevante (10% ou mais) nas cotas, entre outras condições. Já o ganho na venda das cotas é tributado a 20%,
+    sem a isenção de R$ 20 mil, por DARF até o último dia útil do mês seguinte.
+  aprovada_por_usuario: false
+- id: tributacao-06
+  area: tributacao
+  pergunta: Como são tributados os juros sobre capital próprio (JCP) para a pessoa física e por que as empresas
+    os pagam?
+  resposta_esperada: Os JCP sofrem retenção de 15% de imposto de renda na fonte, de forma definitiva (o investidor
+    não paga mais nada sobre eles). Para a empresa, os JCP são dedutíveis como despesa no cálculo do imposto de
+    renda e da contribuição social sobre o lucro, o que torna esse tipo de distribuição fiscalmente vantajoso em
+    relação ao dividendo, dentro de limites legais.
+  aprovada_por_usuario: false
+- id: setores-01
+  area: setores
+  pergunta: Quais são as principais fontes de receita de um banco e quais indicadores são usados para analisá-lo?
+  resposta_esperada: A principal fonte é a margem financeira (diferença entre os juros cobrados no crédito e o custo
+    de captação), somada às receitas de tarifas e serviços. Os indicadores mais usados são o ROE, o índice de eficiência
+    (despesas sobre receitas), a inadimplência e as provisões para perdas e o índice de Basileia (capital sobre
+    ativos ponderados pelo risco). Múltiplos como EV/EBITDA não se aplicam a bancos.
+  aprovada_por_usuario: false
+- id: setores-02
+  area: setores
+  pergunta: Por que as transmissoras de energia são vistas como negócios previsíveis, em comparação com geradoras
+    e distribuidoras?
+  resposta_esperada: A receita da transmissora é uma receita anual permitida (RAP) definida em leilão ou contrato
+    de concessão, paga pela disponibilidade das linhas e corrigida pela inflação, independentemente do volume de
+    energia transportado. Geradoras ficam expostas a preço de energia e hidrologia, e distribuidoras, a revisões
+    tarifárias, demanda, perdas e inadimplência.
+  aprovada_por_usuario: false
+- id: setores-03
+  area: setores
+  pergunta: O que move os resultados das empresas de commodities, como mineração, petróleo e celulose?
+  resposta_esperada: Principalmente o preço internacional do produto, cotado em dólar, e o câmbio, porque as empresas
+    são tomadoras de preço (não definem o preço de venda). Os resultados são cíclicos; ter custo de produção baixo
+    em relação aos concorrentes é a principal vantagem competitiva, porque garante margem também nos períodos de
+    preço baixo.
+  aprovada_por_usuario: false
+- id: setores-04
+  area: setores
+  pergunta: Quais fatores mais afetam empresas de varejo?
+  resposta_esperada: Renda e emprego das famílias, oferta e custo do crédito e a taxa de juros, além da gestão de
+    capital de giro (estoques e recebíveis de cartão). Margens são em geral estreitas; indicadores comuns são vendas
+    em mesmas lojas, margem bruta e giro de estoques.
+  aprovada_por_usuario: false
+- id: setores-05
+  area: setores
+  pergunta: Como uma seguradora ganha dinheiro?
+  resposta_esperada: 'De duas formas: no resultado operacional de seguros, quando os prêmios recebidos superam sinistros
+    e despesas (índice combinado abaixo de 100%), e no resultado financeiro, aplicando as reservas técnicas (o dinheiro
+    recebido antes de pagar os sinistros) enquanto não são usadas. Juros altos aumentam o resultado financeiro.'
+  aprovada_por_usuario: false
+- id: setores-06
+  area: setores
+  pergunta: Quais são as particularidades da análise de incorporadoras imobiliárias?
+  resposta_esperada: A receita é reconhecida ao longo da obra, conforme o percentual de execução, e não na venda.
+    O setor é muito sensível a juros e à oferta de crédito imobiliário, e sujeito a distratos (cancelamento de vendas).
+    Indicadores comuns são lançamentos e vendas em valor geral de vendas (VGV), velocidade de vendas sobre oferta
+    (VSO), margem bruta e endividamento.
+  aprovada_por_usuario: false
+- id: comportamental-01
+  area: comportamental
+  pergunta: O que é a aversão à perda segundo a teoria do prospecto?
+  resposta_esperada: É a tendência de sentir uma perda com mais intensidade que um ganho de mesmo tamanho — na teoria
+    do prospecto de Kahneman e Tversky, as perdas pesam cerca de duas vezes mais que ganhos equivalentes. As pessoas
+    avaliam resultados como ganhos ou perdas em relação a um ponto de referência, e não pelo patrimônio total.
+  aprovada_por_usuario: false
+- id: comportamental-02
+  area: comportamental
+  pergunta: O que é o efeito disposição?
+  resposta_esperada: É a tendência do investidor de vender cedo demais as ações que estão com ganho e manter por
+    tempo demais as que estão com prejuízo, para evitar realizar a perda. Está ligado à aversão à perda e à contabilidade
+    mental, em que o preço de compra vira ponto de referência.
+  aprovada_por_usuario: false
+- id: comportamental-03
+  area: comportamental
+  pergunta: O que é o viés de ancoragem e como ele aparece em decisões de investimento?
+  resposta_esperada: É a tendência de se prender a um valor de referência inicial (a âncora) e ajustar de forma
+    insuficiente a partir dele. No investimento, aparece quando o preço de compra, uma máxima antiga ou uma projeção
+    inicial passa a guiar a decisão, mesmo depois de surgirem informações novas.
+  aprovada_por_usuario: false
+- id: comportamental-04
+  area: comportamental
+  pergunta: Como o excesso de confiança prejudica investidores?
+  resposta_esperada: Faz o investidor superestimar sua capacidade de prever e a precisão de suas informações, o
+    que leva a operar demais, concentrar a carteira e subestimar riscos. Estudos mostram que investidores que negociam
+    com mais frequência tendem a ter retornos líquidos menores, por causa dos custos e de decisões piores.
+  aprovada_por_usuario: false
+- id: comportamental-05
+  area: comportamental
+  pergunta: O que é o viés de confirmação?
+  resposta_esperada: É a tendência de buscar, interpretar e lembrar as informações que confirmam o que já se acredita,
+    dando pouco peso às evidências contrárias. Leva o investidor a manter uma tese errada por tempo demais; uma
+    defesa é procurar ativamente os argumentos contra a tese.
+  aprovada_por_usuario: false
+- id: comportamental-06
+  area: comportamental
+  pergunta: O que é o comportamento de manada no mercado?
+  resposta_esperada: É a tendência de seguir o que a maioria está fazendo em vez da própria análise, por medo de
+    ficar de fora ou pela suposição de que os outros sabem mais. Contribui para bolhas, altas exageradas e quedas
+    em pânico, afastando os preços dos fundamentos.
+  aprovada_por_usuario: false
+- id: academico-01
+  area: academico
+  pergunta: O que diz o CAPM e o que mede o beta?
+  resposta_esperada: 'O CAPM diz que o retorno esperado de um ativo é a taxa livre de risco mais o beta vezes o
+    prêmio de risco do mercado: E[R] = Rf + β × (E[Rm] − Rf). O beta mede o risco sistemático, a sensibilidade do
+    ativo aos movimentos do mercado (covariância com o mercado dividida pela variância do mercado). Segundo o modelo,
+    só o risco sistemático é remunerado, porque o específico pode ser eliminado com diversificação.'
+  aprovada_por_usuario: false
+- id: academico-02
+  area: academico
+  pergunta: Quais são as três formas da hipótese de mercados eficientes?
+  resposta_esperada: 'Forma fraca: os preços já refletem toda a informação dos preços passados, então a análise
+    técnica não gera retorno anormal. Semiforte: refletem toda a informação pública, então a análise de dados públicos
+    também não gera. Forte: refletem até a informação privada. A implicação é que é difícil obter retorno acima
+    do mercado de forma consistente depois de custos e ajustando ao risco.'
+  aprovada_por_usuario: false
+- id: academico-03
+  area: academico
+  pergunta: O que são os fatores tamanho e valor do modelo de três fatores de Fama e French?
+  resposta_esperada: 'O modelo acrescenta ao fator de mercado dois fatores: tamanho (SMB, retorno das empresas pequenas
+    menos o das grandes) e valor (HML, retorno das ações com alto valor patrimonial em relação ao preço menos o
+    das com baixo). A evidência empírica foi de que ações pequenas e ações "baratas" tiveram retornos médios acima
+    do que o CAPM explicava.'
+  aprovada_por_usuario: false
+- id: academico-04
+  area: academico
+  pergunta: O que é o efeito momentum?
+  resposta_esperada: É a tendência de ações com os maiores retornos nos últimos 3 a 12 meses continuarem com desempenho
+    acima das de menor retorno nos meses seguintes, documentada por Jegadeesh e Titman. O fator momentum (WML) compra
+    as vencedoras e vende as perdedoras; ele está sujeito a quedas fortes e rápidas (crashes de momentum) em reversões
+    do mercado.
+  aprovada_por_usuario: false
+- id: academico-05
+  area: academico
+  pergunta: Onde encontrar séries de fatores de risco para o mercado brasileiro e quais as limitações dessa evidência?
+  resposta_esperada: O NEFIN, centro de pesquisa da FEA-USP, publica séries de fatores de risco para o Brasil (mercado,
+    tamanho, valor, momentum, iliquidez, entre outros). A evidência local é mais ruidosa que a dos Estados Unidos
+    porque o histórico é mais curto, há poucas ações líquidas e a concentração em poucas empresas é alta.
+  aprovada_por_usuario: false
+- id: academico-06
+  area: academico
+  pergunta: Por que testar muitas estratégias no mesmo histórico e escolher a melhor infla o resultado do backtest?
+  resposta_esperada: 'Porque, com muitas tentativas, algumas estratégias vão parecer boas só por acaso (sobreajuste
+    ou data snooping): o melhor resultado entre muitos testes superestima o desempenho futuro. As defesas são reservar
+    um período fora da amostra que só é usado no fim, corrigir pelo número de testes (como o índice de Sharpe deflacionado)
+    e preferir estratégias com justificativa econômica.'
+  aprovada_por_usuario: false

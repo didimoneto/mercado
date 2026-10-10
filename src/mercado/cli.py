@@ -9,7 +9,11 @@ Vault não pode ser lido) e 2 em uso inválido; `materializar` sai com 0 e impri
 cópia não pôde ser gerada e 2 em uso inválido (inclusive D que não é pregão); `lote` sai com 0 e imprime o
 caminho do relatório quando o Lote termina, 1 se ele parou (árvore suja, escrita fora do staging, agente que
 falhou: o relatório parcial diz o quê) e 2 em uso inválido; `aprovar` sai com 0 depois do commit, 1 se a
-aprovação foi bloqueada (nada muda) e 2 em uso inválido.
+aprovação foi bloqueada (nada muda) e 2 em uso inválido; `avaliar` sai com 0 quando grava o resultado (mesmo com
+perguntas que falharam: o relatório lista), 1 se a avaliação não pôde rodar (banco ilegível ou com problema
+crítico, prompt ou schema ausente, cópia do Vault não gerada, respondedor que alterou a cópia) e 2 em uso
+inválido (nenhuma pergunta aprovada, área desconhecida, fração da amostra fora de (0, 1]); `calibrar` sai com 0
+quando calcula a concordância (mesmo com perguntas sem marca) e 1 se a amostra ou o resultado não puderam ser lidos.
 """
 
 from __future__ import annotations
@@ -25,18 +29,32 @@ import polars as pl
 import typer
 
 from mercado.carga import log_da_carga, novo_carga_id
-from mercado.config import COPIAS_VAULT_PADRAO, VAULT_PADRAO, carregar_config
+from mercado.config import AVALIACAO_PADRAO, COPIAS_VAULT_PADRAO, RUNS_AVALIACAO, VAULT_PADRAO, carregar_config
 from mercado.pit.base_em import BaseEm, BaseNaoApta
 from mercado.problemas import formatar_markdown, formatar_texto, tem_critico
 from mercado.regras.calendario import CalendarioIndisponivel, calendario_da_base
 from mercado.tabelas.schemas import SchemaInvalido
 from mercado.vault.aprovar import ResultadoAprovacao, aprovar
+from mercado.vault.avaliacao import (
+    FRACAO_AMOSTRA,
+    ConfigAvaliacao,
+    ConfigAvaliacaoInvalida,
+    CopiaAlterada,
+    FracaoInvalida,
+    SemPerguntas,
+    avaliar,
+    data_da_avaliacao,
+)
+from mercado.vault.banco import ARQUIVO_BANCO, BancoInvalido
+from mercado.vault.calibracao import AmostraInvalida, calibrar, texto_calibracao
 from mercado.vault.estado_lote import LoteInvalido, LoteNaoPronto, separar_topicos
 from mercado.vault.guarda import ArvoreSuja, ErroGit, GuardaViolada
 from mercado.vault.integridade import PermitidosInvalido, checar_vault
 from mercado.vault.lote import ConfigLote, ResultadoLote, retomar_lote, rodar_lote
 from mercado.vault.materializar import CacheInvalido, DataNaoEPregao, VazamentoNaCopia, materializar
 from mercado.vault.nota import NomeDuplicado
+from mercado.vault.relatorio_avaliacao import pct
+from mercado.vault.resultado_avaliacao import META_ACERTO
 
 log = logging.getLogger(__name__)
 
@@ -273,3 +291,92 @@ def _informar_aprovacao(resultado: ResultadoAprovacao) -> None:
     for nome in resultado.rejeitadas:
         typer.echo(f"rejeitada: {nome}")
     typer.echo(f"commit: {resultado.commit}" if resultado.commit else "nenhuma nota aprovada: nada a commitar")
+
+
+@vault.command("avaliar")
+def vault_avaliar(
+    amostra: Annotated[
+        float, typer.Option(help="Fração (0, 1] das perguntas julgadas pelo juiz que vai à amostra.")
+    ] = FRACAO_AMOSTRA,
+    area: Annotated[
+        list[str] | None, typer.Option(help="Avalia só as perguntas desta área (repita a opção); padrão: todas.")
+    ] = None,
+    modelo: Annotated[str | None, typer.Option(help="Modelo do Claude Code (padrão: o do CLI).")] = None,
+    raiz: Annotated[Path, typer.Option("--vault", help="Raiz do Vault.")] = VAULT_PADRAO,
+    banco: Annotated[Path, typer.Option(help="Banco de perguntas de referência.")] = ARQUIVO_BANCO,
+    pasta: Annotated[
+        Path, typer.Option(help="Pasta dos resultados (resultados/<data>.{json,md}) e da amostra.")
+    ] = AVALIACAO_PADRAO,
+    execucoes: Annotated[
+        Path,
+        typer.Option(help="Pasta das execuções (logs e uso; a cópia do Vault vai para <pasta>-copias/; fora do git)."),
+    ] = RUNS_AVALIACAO,
+) -> None:
+    """Avalia o Vault de hoje pelo Banco de perguntas: respondedor (só a cópia filtrada) + juiz para cada pergunta
+    aprovada; grava o resultado por área com as lacunas e a amostra para o usuário marcar.
+
+    D é o último pregão até hoje (conferido com os pregões da base; sem pregões, hoje, com aviso). Saída 0 =
+    resultado gravado (caminhos no stdout), 1 = avaliação não rodou (banco inválido, prompt ou schema ausente,
+    cópia não gerada, cópia alterada pelo respondedor), 2 = uso inválido (nenhuma pergunta aprovada, área
+    desconhecida, amostra fora de (0, 1]).
+    """
+    try:
+        calendario = calendario_da_base(carregar_config().parquet_dir)
+        if calendario is None:
+            typer.echo("aviso: a base não tem pregões; D = hoje, sem conferir que é pregão", err=True)
+        d = data_da_avaliacao(date.today(), calendario)
+        execucao = avaliar(
+            raiz,
+            banco,
+            d=d,
+            calendario=calendario,
+            pasta=pasta,
+            execucoes=execucoes,
+            areas=area,
+            amostra=amostra,
+            cfg=ConfigAvaliacao(modelo=modelo),
+        )
+    except (SemPerguntas, FracaoInvalida) as erro:
+        typer.echo(f"erro: {erro}", err=True)
+        raise typer.Exit(code=2) from erro
+    except (
+        BancoInvalido,
+        ConfigAvaliacaoInvalida,
+        CopiaAlterada,
+        OSError,
+        NomeDuplicado,
+        VazamentoNaCopia,
+        CacheInvalido,
+        CalendarioIndisponivel,
+        DataNaoEPregao,
+    ) as erro:
+        typer.echo(f"erro: {erro}", err=True)
+        raise typer.Exit(code=1) from erro
+    r = execucao.resultado
+    for alerta in r.alertas_banco:
+        typer.echo(f"aviso: {alerta}", err=True)
+    if r.total.falhas:
+        typer.echo(f"aviso: {r.total.falhas} perguntas falharam (ver o relatório)", err=True)
+    typer.echo(
+        f"Vault em {r.d.isoformat()}: {r.total.perguntas} perguntas, cobertura {pct(r.total.cobertura)}, "
+        f"acerto {pct(r.total.acerto)} "
+        f"(meta {META_ACERTO:.0%})"
+    )
+    typer.echo(f"relatório: {execucao.md}")
+    typer.echo(f"resultado: {execucao.json}")
+    typer.echo(f"amostra: {execucao.amostra}")
+
+
+@vault.command("calibrar")
+def vault_calibrar(
+    amostra: Annotated[Path, typer.Argument(help="Amostra marcada pelo usuário (avaliacao/amostra-<data>.md).")],
+) -> None:
+    """Lê as marcações do usuário na amostra e calcula a concordância com o juiz (grava
+    resultados/<data>-calibracao.json). Saída 0 = calculada, 1 = amostra ou resultado ilegível."""
+    try:
+        calibracao, caminho = calibrar(amostra)
+    except (AmostraInvalida, OSError) as erro:
+        typer.echo(f"erro: {erro}", err=True)
+        raise typer.Exit(code=1) from erro
+    typer.echo(texto_calibracao(calibracao), nl=False)
+    typer.echo(f"calibração: {caminho}")

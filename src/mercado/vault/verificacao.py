@@ -1,10 +1,10 @@
 """Saída do verificador do Lote de curadoria e as pendências de uma nota.
 
 `Verificacao` é a **fonte única** do contrato do verificador: `schemas/vault/verificacao.json` (passado ao Claude
-Code com `--json-schema`) é gerado dela por `schema_json()` — regenere com
+Code com `--json-schema`) é gerado dela por `esquema_json.gravar` — regenere com
 `uv run python -m mercado.vault.verificacao` depois de mudar um modelo (um teste confere que o arquivo está em dia).
-O gerador põe as definições aninhadas em linha (sem `$defs`/`$ref`) e tira os `title` que o pydantic cria para cada
-campo, para o schema ficar legível e não depender do suporte a referências do CLI.
+O gerador (`mercado.vault.esquema_json`) põe as definições aninhadas em linha (sem `$defs`/`$ref`) e tira os `title`
+que o pydantic cria para cada campo.
 
 `Pendencia` é uma pendência de uma nota do Lote (do verificador, da integridade simulada ou do destino), calculada
 uma vez (`VerificacaoNota.pendencias`, `estado_lote.analisar`) e só formatada pelo prompt de correção e pelo
@@ -13,15 +13,13 @@ relatório (`Pendencia.linha`).
 
 from __future__ import annotations
 
-import copy
-import json
-from pathlib import Path
-from typing import Any, Literal, Self
+from typing import Literal, Self
 
 from pydantic import ConfigDict, Field, model_validator
 
 from mercado.config import SCHEMAS_VAULT
 from mercado.problemas import Problema, linha_de_problema
+from mercado.vault.esquema_json import gravar
 from mercado.vault.nota import nome_de_nota
 from mercado.vault.schema import ModeloFechado
 
@@ -80,7 +78,7 @@ class VerificacaoNota(ModeloFechado):
 
 
 class Verificacao(ModeloFechado):
-    """Saída do verificador; `schemas/vault/verificacao.json` é gerado deste modelo (`schema_json`)."""
+    """Saída do verificador; `schemas/vault/verificacao.json` é gerado deste modelo (`esquema_json.schema_de`)."""
 
     model_config = ConfigDict(
         title="Verificação de um Lote de curadoria",
@@ -152,51 +150,5 @@ class Pendencia(ModeloFechado):
                 return f"{rotulo}: {self.texto}"
 
 
-# --- schema ----------------------------------------------------------------------------------------------------
-
-
-def _sem_titulos(no: Any) -> Any:
-    """Tira os `title` que o pydantic põe em cada campo e modelo aninhado (o de cima é recolocado por `schema_json`)."""
-    if isinstance(no, dict):
-        saida = {}
-        for chave, valor in no.items():
-            if chave == "title":
-                continue
-            if chave == "properties":
-                saida[chave] = {campo: _sem_titulos(sub) for campo, sub in valor.items()}
-            else:
-                saida[chave] = _sem_titulos(valor)
-        return saida
-    if isinstance(no, list):
-        return [_sem_titulos(item) for item in no]
-    return no
-
-
-def _em_linha(no: Any, definicoes: dict[str, Any]) -> Any:
-    if isinstance(no, dict):
-        if "$ref" in no:
-            nome = no["$ref"].removeprefix("#/$defs/")
-            resto = {chave: valor for chave, valor in no.items() if chave != "$ref"}
-            return {**_em_linha(copy.deepcopy(definicoes[nome]), definicoes), **resto}
-        return {chave: _em_linha(valor, definicoes) for chave, valor in no.items()}
-    if isinstance(no, list):
-        return [_em_linha(item, definicoes) for item in no]
-    return no
-
-
-def schema_json() -> dict[str, Any]:
-    """JSON Schema de `Verificacao` com as definições em linha (o conteúdo de `schemas/vault/verificacao.json`)."""
-    bruto = Verificacao.model_json_schema()
-    definicoes = bruto.pop("$defs", {})
-    titulo = bruto["title"]
-    schema: dict[str, Any] = _sem_titulos(_em_linha(bruto, definicoes))
-    return {"title": titulo, **schema}
-
-
-def gravar_schema(caminho: Path = ARQUIVO_SCHEMA) -> Path:
-    caminho.write_text(json.dumps(schema_json(), ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
-    return caminho
-
-
 if __name__ == "__main__":
-    print(gravar_schema())
+    print(gravar(Verificacao, ARQUIVO_SCHEMA))

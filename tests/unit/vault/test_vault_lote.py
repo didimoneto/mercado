@@ -15,6 +15,7 @@ from fakes.repo_git import escrever, git
 from fakes.vault_lote import caso, conceito, montar_repo, verificacao
 from pydantic import ValidationError
 
+from mercado.arquivos import sha256_arquivo
 from mercado.config import PROMPTS_VAULT, SCHEMAS_VAULT
 from mercado.llm.claude import ExecutorClaude, RespostaClaude
 from mercado.problemas import Problema, Severidade, linha_de_problema
@@ -22,6 +23,7 @@ from mercado.vault import aprovar as modulo_aprovar
 from mercado.vault import guarda
 from mercado.vault import lote as modulo_lote
 from mercado.vault.aprovar import aprovar
+from mercado.vault.esquema_json import schema_de
 from mercado.vault.estado_lote import (
     LoteInvalido,
     LoteNaoPronto,
@@ -29,13 +31,12 @@ from mercado.vault.estado_lote import (
     criar_lote,
     ler_estado,
     proximo_numero,
-    sha,
 )
 from mercado.vault.guarda import ArvoreSuja, GuardaViolada, status
 from mercado.vault.integridade import checar_vault
 from mercado.vault.lote import ConfigLote, retomar_lote, rodar_lote
 from mercado.vault.relatorio_lote import custo, escrever_relatorio
-from mercado.vault.verificacao import Pendencia, Verificacao, schema_json
+from mercado.vault.verificacao import Pendencia, Verificacao
 
 if TYPE_CHECKING:
     from conftest import ClaudeFalso
@@ -262,7 +263,7 @@ def _estado_forjado(pasta: Path) -> str:
     etapas = ("curador", "verificacao", "correcao", "reverificacao", "relatorio")
     bruto["etapas"] = {e: {"situacao": "ok"} for e in etapas}
     bruto["verificacoes"] = {"1": verificacao("delta", "gama")}
-    bruto["verificadas"] = {n: sha(pasta / f"{n}.md") for n in ("delta", "gama")}
+    bruto["verificadas"] = {n: sha256_arquivo(pasta / f"{n}.md") for n in ("delta", "gama")}
     return json.dumps(bruto)
 
 
@@ -763,7 +764,7 @@ def test_schema_de_verificacao_e_gerado_do_modelo() -> None:
     """O arquivo passado ao `--json-schema` é o gerado de `Verificacao` (regenere com
     `uv run python -m mercado.vault.verificacao`)."""
     schema = json.loads((SCHEMAS_VAULT / "verificacao.json").read_text(encoding="utf-8"))
-    assert schema == schema_json()
+    assert schema == schema_de(Verificacao)
     assert "$defs" not in json.dumps(schema) and "$ref" not in json.dumps(schema)
     nota = schema["properties"]["notas"]["items"]
     afirmacao = nota["properties"]["afirmacoes"]["items"]

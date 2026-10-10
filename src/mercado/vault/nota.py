@@ -152,6 +152,15 @@ def extrair_links(corpo: str) -> list[Link]:
     return links
 
 
+def alvo_de_referencia(referencia: str) -> str:
+    """Nome de nota de uma referência textual (como `nome_de_nota`) que pode ser um wikilink inteiro
+    (`[[pasta/x#seção|alias]]` → `x`); `""` se não aponta para nota nenhuma (`""`, `[[ ]]`, `[[#seção]]`)."""
+    texto = referencia.strip()
+    if achado := _WIKILINK.fullmatch(texto):
+        texto = _limpar(achado.group("alvo")) or ""
+    return nome_de_nota(texto) if texto else ""
+
+
 def links_do_frontmatter(valor: object) -> Iterator[Link]:
     """Wikilinks em qualquer texto do frontmatter bruto (o Obsidian aceita links nas Properties).
 

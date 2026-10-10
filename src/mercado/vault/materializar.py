@@ -70,6 +70,7 @@ from pathlib import Path
 
 import yaml
 from markdown_it import MarkdownIt
+from pydantic import ValidationError
 
 from mercado.config import COPIAS_VAULT_PADRAO
 from mercado.regras.calendario import Calendario
@@ -82,7 +83,7 @@ from mercado.vault.nota import (
     extrair_links,
     listar_notas,
 )
-from mercado.vault.schema import FrontmatterInvalido, Licao, ModeloNota, Regra, validar_nota
+from mercado.vault.schema import FrontmatterInvalido, Licao, ModeloFechado, ModeloNota, Regra, validar_nota
 from mercado.vault.temporal import PoliticaLicoes, licoes_ocultas, modelo_visivel_em
 
 ARQUIVO_ORIGEM = ".origem.json"
@@ -114,6 +115,31 @@ class DataNaoEPregao(ValueError):
 
 class CacheInvalido(RuntimeError):
     """A pasta da cópia já existe, mas o `.origem.json` dela falta ou não confere com o conteúdo."""
+
+
+class Origem(ModeloFechado):
+    """Contrato do `.origem.json` de uma cópia (ver o módulo): gravado por `materializar`, lido por `ler_origem`."""
+
+    hash: str
+    """Hash do conteúdo da cópia (o nome da pasta é o prefixo dele)."""
+    commit: str | None
+    """Árvore de `knowledge/` no `HEAD` da materialização que gerou este conteúdo; None fora do git."""
+    alterado: bool | None
+    """`knowledge/` tinha mudanças fora do staging que `commit` não descreve; None fora do git."""
+    d: date
+    """A menor Data de decisão que gerou ou reaproveitou esta cópia."""
+    notas: tuple[str, ...]
+    anexos: tuple[str, ...]
+
+
+def ler_origem(copia: Path) -> Origem:
+    """Lê e valida o `.origem.json` de `copia`; levanta `CacheInvalido` se ele falta, é ilegível ou fora do contrato."""
+    try:
+        return Origem.model_validate_json((copia / ARQUIVO_ORIGEM).read_bytes())
+    except OSError as e:
+        raise CacheInvalido(f"{copia}: {ARQUIVO_ORIGEM} ausente ou ilegível; apague a pasta para regerar") from e
+    except ValidationError as e:
+        raise CacheInvalido(f"{copia}: {ARQUIVO_ORIGEM} não confere com o contrato; apague a pasta para regerar") from e
 
 
 @dataclass(frozen=True)
@@ -374,8 +400,8 @@ def _origem_no_git(raiz: Path) -> tuple[str | None, bool | None]:
     return commit, bool(mudancas.strip())
 
 
-def _json(dados: dict[str, object]) -> str:
-    return json.dumps(dados, ensure_ascii=False, indent=2, sort_keys=True) + "\n"
+def _json(origem: Origem) -> str:
+    return json.dumps(origem.model_dump(mode="json"), ensure_ascii=False, indent=2, sort_keys=True) + "\n"
 
 
 def _reaproveitar(copia: Path, digest: str, d: date) -> Path:
@@ -388,23 +414,19 @@ def _reaproveitar(copia: Path, digest: str, d: date) -> Path:
     pasta = os.open(copia, os.O_RDONLY)
     try:
         fcntl.flock(pasta, fcntl.LOCK_EX)
-        try:
-            origem = json.loads(arquivo.read_text(encoding="utf-8"))
-        except (OSError, ValueError) as e:
-            raise CacheInvalido(f"{copia}: {ARQUIVO_ORIGEM} ausente ou ilegível; apague a pasta para regerar") from e
-        if not isinstance(origem, dict) or origem.get("hash") != digest or not isinstance(origem.get("d"), str):
+        origem = ler_origem(copia)
+        if origem.hash != digest:
             raise CacheInvalido(f"{copia}: {ARQUIVO_ORIGEM} não confere com o conteúdo; apague a pasta para regerar")
-        if d < date.fromisoformat(origem["d"]):
-            origem["d"] = d.isoformat()
+        if d < origem.d:
             temporario = arquivo.with_name(f"{ARQUIVO_ORIGEM}.{os.getpid()}.tmp")
-            temporario.write_text(_json(origem), encoding="utf-8")
+            temporario.write_text(_json(origem.model_copy(update={"d": d})), encoding="utf-8")
             temporario.replace(arquivo)
     finally:
         os.close(pasta)  # fechar solta a trava
     return copia
 
 
-def _gravar(destino: Path, d: date, digest: str, arquivos: dict[str, bytes], origem: dict[str, object]) -> Path:
+def _gravar(destino: Path, d: date, digest: str, arquivos: dict[str, bytes], origem: Origem) -> Path:
     """Grava a cópia numa pasta temporária em `destino` e a renomeia para `destino/<hash>` (atômico)."""
     final = destino / digest[:16]
     destino.mkdir(parents=True, exist_ok=True)
@@ -483,12 +505,7 @@ def materializar(
     if final.exists():
         return _reaproveitar(final, digest, d)
     commit, alterado = _origem_no_git(raiz)
-    origem: dict[str, object] = {
-        "hash": digest,
-        "commit": commit,
-        "alterado": alterado,
-        "d": d.isoformat(),
-        "notas": notas_copiadas,
-        "anexos": copiados,
-    }
+    origem = Origem(
+        hash=digest, commit=commit, alterado=alterado, d=d, notas=tuple(notas_copiadas), anexos=tuple(copiados)
+    )
     return _gravar(destino, d, digest, arquivos, origem)

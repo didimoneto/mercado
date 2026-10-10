@@ -37,7 +37,7 @@ Todos os componentes são novos. O pacote compartilha o esqueleto (`pyproject`, 
 | `mercado/vault/temporal.py` | `visivel_em(nota, D, politica_licoes)`: regra de visibilidade por tipo; a política de Lições é injetável (definida no PRD `revisor`) |
 | `mercado/vault/materializar.py` | Gera a cópia filtrada do Vault em D, com reescrita de links e limpeza de frontmatter; cache por hash do conjunto visível |
 | `mercado/vault/lote.py` | Orquestra curador → guarda de escrita → verificador → correção → relatório (staging, estado e pendências em `estado_lote.py`; saída do verificador, gerando `schemas/vault/verificacao.json`, em `verificacao.py`; relatório em `relatorio_lote.py`; `aprovar` em `aprovar.py`) |
-| `mercado/vault/avaliacao.py` | Banco de perguntas: respondedor + juiz + amostra para o usuário |
+| `mercado/vault/avaliacao.py` | Banco de perguntas: respondedor + juiz + amostra para o usuário (formato e validação do banco em `banco.py`; modelos do resultado e das saídas dos agentes em `resultado_avaliacao.py`, com os schemas `resposta.json`/`julgamento.json` gerados deles por `esquema_json.py`, como o da verificação; relatório e amostra em `relatorio_avaliacao.py`; `calibrar` em `calibracao.py`; guarda da cópia pelo núcleo sem git de `guarda.py`, `fotografar_pasta`/`reverter_pasta`) |
 | `mercado/llm/claude.py` | Executor headless de `claude -p` (compartilhado com PRDs 4 e 5): monta a linha de comando, timeout, retry, parse do JSON, registro de uso |
 | `prompts/vault/` | `curador.md`, `verificador.md`, `respondedor.md`, `juiz.md` (prompts de sistema versionados) |
 | `schemas/vault/` | JSON Schemas: `verificacao.json`, `resposta.json`, `julgamento.json` |
@@ -124,7 +124,7 @@ lote: derivativos-001
 | `mercado vault lote <area> --topicos "a; b; c"` | Cria `_lotes/<area>-NNN/pedido.md`, roda curador → verificador → (correção) → verificador e escreve `relatorio.md`. Termina com o caminho do relatório. `mercado vault lote --retomar <lote>` retoma um Lote parado a partir da etapa que falhou (`estado.json`) |
 | `mercado vault aprovar <lote> [--rejeitar n1,n2]` | Aplica as edições feitas pelo usuário no staging, move as aprovadas para as áreas (status aprovada), remove as rejeitadas, lista links pendentes, roda a integridade (falha = não move) e faz `git commit -m "vault: lote <lote>"`. A integridade do Lote (no relatório e no `aprovar`) é uma **simulação pós-movimento**: os checks rodam numa cópia do Vault aprovado com as notas do Lote já gravadas nos destinos e os mapas atualizados (`incorporar.simular`), não com `--incluir-staging` (que acusaria toda nota nova como órfã e o mapa sem o link) |
 | `mercado vault materializar --em D [--destino X]` | Gera a cópia filtrada e imprime o caminho |
-| `mercado vault avaliar [--amostra 0.1]` | Materializa o Vault de hoje, roda o respondedor e o juiz para cada pergunta aprovada, gera o resultado por área e `avaliacao/amostra-<data>.md` para o usuário marcar |
+| `mercado vault avaliar [--amostra 0.1] [--area A]` | Materializa o Vault de hoje (D = último pregão até hoje) numa pasta própria da execução (`runs/avaliacao-copias/<data>/<hash16>/`, o cwd do respondedor; logs e uso em `runs/avaliacao/<data>/`, nem acima nem ao lado da cópia, porque o prompt do juiz traz o gabarito), roda o respondedor e o juiz para cada pergunta aprovada (resposta "não encontrado no Vault" não vai ao juiz: incorreta e sem cobertura por regra), gera o resultado por área com as lacunas e `avaliacao/amostra-<data>.md` para o usuário marcar, sem o veredito do juiz. Acerto = coberta (nota relevante citada e existente) **e** correta. Grava o commit de `knowledge/` no resultado |
 | `mercado vault calibrar <amostra.md>` | Lê as marcações do usuário e calcula a concordância com o juiz |
 
 **Agentes** (prompts em `prompts/vault/`, todos com `--restricted`):
@@ -133,8 +133,8 @@ lote: derivativos-001
 |---|---|---|---|
 | curador | `_lotes/<lote>/` | Read, Write, Edit, Glob, Grep, WebSearch, WebFetch; `--add-dir knowledge` para ler notas existentes e linkar | notas `.md` no staging + `notas-do-curador.md` |
 | verificador | `_lotes/<lote>/` | Read, Glob, Grep, WebFetch, WebSearch | JSON (`--json-schema verificacao.json`) |
-| respondedor | cópia materializada | Read, Glob, Grep | JSON (`resposta.json`: resposta, notas usadas) |
-| juiz | diretório temporário vazio | nenhum | JSON (`julgamento.json`: correta, nota_relevante, justificativa) |
+| respondedor | cópia materializada | Read, Glob, Grep | JSON (`resposta.json`: resposta, encontrado, notas usadas) |
+| juiz | diretório temporário vazio | nenhum | JSON (`julgamento.json`: correta, nota_relevante, justificativa, lacuna) |
 
 Confirmado na Tarefa 4.0 (`tests/llm/test_llm_claude_restricted.py`, Claude Code 2.1.296): sob `--restricted`, `--tools` com WebFetch reabilita o WebFetch; arquivos em `--add-dir` podem ser lidos; escrita fora do cwd e das pastas de `--add-dir` é negada (aparece em `permission_denials`). Atenção: pelo help ("confines the file tools to the working directories (--add-dir included)") e pela mensagem de negação ("is outside <cwd>, <add-dir>"), as pastas de `--add-dir` também são **graváveis** (não exercitado com escrita real), então o "somente leitura" do `knowledge/` para o curador continua dependendo da guarda de escrita via git.
 

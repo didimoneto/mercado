@@ -91,6 +91,17 @@ class RespostaClaude:
     def ok(self) -> bool:
         return self.erro is None
 
+    def resumo_das_negadas(self) -> tuple[str, ...]:
+        """Cada permissão negada numa linha `Tool: alvo` (arquivo, caminho ou URL; só `Tool` sem alvo), para
+        relatórios."""
+        saida = []
+        for negada in self.permissoes_negadas:
+            bruto = negada.get("tool_input")
+            entrada: dict[str, Any] = bruto if isinstance(bruto, dict) else {}
+            alvo = entrada.get("file_path") or entrada.get("path") or entrada.get("url") or ""
+            saida.append(f"{negada.get('tool_name', '?')}: {alvo}" if alvo else str(negada.get("tool_name", "?")))
+        return tuple(saida)
+
     @classmethod
     def de_saida(cls, saida: SaidaInterpretada, *, duracao: float, log_path: Path, tentativas: int) -> RespostaClaude:
         """Único ponto de conversão: copia todos os campos de `SaidaInterpretada` (campo novo no parse vem junto)."""

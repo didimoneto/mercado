@@ -19,5 +19,5 @@
 - [x] 3.0 Visibilidade em D e cópia filtrada do Vault
 - [x] 4.0 Executor headless do Claude Code e Claude falso para testes
 - [x] 5.0 Lote de curadoria: curador, verificador, relatório e aprovação
-- [ ] 6.0 Avaliação pelo Banco de perguntas de referência
+- [x] 6.0 Avaliação pelo Banco de perguntas de referência
 - [ ] 7.0 Núcleo v1 do Vault (~150 notas aprovadas)

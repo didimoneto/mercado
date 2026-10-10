@@ -19,7 +19,6 @@ destino inválido. O prompt de correção e o relatório só formatam essas pend
 
 from __future__ import annotations
 
-import hashlib
 import os
 import re
 from collections import defaultdict
@@ -31,6 +30,7 @@ from typing import Annotated, Literal
 
 from pydantic import BaseModel, BeforeValidator, ConfigDict, Field, ValidationError
 
+from mercado.arquivos import sha256_arquivo
 from mercado.problemas import Problema
 from mercado.vault import guarda
 from mercado.vault.incorporar import DestinoInvalido, Movimento, planejar, simular
@@ -197,10 +197,6 @@ def notas_do_lote(raiz: Path, staging: Path) -> list[Nota]:
     return [n for n in listar_notas(raiz, incluir_staging=True) if n.caminho.resolve().is_relative_to(staging)]
 
 
-def sha(caminho: Path) -> str:
-    return hashlib.sha256(caminho.read_bytes()).hexdigest()
-
-
 # --- análise ---------------------------------------------------------------------------------------------------
 
 
@@ -242,7 +238,7 @@ def verificacao_atual(estado: Estado) -> dict[str, VerificacaoNota]:
 def _nao_verificada(nota: Nota, verificacao: VerificacaoNota | None, estado: Estado) -> Pendencia | None:
     if verificacao is None or nota.nome not in estado.verificadas:
         texto = "nota sem verificação (ausente da resposta do verificador ou verificação falhou)"
-    elif estado.verificadas[nota.nome] != sha(nota.caminho):
+    elif estado.verificadas[nota.nome] != sha256_arquivo(nota.caminho):
         texto = "nota alterada depois da última verificação"
     else:
         return None

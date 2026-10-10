@@ -5,6 +5,7 @@ lê o prompt do stdin e executa o próximo passo de um roteiro JSON indicado por
 
     {"passos": [
         {"quando": {"sistema": "curador", "prompt_contem": "lote"},   # opcional: casa pelo nome do prompt de sistema
+         "apagar": ["nota-b.md"], "link": {"atalho.md": "/etc/passwd"},  # antes de `escrever`; caminhos como nele
          "escrever": {"nota-a.md": "texto", "../fora.txt": "x"},        # relativo ao cwd (pode sair dele) ou absoluto
          "dormir_s": 0, "filho_marcador": {"caminho": "/tmp/m", "apos_s": 1},
          "neto_outra_sessao": {"pid_em": "/tmp/pid", "dormir_s": 30},
@@ -80,9 +81,25 @@ def _proximo_passo(roteiro: Path, sistema: str, prompt: str) -> dict[str, Any]:
     _falhar(3, f"claude_fake: roteiro esgotado (sistema={sistema!r})")
 
 
+def _no_cwd(relativo: str) -> Path:
+    return Path(relativo) if Path(relativo).is_absolute() else Path.cwd() / relativo
+
+
+def _apagar(caminhos: list[str]) -> None:
+    for relativo in caminhos:
+        _no_cwd(relativo).unlink()
+
+
+def _linkar(links: dict[str, str]) -> None:
+    for relativo, alvo in links.items():
+        caminho = _no_cwd(relativo)
+        caminho.parent.mkdir(parents=True, exist_ok=True)
+        os.symlink(alvo, caminho)
+
+
 def _escrever(arquivos: dict[str, str]) -> None:
     for relativo, conteudo in arquivos.items():
-        caminho = Path(relativo) if Path(relativo).is_absolute() else Path.cwd() / relativo
+        caminho = _no_cwd(relativo)
         caminho.parent.mkdir(parents=True, exist_ok=True)
         caminho.write_text(conteudo, encoding="utf-8")
 
@@ -144,6 +161,8 @@ def main() -> None:
         }
         registro.write(json.dumps(chamada, ensure_ascii=False) + "\n")
     passo = _proximo_passo(roteiro, sistema, prompt)
+    _apagar(passo.get("apagar", []))
+    _linkar(passo.get("link", {}))
     _escrever(passo.get("escrever", {}))
     if "filho_marcador" in passo:
         _neto_marcador(passo["filho_marcador"]["caminho"], float(passo["filho_marcador"]["apos_s"]))

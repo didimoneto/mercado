@@ -16,7 +16,9 @@ from mercado.vault.materializar import (
     ARQUIVO_ORIGEM,
     CacheInvalido,
     DataNaoEPregao,
+    Origem,
     VazamentoNaCopia,
+    ler_origem,
     materializar,
     reescrever_corpo,
 )
@@ -660,9 +662,29 @@ def test_cache_com_origem_divergente_e_recusado(vault: Path, tmp_path: Path) -> 
     (copia / ARQUIVO_ORIGEM).write_text(json.dumps({"hash": _origem_hash_real}), encoding="utf-8")
     with pytest.raises(CacheInvalido):
         materializar(vault, D, destino=tmp_path / "runs", calendario=None)
+    completa = {**_origem(materializar(vault, D, destino=tmp_path / "limpa", calendario=None)), "hash": "outro"}
+    (copia / ARQUIVO_ORIGEM).write_text(json.dumps(completa), encoding="utf-8")  # no contrato, hash de outra cópia
+    with pytest.raises(CacheInvalido, match="não confere com o conteúdo"):
+        materializar(vault, D, destino=tmp_path / "runs", calendario=None)
     (copia / ARQUIVO_ORIGEM).unlink()
     with pytest.raises(CacheInvalido):
         materializar(vault, D, destino=tmp_path / "runs", calendario=None)
+
+
+def test_ler_origem_devolve_o_contrato_tipado(vault: Path, tmp_path: Path) -> None:
+    copia = materializar(vault, D, destino=tmp_path / "runs", calendario=None)
+    origem = ler_origem(copia)
+    assert origem == Origem(
+        hash=_origem(copia)["hash"],
+        commit=None,
+        alterado=None,
+        d=D,
+        notas=("casos/crise-passada.md", "derivativos/delta.md", "derivativos/gama.md"),
+        anexos=(),
+    )
+    (copia / ARQUIVO_ORIGEM).write_text(json.dumps({**_origem(copia), "extra": 1}), encoding="utf-8")
+    with pytest.raises(CacheInvalido, match="contrato"):
+        ler_origem(copia)
 
 
 def test_frontmatter_da_copia_e_yaml_legivel(vault: Path, tmp_path: Path) -> None:

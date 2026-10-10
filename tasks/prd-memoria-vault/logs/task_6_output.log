@@ -1,0 +1,25 @@
+# Log da Tarefa 6.0 - Avaliação pelo Banco de perguntas de referência
+Data: 2026-10-10T13:50:00-03:00
+Status: completed
+
+## Resumo da Execucao
+- Etapa 0: nenhum conflito PRD/TechSpec/ADRs; dependências 3.0 e 4.0 completed.
+- Banco de perguntas: formato e validação (`src/mercado/vault/banco.py`); rascunho com 72 perguntas (6 por área, 12 áreas) em `avaliacao/perguntas.yaml`, todas `aprovada_por_usuario: false` (aprovação do usuário pendente).
+- Prompts `prompts/vault/respondedor.md` e `juiz.md` (rascunho v001); schemas `schemas/vault/resposta.json` e `julgamento.json` gerados dos modelos (`esquema_json`, extraído de `verificacao.py`).
+- `src/mercado/vault/avaliacao.py`: materializa o Vault em D (último pregão até hoje) numa pasta própria da execução; respondedor com `--restricted`, cwd na cópia, Read/Glob/Grep e guarda de escrita da cópia; juiz sem tools em cwd vazio; resultados por área com lacunas (`avaliacao/resultados/<D>.{json,md}`), amostra cega de 10% (`avaliacao/amostra-<D>.md`) e calibração usuário × juiz.
+- CLI: `mercado vault avaliar [--amostra 0.1] [--area A]` e `mercado vault calibrar <amostra.md>`.
+- Etapa 7 (review) pulada por instrução do orquestrador.
+
+## Arquivos Modificados
+- Novos: avaliacao/perguntas.yaml, prompts/vault/{respondedor,juiz}.md, schemas/vault/{resposta,julgamento}.json, src/mercado/vault/{avaliacao,banco,esquema_json}.py, tests/fakes/vault_avaliacao.py, tests/unit/vault/test_vault_{avaliacao,banco}.py, tests/integracao/vault/test_vault_avaliacao_e2e.py, tests/llm/test_llm_vault_avaliacao.py, tasks/prd-memoria-vault/{6_task_verification.md,memory/task_6.md,logs/task_6_output.log}
+- Modificados: src/mercado/{cli,config}.py, src/mercado/llm/claude.py, src/mercado/vault/{__init__,lote,materializar,verificacao}.py, tasks/prd-memoria-vault/{techspec.md,tasks.md,6_task.md,memory/MEMORY.md}, tasks/PENDENCIAS.md
+
+## Testes Executados
+- Baseline: 1435 passed, 14 deselected.
+- Final: `uv run pytest -q` → 1491 passed, 17 deselected (exit 0).
+- `uv run pytest -m llm tests/llm/test_llm_vault_avaliacao.py` → 3 passed (3 chamadas reais, sonnet; log em data/logs/task6_memoria_vault_llm.out).
+- ruff check/format e mypy strict (src + testes novos) sem problemas.
+
+## Erros Encontrados
+- mypy: índice `str` num `Counter[Literal]` → `Counter[str]` explícito.
+- Teste contava o `## <id>` das instruções da amostra → contar "\n## ".

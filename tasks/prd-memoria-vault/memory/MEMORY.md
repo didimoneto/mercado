@@ -8,6 +8,9 @@ Manter apenas contexto duravel e cross-task. Nao duplicar fatos obvios do reposi
 - Tarefa 3.0 concluída: `mercado.vault.temporal` (`visivel_em`, `PoliticaLicoes`, `licoes_ocultas`), `mercado.vault.materializar` (`materializar`, `VazamentoNaCopia`, `CacheInvalido`, `ARQUIVO_ORIGEM`) e `mercado vault materializar --em D`.
 - Tarefa 5.0 concluída: `mercado.vault.lote` (`rodar_lote`, `retomar_lote`, `aprovar`, `analisar`), `mercado.vault.guarda` (git + fotografia), `mercado.vault.incorporar` (`planejar`/`simular`/`aplicar`, `definir_campo`), CLI `vault lote [--retomar]` e `vault aprovar`, prompts `prompts/vault/` (rascunho v001) e `schemas/vault/verificacao.json`.
 - Tarefa 4.0 concluída: `mercado.llm.claude` (`ExecutorClaude`, `RespostaClaude`, `montar_comando`, `interpretar_saida`), Claude falso `tests/fakes/claude_fake.py` e fixture `claude_falso` em `tests/conftest.py`.
+- Tarefa 6.0 concluída (código): `mercado.vault.banco` (Banco de perguntas), `mercado.vault.avaliacao` (`avaliar`, `calibrar`), CLI `vault avaliar`/`vault calibrar`, prompts `respondedor`/`juiz` (rascunho v001) e schemas gerados. `avaliacao/perguntas.yaml` = 72 perguntas em rascunho, **nenhuma aprovada** (decisão do usuário).
+
+- Avaliação: acerto = coberta (nota citada existente e relevante) e correta; "não encontrado no Vault" não vai ao juiz. Cópia própria em `runs/avaliacao/<D>/vault/` (não o cache `runs/vault/`). Schemas de agentes são gerados de modelos pydantic por `vault.esquema_json.schema_de` (padrão para novos agentes, ex.: PRD 4).
 
 ## Decisoes Compartilhadas
 - `Nota.meta` é bruto; validar com `schema.validar_nota` (`FrontmatterInvalido`). Erros de leitura em `Nota.erro`. `listar_notas` mostra duplicados; `carregar_vault` levanta `NomeDuplicado`.

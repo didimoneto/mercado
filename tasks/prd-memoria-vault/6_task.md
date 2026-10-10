@@ -1,5 +1,5 @@
 ---
-status: pending
+status: completed
 title: "Tarefa 6.0: Avaliação pelo Banco de perguntas de referência"
 type: agent
 complexity: medium
@@ -29,13 +29,13 @@ Criar o Banco de perguntas de referência (≥ 60 perguntas aprovadas pelo usuá
 
 ## Subtarefas
 
-- [ ] 6.1 Formato do banco e validação (regex, aprovação), com testes
-- [ ] 6.2 Prompts e schemas do respondedor e do juiz
-- [ ] 6.3 Avaliação com o Claude falso: resultados por área, lacunas, amostra, com testes
-- [ ] 6.4 Calibração com testes
-- [ ] 6.5 Rascunho das perguntas por área e aprovação pelo usuário (≥ 60)
-- [ ] 6.6 Teste `-m llm`: respondedor numa cópia materializada não cita um Caso oculto
-- [ ] 6.7 Rodar todos os testes
+- [x] 6.1 Formato do banco e validação (regex, aprovação), com testes
+- [x] 6.2 Prompts e schemas do respondedor e do juiz
+- [x] 6.3 Avaliação com o Claude falso: resultados por área, lacunas, amostra, com testes
+- [x] 6.4 Calibração com testes
+- [ ] 6.5 Rascunho das perguntas por área e aprovação pelo usuário (≥ 60) — rascunho de 72 pronto; aprovação pendente do usuário (PENDENCIAS)
+- [x] 6.6 Teste `-m llm`: respondedor numa cópia materializada não cita um Caso oculto
+- [x] 6.7 Rodar todos os testes
 
 ## Detalhes de Implementação
 
@@ -49,11 +49,11 @@ Ver techspec: "Modelos de Dados" (banco de perguntas), "Interfaces de Linha de C
 
 ## Testes da Tarefa
 
-- [ ] Testes de unidade: validação do banco, agregação dos resultados, calibração
-- [ ] Testes de integração: avaliação ponta a ponta com o Claude falso; `-m llm` com Caso oculto
+- [x] Testes de unidade: validação do banco, agregação dos resultados, calibração
+- [x] Testes de integração: avaliação ponta a ponta com o Claude falso; `-m llm` com Caso oculto
 
 <critical>SEMPRE CRIE E EXECUTE OS TESTES DA TAREFA ANTES DE CONSIDERÁ-LA FINALIZADA</critical>
 
 ## Arquivos relevantes
 - `avaliacao/perguntas.yaml`, `src/mercado/vault/avaliacao.py`, `prompts/vault/{respondedor,juiz}.md`, `schemas/vault/{resposta,julgamento}.json`
-- `tests/unit/vault/test_avaliacao.py`
+- `src/mercado/vault/{banco,esquema_json}.py`, `tests/unit/vault/test_vault_{avaliacao,banco}.py`, `tests/integracao/vault/test_vault_avaliacao_e2e.py`, `tests/llm/test_llm_vault_avaliacao.py`

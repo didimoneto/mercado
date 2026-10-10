@@ -1,0 +1,28 @@
+{
+  "title": "Resposta do respondedor",
+  "additionalProperties": false,
+  "description": "Resposta a uma pergunta do Banco de perguntas consultando só as notas do Vault no diretório atual (prompts/vault/respondedor.md).",
+  "properties": {
+    "resposta": {
+      "description": "A resposta, em português, só com o que as notas dizem; \"não encontrado no Vault\" se elas não trazem.",
+      "type": "string"
+    },
+    "encontrado": {
+      "description": "true se as notas do Vault trazem a resposta; false se não trazem.",
+      "type": "boolean"
+    },
+    "notas_usadas": {
+      "description": "Nome (arquivo sem .md) de cada nota usada na resposta; vazio se nada foi encontrado.",
+      "items": {
+        "type": "string"
+      },
+      "type": "array"
+    }
+  },
+  "required": [
+    "resposta",
+    "encontrado",
+    "notas_usadas"
+  ],
+  "type": "object"
+}

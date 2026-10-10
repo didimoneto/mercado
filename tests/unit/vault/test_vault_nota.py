@@ -6,6 +6,7 @@ import pytest
 from mercado.vault.nota import (
     Link,
     NomeDuplicado,
+    alvo_de_referencia,
     carregar_vault,
     extrair_links,
     ler_nota,
@@ -145,6 +146,25 @@ def test_mascarar_codigo_preserva_posicoes() -> None:
 
 def test_colchetes_incompletos_nao_viram_link() -> None:
     assert extrair_links("[[sem fim e [link](https://x.com) e [[ ]]") == []
+
+
+@pytest.mark.parametrize(
+    ("referencia", "nome"),
+    [
+        ("opcao", "opcao"),
+        (" derivativos/opcao.md ", "opcao"),
+        ("[[opcao]]", "opcao"),
+        ("[[derivativos/opcao.md#Gregas|Opção]]", "opcao"),
+        ("![[opcao]]", "opcao"),
+        ("[[opcao\\|alias]]", "opcao"),
+        ("[[ ]]", ""),
+        ("[[#seção]]", ""),
+        ("  ", ""),
+        ("[[a]] e [[b]]", "[[a]] e [[b]]"),  # não é um wikilink inteiro: fica como texto
+    ],
+)
+def test_alvo_de_referencia(referencia: str, nome: str) -> None:
+    assert alvo_de_referencia(referencia) == nome
 
 
 # --- leitura de nota -------------------------------------------------------------------------------

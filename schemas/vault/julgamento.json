@@ -1,0 +1,30 @@
+{
+  "title": "Julgamento do juiz",
+  "additionalProperties": false,
+  "description": "Comparação da resposta do respondedor com a resposta esperada do Banco de perguntas (prompts/vault/juiz.md).",
+  "properties": {
+    "correta": {
+      "description": "true se a resposta diz o essencial da resposta esperada sem afirmação errada relevante.",
+      "type": "boolean"
+    },
+    "nota_relevante": {
+      "description": "true se ao menos uma nota citada trata do assunto e sustenta o essencial da resposta esperada.",
+      "type": "boolean"
+    },
+    "justificativa": {
+      "description": "Uma ou duas frases: o que bate, o que falta ou o que está errado.",
+      "type": "string"
+    },
+    "lacuna": {
+      "description": "Tópico de nota que falta no Vault para responder bem (sugestão para um próximo Lote); vazio se nada falta.",
+      "type": "string"
+    }
+  },
+  "required": [
+    "correta",
+    "nota_relevante",
+    "justificativa",
+    "lacuna"
+  ],
+  "type": "object"
+}

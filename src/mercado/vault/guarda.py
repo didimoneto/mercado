@@ -15,13 +15,16 @@ injeção poderia plantar código que o Obsidian executa) e os outros Lotes em r
 git). Só `.obsidian/workspace*` (estado de janelas que o Obsidian regrava sozinho enquanto está aberto) fica de
 fora. Fora do Vault, arquivos ignorados pelo git (`data/`, `runs/`) não são conferidos: sob `--restricted`, o
 agente não alcança pastas fora do cwd e das pastas de `--add-dir`.
+
+O núcleo sem git (`fotografar_pasta`/`reverter_pasta`) também guarda a cópia do Vault que o respondedor da
+avaliação lê (`mercado.vault.avaliacao`).
 """
 
 from __future__ import annotations
 
 import os
 import subprocess
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -119,70 +122,47 @@ def exigir_arvore_limpa(vault: Path) -> Path:
 
 
 @dataclass(frozen=True)
-class Fotografia:
-    """Estado do Vault (fora do staging do Lote) e do `git status` antes de uma chamada de agente."""
+class FotoPasta:
+    """Conteúdo de uma pasta num instante: arquivos (bytes; links simbólicos como `b"->alvo"`) e subpastas, por
+    caminho relativo à raiz, sem o que `excluir` descarta (o mesmo filtro vale ao reverter)."""
 
-    repo: Path
-    vault: Path
-    staging: Path
+    raiz: Path
     arquivos: dict[str, bytes]
-    """Conteúdo de cada arquivo do Vault fora do staging, por caminho relativo ao Vault (links: `b"->alvo"`)."""
     pastas: frozenset[str]
-    status: frozenset[EntradaStatus]
+    excluir: Callable[[str], bool]
 
 
-def _ignorado(relativo: str) -> bool:
-    partes = relativo.split("/")
-    return len(partes) == 2 and partes[0] == _OBSIDIAN and partes[1].startswith("workspace")
+def _nada(_relativo: str) -> bool:
+    return False
 
 
-def _ler_vault(vault: Path, staging: Path) -> tuple[dict[str, bytes], frozenset[str]]:
+def fotografar_pasta(raiz: Path, excluir: Callable[[str], bool] = _nada) -> FotoPasta:
+    """Fotografa `raiz` (sem seguir links). `excluir(relativo)` descarta um arquivo ou uma pasta inteira."""
+    raiz = raiz.resolve()
     arquivos: dict[str, bytes] = {}
     pastas: set[str] = set()
-    for atual, subpastas, nomes in os.walk(vault):
+    for atual, subpastas, nomes in os.walk(raiz):
         base = Path(atual)
-        if base == staging:
-            subpastas[:] = []
-            continue
         for sub in list(subpastas):
             caminho = base / sub
-            if caminho == staging:
-                continue
-            if caminho.is_symlink():  # os.walk não segue links de pasta: registrar como arquivo
+            relativo = caminho.relative_to(raiz).as_posix()
+            if excluir(relativo):
+                subpastas.remove(sub)
+            elif caminho.is_symlink():  # os.walk não segue links de pasta: registrar como arquivo
                 subpastas.remove(sub)
                 nomes.append(sub)
             else:
-                pastas.add(caminho.relative_to(vault).as_posix())
+                pastas.add(relativo)
         for nome in nomes:
             caminho = base / nome
-            relativo = caminho.relative_to(vault).as_posix()
-            if _ignorado(relativo):
+            relativo = caminho.relative_to(raiz).as_posix()
+            if excluir(relativo):
                 continue
             if caminho.is_symlink():
                 arquivos[relativo] = b"->" + os.fsencode(os.readlink(caminho))
             elif caminho.is_file():
                 arquivos[relativo] = caminho.read_bytes()
-    return arquivos, frozenset(pastas)
-
-
-def fotografar(vault: Path, staging: Path) -> Fotografia:
-    """Fotografa o Vault (fora de `staging`) e o `git status` do repositório antes de rodar um agente."""
-    vault, staging = vault.resolve(), staging.resolve()
-    repo = raiz_do_repositorio(vault)
-    arquivos, pastas = _ler_vault(vault, staging)
-    return Fotografia(repo, vault, staging, arquivos, pastas, frozenset(status(repo)))
-
-
-def _restaurar(caminho: Path, conteudo: bytes) -> None:
-    if caminho.is_symlink() or caminho.is_file():
-        caminho.unlink()
-    elif caminho.is_dir():
-        _apagar_pasta(caminho)
-    caminho.parent.mkdir(parents=True, exist_ok=True)
-    if conteudo.startswith(b"->"):
-        os.symlink(os.fsdecode(conteudo[2:]), caminho)
-    else:
-        caminho.write_bytes(conteudo)
+    return FotoPasta(raiz, arquivos, frozenset(pastas), excluir)
 
 
 def _apagar_pasta(pasta: Path) -> None:
@@ -195,25 +175,72 @@ def _apagar_pasta(pasta: Path) -> None:
     pasta.rmdir()
 
 
-def _reverter_vault(foto: Fotografia) -> list[str]:
-    depois, pastas_depois = _ler_vault(foto.vault, foto.staging)
-    alteradas: list[str] = []
-    for relativo in sorted(set(foto.arquivos) | set(depois)):
-        antes = foto.arquivos.get(relativo)
-        if antes == depois.get(relativo):
-            continue
-        alteradas.append(relativo)
-        caminho = foto.vault / relativo
-        if antes is None:
-            caminho.unlink()
-        else:
-            _restaurar(caminho, antes)
-    for relativo in sorted(pastas_depois - foto.pastas, key=lambda p: p.count("/"), reverse=True):
-        pasta = foto.vault / relativo
-        if pasta.is_dir() and not pasta.is_symlink():
-            alteradas.append(relativo + "/")
-            _apagar_pasta(pasta)
-    return alteradas
+def _remover(caminho: Path) -> None:
+    """Apaga o arquivo, link ou pasta em `caminho` (nada se não existe)."""
+    if caminho.is_symlink() or caminho.is_file():
+        caminho.unlink()
+    elif caminho.is_dir():
+        _apagar_pasta(caminho)
+
+
+def _restaurar(caminho: Path, conteudo: bytes) -> None:
+    _remover(caminho)
+    caminho.parent.mkdir(parents=True, exist_ok=True)
+    if conteudo.startswith(b"->"):
+        os.symlink(os.fsdecode(conteudo[2:]), caminho)
+    else:
+        caminho.write_bytes(conteudo)
+
+
+def reverter_pasta(foto: FotoPasta) -> list[str]:
+    """Desfaz tudo o que mudou na pasta desde `foto` e devolve os caminhos alterados (pastas com `/` no fim).
+
+    Ordem: apaga os arquivos novos, depois as pastas novas (as mais fundas primeiro), restaura byte a byte os
+    arquivos alterados ou apagados (links voltam como links) e recria as pastas apagadas. Assim um arquivo trocado
+    por uma pasta (ou o contrário) volta ao que era."""
+    depois = fotografar_pasta(foto.raiz, foto.excluir)
+    arquivos = sorted(
+        r for r in foto.arquivos.keys() | depois.arquivos.keys() if foto.arquivos.get(r) != depois.arquivos.get(r)
+    )
+    novas = sorted(depois.pastas - foto.pastas, key=lambda r: r.count("/"), reverse=True)
+    apagadas = sorted(foto.pastas - depois.pastas)
+    for relativo in arquivos:
+        if relativo not in foto.arquivos:
+            _remover(foto.raiz / relativo)
+    for relativo in novas:
+        _remover(foto.raiz / relativo)
+    for relativo in arquivos:
+        if relativo in foto.arquivos:
+            _restaurar(foto.raiz / relativo, foto.arquivos[relativo])
+    for relativo in apagadas:
+        (foto.raiz / relativo).mkdir(parents=True, exist_ok=True)
+    return arquivos + [f"{r}/" for r in sorted(novas + apagadas)]
+
+
+@dataclass(frozen=True)
+class Fotografia:
+    """Estado do Vault (fora do staging do Lote) e do `git status` antes de uma chamada de agente."""
+
+    repo: Path
+    vault: FotoPasta
+    status: frozenset[EntradaStatus]
+
+
+def _ignorado(relativo: str) -> bool:
+    partes = relativo.split("/")
+    return len(partes) == 2 and partes[0] == _OBSIDIAN and partes[1].startswith("workspace")
+
+
+def fotografar(vault: Path, staging: Path) -> Fotografia:
+    """Fotografa o Vault (fora de `staging`) e o `git status` do repositório antes de rodar um agente."""
+    vault = vault.resolve()
+    repo = raiz_do_repositorio(vault)
+    no_staging = staging.resolve().relative_to(vault).as_posix()
+
+    def excluir(relativo: str) -> bool:
+        return _dentro(relativo, no_staging) or _ignorado(relativo)
+
+    return Fotografia(repo, fotografar_pasta(vault, excluir), frozenset(status(repo)))
 
 
 def _no_head(repo: Path, caminho: str) -> bool:
@@ -225,7 +252,7 @@ def _no_head(repo: Path, caminho: str) -> bool:
 
 
 def _reverter_fora_do_vault(foto: Fotografia) -> list[str]:
-    vault = _relativo(foto.repo, foto.vault)
+    vault = _relativo(foto.repo, foto.vault.raiz)
     novas = [e for e in status(foto.repo) if e not in foto.status and not _dentro(e.caminho, vault)]
     for entrada in novas:
         caminho = foto.repo / entrada.caminho
@@ -244,8 +271,8 @@ def _reverter_fora_do_vault(foto: Fotografia) -> list[str]:
 
 def conferir_e_reverter(foto: Fotografia) -> None:
     """Desfaz toda escrita fora do staging desde `foto` e levanta `GuardaViolada` com a lista do que foi desfeito."""
-    prefixo = _relativo(foto.repo, foto.vault)
-    alteradas = [f"{prefixo}/{r}" for r in _reverter_vault(foto)]
+    prefixo = _relativo(foto.repo, foto.vault.raiz)
+    alteradas = [f"{prefixo}/{r}" for r in reverter_pasta(foto.vault)]
     alteradas += _reverter_fora_do_vault(foto)
     if alteradas:
         raise GuardaViolada(alteradas)

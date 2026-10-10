@@ -37,6 +37,7 @@ from typing import Any, Literal
 
 from pydantic import ValidationError
 
+from mercado.arquivos import sha256_arquivo
 from mercado.config import PROMPTS_VAULT
 from mercado.llm.claude import TIMEOUT_PADRAO_S, ExecutorClaude, RespostaClaude
 from mercado.problemas import linha_de_problema
@@ -56,7 +57,6 @@ from mercado.vault.estado_lote import (
     ler_estado,
     notas_do_lote,
     pasta_do_lote,
-    sha,
 )
 from mercado.vault.incorporar import definir_campo
 from mercado.vault.nota import ARQUIVO_NOTAS_DO_CURADOR, ARQUIVO_RELATORIO
@@ -147,16 +147,6 @@ def _prompt_verificador(estado: Estado, nomes: Sequence[str], rodada: Rodada) ->
 # --- etapas ----------------------------------------------------------------------------------------------------
 
 
-def _negadas(resposta: RespostaClaude) -> tuple[str, ...]:
-    saida = []
-    for negada in resposta.permissoes_negadas:
-        bruto = negada.get("tool_input")
-        entrada: dict[str, Any] = bruto if isinstance(bruto, dict) else {}
-        alvo = entrada.get("file_path") or entrada.get("path") or entrada.get("url") or ""
-        saida.append(f"{negada.get('tool_name', '?')}: {alvo}" if alvo else str(negada.get("tool_name", "?")))
-    return tuple(saida)
-
-
 class _Execucao:
     """Roda as etapas de um Lote, gravando `estado.json` (e as cópias da verificação) depois de cada uma."""
 
@@ -202,7 +192,7 @@ class _Execucao:
 
     def curador(self) -> bool:
         resposta = self._agente(CURADOR, _prompt_curador(self.raiz, self.estado, self.staging))
-        negadas = _negadas(resposta)
+        negadas = resposta.resumo_das_negadas()
         if not resposta.ok:
             self._marcar("curador", "falhou", erro=resposta.erro, permissoes_negadas=negadas)
             return False
@@ -214,7 +204,7 @@ class _Execucao:
 
     def _verificar(self, etapa: Etapa, rodada: Rodada, nomes: Sequence[str]) -> bool:
         resposta = self._agente(VERIFICADOR, _prompt_verificador(self.estado, nomes, rodada))
-        negadas = _negadas(resposta)
+        negadas = resposta.resumo_das_negadas()
         if not resposta.ok or resposta.json is None:
             self._marcar(etapa, "falhou", erro=resposta.erro or "verificador sem JSON", permissoes_negadas=negadas)
             return False
@@ -227,7 +217,7 @@ class _Execucao:
         caminhos = {n.nome: n.caminho for n in notas_do_lote(self.raiz, self.staging)}
         for nome in verificacao.por_nome():
             if nome in caminhos and nome in nomes:
-                self.estado.verificadas[nome] = sha(caminhos[nome])
+                self.estado.verificadas[nome] = sha256_arquivo(caminhos[nome])
         self._marcar(etapa, "ok", permissoes_negadas=negadas)
         return True
 
@@ -244,7 +234,7 @@ class _Execucao:
             self._marcar("correcao", "pulada")
             return True
         resposta = self._agente(CURADOR, _prompt_correcao(self.estado, analise))
-        negadas = _negadas(resposta)
+        negadas = resposta.resumo_das_negadas()
         if not resposta.ok:
             self._marcar("correcao", "falhou", erro=resposta.erro, permissoes_negadas=negadas)
             return False
@@ -262,7 +252,7 @@ class _Execucao:
         nomes = [
             n.nome
             for n in notas_do_lote(self.raiz, self.staging)
-            if n.nome in pendentes or self.estado.verificadas.get(n.nome) != sha(n.caminho)
+            if n.nome in pendentes or self.estado.verificadas.get(n.nome) != sha256_arquivo(n.caminho)
         ]
         if not nomes:
             self._marcar("reverificacao", "pulada")
@@ -277,12 +267,12 @@ class _Execucao:
             texto = sit.caminho.read_text(encoding="utf-8")
             novo = definir_campo(texto, "status", "rascunho" if sit.pendente else "verificada")
             if novo != texto:
-                antes = sha(sit.caminho)
+                antes = sha256_arquivo(sit.caminho)
                 sit.caminho.write_text(novo, encoding="utf-8")
                 # Só a mudança do `status` não invalida a verificação; um hash que já não batia (nota alterada
                 # depois da verificação) continua sem bater, para a pendência não sumir num `analisar` seguinte.
                 if self.estado.verificadas.get(sit.nome) == antes:
-                    self.estado.verificadas[sit.nome] = sha(sit.caminho)
+                    self.estado.verificadas[sit.nome] = sha256_arquivo(sit.caminho)
         # Grava os hashes novos já: se o relatório falhar, `--retomar` não acusa as notas como alteradas.
         gravar_estado(self.staging, self.estado)
         # O relatório sai (já dizendo "concluído") antes de o Lote ser gravado como concluído: se a escrita

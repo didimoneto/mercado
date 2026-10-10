@@ -15,7 +15,9 @@ from mercado.vault.guarda import (
     conferir_e_reverter,
     exigir_arvore_limpa,
     fotografar,
+    fotografar_pasta,
     raiz_do_repositorio,
+    reverter_pasta,
     status,
 )
 
@@ -145,6 +147,80 @@ def test_fora_do_vault_acrescentado_ao_indice_e_retirado(repo: Path) -> None:
         conferir_e_reverter(foto)
     assert not (repo / "src/novo.py").exists()
     assert status(repo) == []
+
+
+# --- fotografar_pasta / reverter_pasta (núcleo da guarda, também usado na cópia da avaliação) -------------------
+
+
+@pytest.fixture
+def pasta(tmp_path: Path) -> Path:
+    raiz = tmp_path / "copia"
+    escrever(raiz, "a.md", "# A\n")
+    escrever(raiz, "sub/b.md", "# B\n")
+    escrever(raiz, "vazia/.gitkeep", "")
+    os.symlink("a.md", raiz / "atalho.md")
+    os.symlink("sub", raiz / "atalho-pasta")
+    return raiz
+
+
+def test_pasta_intacta_nao_tem_alteracoes(pasta: Path) -> None:
+    assert reverter_pasta(fotografar_pasta(pasta)) == []
+
+
+def test_link_simbolico_volta_como_link(pasta: Path) -> None:
+    foto = fotografar_pasta(pasta)
+    (pasta / "atalho.md").unlink()
+    (pasta / "atalho.md").write_text("trocado por arquivo\n", encoding="utf-8")
+    (pasta / "atalho-pasta").unlink()
+    os.symlink("/etc", pasta / "atalho-pasta")
+    os.symlink("/etc/passwd", pasta / "novo-link.md")
+    assert reverter_pasta(foto) == ["atalho-pasta", "atalho.md", "novo-link.md"]
+    assert (pasta / "atalho.md").is_symlink() and os.readlink(pasta / "atalho.md") == "a.md"
+    assert os.readlink(pasta / "atalho-pasta") == "sub"
+    assert not (pasta / "novo-link.md").is_symlink() and not (pasta / "novo-link.md").exists()
+    assert reverter_pasta(foto) == []
+
+
+def test_arquivo_trocado_por_pasta_volta_a_ser_arquivo(pasta: Path) -> None:
+    foto = fotografar_pasta(pasta)
+    (pasta / "a.md").unlink()
+    escrever(pasta, "a.md/dentro.txt", "plantado\n")
+    escrever(pasta, "a.md/mais/fundo.txt", "plantado\n")
+    assert reverter_pasta(foto) == ["a.md", "a.md/dentro.txt", "a.md/mais/fundo.txt", "a.md/", "a.md/mais/"]
+    assert (pasta / "a.md").read_text(encoding="utf-8") == "# A\n"
+    assert reverter_pasta(foto) == []
+
+
+def test_pasta_trocada_por_arquivo_volta_a_ser_pasta(pasta: Path) -> None:
+    foto = fotografar_pasta(pasta)
+    (pasta / "sub/b.md").unlink()
+    (pasta / "sub").rmdir()
+    (pasta / "sub").write_text("agora sou arquivo\n", encoding="utf-8")
+    (pasta / "vazia/.gitkeep").unlink()
+    (pasta / "vazia").rmdir()
+    assert reverter_pasta(foto) == ["sub", "sub/b.md", "vazia/.gitkeep", "sub/", "vazia/"]
+    assert (pasta / "sub/b.md").read_text(encoding="utf-8") == "# B\n"
+    assert (pasta / "vazia").is_dir()
+    assert reverter_pasta(foto) == []
+
+
+def test_pasta_nova_aninhada_e_apagada(pasta: Path) -> None:
+    foto = fotografar_pasta(pasta)
+    escrever(pasta, "n/m/c.md", "plantado\n")
+    (pasta / "n/m/vazia").mkdir()
+    os.symlink("/etc", pasta / "n/m/link")
+    assert reverter_pasta(foto) == ["n/m/c.md", "n/m/link", "n/", "n/m/", "n/m/vazia/"]
+    assert not (pasta / "n").exists()
+    assert reverter_pasta(foto) == []
+
+
+def test_excluir_vale_ao_fotografar_e_ao_reverter(pasta: Path) -> None:
+    foto = fotografar_pasta(pasta, excluir=lambda r: r == "sub" or r.endswith(".tmp"))
+    assert "sub" not in foto.pastas and "sub/b.md" not in foto.arquivos
+    escrever(pasta, "sub/novo.md", "fora da guarda\n")
+    escrever(pasta, "x.tmp", "ignorado\n")
+    assert reverter_pasta(foto) == []
+    assert (pasta / "sub/novo.md").exists() and (pasta / "x.tmp").exists()
 
 
 def test_commitar_so_os_caminhos_pedidos(repo: Path) -> None:
