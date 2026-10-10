@@ -8,11 +8,18 @@
   então o token é europeu quando termina em "E" **e** difere das 4 letras do ticker. Conferido contra
   o `OptnStyle` do InstrumentsConsolidated da B3 em 2026-10-08: 15.207 de 15.207 séries.
 - Dias úteis até o vencimento: pregões depois de D até o vencimento (DATVEN), pelo calendário.
+- Tempo em anos na base 252 (`anos_uteis`) e taxa livre de risco = CDI do dia anualizado, contínua na
+  mesma base (`taxa_do_cdi`): descontar `du` dias úteis por `exp(-r * du/252)` é compor o CDI diário.
+- Proventos em dinheiro que entram na precificação de uma série em D: data-ex depois de D e até o
+  vencimento (`dividendo_ate_vencimento`); com data-ex em D o fechamento do objeto já é "ex".
+- Moneyness = strike / spot (`moneyness`): abaixo de 1 a call está dentro do dinheiro.
 """
 
 from __future__ import annotations
 
+import math
 from datetime import date
+from decimal import Decimal
 from typing import Literal
 
 import polars as pl
@@ -54,3 +61,33 @@ def dias_uteis_ate_vencimento(d: date, vencimento: date, cal: Calendario) -> int
     if vencimento < d:
         raise ValueError(f"opção vencida em {vencimento}, antes de {d}")
     return cal.dias_uteis(d, vencimento)
+
+
+DIAS_UTEIS_ANO = 252
+
+
+def anos_uteis(du: int) -> float:
+    """Tempo em anos na base 252 (`du` dias úteis até o vencimento)."""
+    if du < 0:
+        raise ValueError(f"dias úteis negativos: {du}")
+    return du / DIAS_UTEIS_ANO
+
+
+def taxa_do_cdi(cdi_ao_dia: Decimal) -> float:
+    """CDI do dia (SGS 12, % ao dia) como taxa contínua ao ano na base 252: `252 * ln(1 + cdi/100)`."""
+    fator = 1 + float(cdi_ao_dia) / 100
+    if fator <= 0:
+        raise ValueError(f"CDI inválido: {cdi_ao_dia}% ao dia")
+    return DIAS_UTEIS_ANO * math.log(fator)
+
+
+def dividendo_ate_vencimento(d: date, data_ex: date, vencimento: date) -> bool:
+    """O provento com essa data-ex entra na precificação em D de uma série com esse vencimento."""
+    return d < data_ex <= vencimento
+
+
+def moneyness(strike: Decimal, spot: Decimal) -> float:
+    """Strike / spot (fechamento bruto do objeto)."""
+    if spot <= 0:
+        raise ValueError(f"spot precisa ser positivo, veio {spot}")
+    return float(strike / spot)

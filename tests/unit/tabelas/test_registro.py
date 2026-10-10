@@ -66,6 +66,8 @@ def test_registro_tem_as_tabelas_com_chave_e_particao() -> None:
         ),
         "capital": (("cnpj", "tipo", "dt_refer", "versao"), "dt_refer", True),
         "eventos": (("num_protocolo",), "data_entrega", False),
+        "universo": (("mes", "ticker"), "mes", False),
+        "opcoes_gregas": (("data", "ticker"), "data", False),
     }
     assert REGISTRO["empresas"].versionamento == Versionamento("id_documento", documento=("cnpj",))
     for nome in ("demonstracoes", "capital"):

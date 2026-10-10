@@ -12,15 +12,22 @@ colunas comuns sem nulos e `liberado_em >= publicado_em`.
 from __future__ import annotations
 
 import re
-from collections.abc import Sequence
-from typing import Any, overload
+from collections.abc import Iterable, Sequence
+from typing import Any, Literal, get_args, overload
 
 import polars as pl
 
 from mercado.regras.lote import TIPO_PRECO
 
 QUALIDADES = ("original", "revisado", "aproximado")  # da melhor para a pior (o "pior" de vários insumos)
-TIPO_QUALIDADE = pl.Enum(QUALIDADES)
+TIPO_QUALIDADE = pl.Enum(QUALIDADES)  # ordenado como `QUALIDADES`: `.max()` de uma coluna nele é a pior
+
+
+def pior_qualidade(qualidades: Iterable[str]) -> str:
+    """A pior de várias qualidades (`QUALIDADES`): a de um dado calculado a partir de vários insumos. Em polars, a
+    mesma regra é o `max` de colunas `TIPO_QUALIDADE`."""
+    return max(qualidades, key=QUALIDADES.index)
+
 
 # De onde veio a linha: acrescentadas por `quadro` a partir do bruto (o resto vem da própria fonte).
 COLUNAS_DE_ORIGEM = pl.Schema({"fonte": pl.String(), "carga_id": pl.String()})
@@ -348,6 +355,90 @@ INDICADORES = pl.Schema(
         "publicado_em": pl.Date(),  # o mais recente entre os insumos
         "liberado_em": pl.Date(),  # o mais recente entre os insumos (sempre <= D)
         "qualidade": TIPO_QUALIDADE,  # a pior entre os insumos: demonstrações, capital e FCA (`QUALIDADES`)
+    }
+)
+
+
+# --- Derivados materializados (Tarefa 7.0): Universo mensal e gregas das opções ---------------------------
+
+# Universo do mês (RF-22 a RF-24; `mercado.derivados.universo`): uma linha por ativo que entra, como ação/ETF
+# entre os mais líquidos, como ativo-objeto das opções mais líquidas, ou as duas coisas (PETR4). Calculado no
+# 1º pregão do mês só com os pregões anteriores a ele; liberado nesse pregão.
+UNIVERSO = _com_colunas_comuns(
+    {
+        "mes": pl.Date(),  # 1º dia do mês do Universo
+        "ticker": pl.String(),
+        "isin": pl.String(),  # do último pregão da janela em que o ticker negociou
+        "classe": pl.String(),  # `regras.classes.Classe` (acao ou etf) no último pregão negociado da janela
+        "acoes_etfs": pl.Boolean(),  # entre as ações/ETFs de maior volume médio (`universo.acoes_etfs`)
+        "objeto_opcoes": pl.Boolean(),  # entre os ativos-objeto de maior volume médio em opções
+        "posicao": pl.Int32(),  # posição entre as ações/ETFs elegíveis pelo volume médio (nula se inelegível)
+        "vol_medio": TIPO_VOLUME,  # volume financeiro médio do lote padrão nos pregões da janela (sem negócio = 0)
+        "presenca": pl.Float64(),  # fração dos pregões da janela com negócio no lote padrão
+        "posicao_opcoes": pl.Int32(),  # posição entre os objetos elegíveis pelo volume médio em opções (ou nula)
+        "vol_medio_opcoes": TIPO_VOLUME,  # volume financeiro médio das opções sobre o ativo na janela (ou nulo)
+        "presenca_opcoes": pl.Float64(),  # fração dos pregões da janela com negócio nas opções sobre o ativo
+    }
+)
+
+# Situação do cálculo de cada série em `opcoes_gregas` (só `calculada` tem vol implícita e gregas):
+# - calculada;
+# - iliquida: menos negócios no pregão que `gregas.negocios_minimos`;
+# - sem_solucao: o preço não tem vol implícita (abaixo do valor intrínseco ou acima do máximo do modelo);
+# - no_vencimento: pregão do vencimento (0 dias úteis até ele);
+# - sem_calendario: vencimento num ano sem feriados cadastrados (dias úteis desconhecidos);
+# - sem_objeto: o ativo-objeto não negociou no lote padrão no pregão;
+# - sem_taxa: nenhum CDI divulgado até o pregão, ou o último tem mais de `gregas.cdi_defasagem_maxima` pregões.
+Situacao = Literal[
+    "calculada", "iliquida", "sem_solucao", "no_vencimento", "sem_calendario", "sem_objeto", "sem_taxa"
+]  # fmt: skip
+SITUACOES_GREGAS: tuple[Situacao, ...] = get_args(Situacao)
+# Modelo de precificação tentado em cada série (`mercado.derivados.precificacao`): europeia (e americana sem
+# provento) e americana com provento até o vencimento.
+Modelo = Literal["black_scholes", "quantlib_fd_dividendos"]
+MODELOS_GREGAS: tuple[Modelo, ...] = get_args(Modelo)
+
+# Vol implícita e gregas por pregão (RF-25/26; `mercado.derivados.opcoes_gregas`) das séries negociadas no pregão
+# sobre os ativos-objeto do Universo vigente. Só usa dados do próprio pregão (fechamentos brutos da opção e do
+# objeto), o último CDI divulgado até ele e os proventos em dinheiro liberados até ele com data-ex depois dele e
+# até o vencimento. Unidades: iv ao ano (base 252), theta por dia útil, vega por 1 ponto percentual de vol.
+OPCOES_GREGAS = _com_colunas_comuns(
+    {
+        "data": pl.Date(),
+        "ticker": pl.String(),
+        "objeto_ticker": pl.String(),
+        "spot": TIPO_PRECO,  # fechamento bruto do objeto no pregão (nulo em `sem_objeto`)
+        "du_venc": pl.Int32(),  # pregões depois de D até o vencimento (`regras.opcoes`; nulo em `sem_calendario`)
+        "taxa": pl.Float64(),  # CDI anualizado, contínuo na base 252 (`regras.opcoes.taxa_do_cdi`)
+        "vp_dividendos": pl.Float64(),  # valor presente dos proventos em dinheiro até o vencimento (por ação)
+        "moneyness": pl.Float64(),  # strike / spot (`regras.opcoes.moneyness`)
+        "iv": pl.Float64(),
+        "delta": pl.Float64(),
+        "gama": pl.Float64(),
+        "theta": pl.Float64(),
+        "vega": pl.Float64(),
+        "modelo": pl.Enum(MODELOS_GREGAS),  # nulo se não houve tentativa de precificação
+        "situacao": pl.Enum(SITUACOES_GREGAS),
+    }
+)
+
+
+# Colunas de `opcoes_gregas` que `BaseEm.opcoes(com_gregas=True)` acrescenta a cada linha de `opcoes`: nome na saída
+# -> coluna de `opcoes_gregas`. A `qualidade` das gregas (a pior entre a opção, o spot, o CDI e os proventos usados)
+# vira `qualidade_gregas`; a `qualidade` da saída é a da linha da opção.
+COLUNAS_GREGAS: dict[str, str] = {
+    **{c: c for c in OPCOES_GREGAS if c not in ("data", "ticker", "objeto_ticker", *COLUNAS_COMUNS)},
+    "qualidade_gregas": "qualidade",
+}
+
+# Saída de `BaseEm.opcoes(objeto, com_gregas=True)`: as colunas próprias de `opcoes`, as de `COLUNAS_GREGAS` (nulas
+# na série sem linha em `opcoes_gregas`, que não foi calculada: objeto fora do Universo do mês) e as colunas comuns
+# da opção.
+OPCOES_COM_GREGAS = pl.Schema(
+    {
+        **{c: t for c, t in OPCOES.items() if c not in COLUNAS_COMUNS},
+        **{saida: OPCOES_GREGAS[origem] for saida, origem in COLUNAS_GREGAS.items()},
+        **COLUNAS_COMUNS,
     }
 )
 

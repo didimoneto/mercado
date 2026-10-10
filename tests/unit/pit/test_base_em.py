@@ -15,7 +15,7 @@ from mercado.qualidade.estado import Estado, gravar_estado
 from mercado.tabelas.escrita import caminho_particao, escrever_tabelas
 from mercado.tabelas.registro import REGISTRO as REGISTRO_PROJETO
 from mercado.tabelas.registro import Registro, Tabela, Versionamento, montar_registro
-from mercado.tabelas.schemas import COLUNAS_COMUNS, TIPO_QUALIDADE, SchemaInvalido
+from mercado.tabelas.schemas import COLUNAS_COMUNS, OPCOES_COM_GREGAS, TIPO_QUALIDADE, SchemaInvalido
 
 SERIE = pl.Schema({"data": pl.Date(), "serie": pl.String(), "valor": pl.Decimal(20, 10), **COLUNAS_COMUNS})
 DOCS = pl.Schema(
@@ -294,24 +294,46 @@ def test_fechar_libera_a_conexao(cfg: Config) -> None:
         b.sql("SELECT 1")
 
 
-# --- métodos que dependem de tarefas seguintes ------------------------------------------------
+# --- opções com gregas ---------------------------------------------------------------------------
 
 
-@pytest.mark.parametrize(
-    ("chamada", "tarefa"),
-    [
-        (lambda b: b.opcoes("PETR4"), "7.0"),
-        (lambda b: b.universo(), "7.0"),
-    ],
-)
-def test_metodos_ainda_sem_dados_avisam_a_tarefa_em_vez_de_degradar(tmp_path: Path, chamada, tarefa: str) -> None:
-    """Nunca devolver opções sem gregas como "com gregas" nem tabela vazia no lugar de dado que não existe."""
-    cfg = carregar_config(data_dir=tmp_path)
-    with (
-        BaseEm(date(2020, 1, 2), cfg=cfg, permitir_nao_apta=True) as b,
-        pytest.raises(NotImplementedError, match=tarefa),
-    ):
-        chamada(b)
+def test_opcoes_com_gregas_junta_o_mesmo_pregao_e_deixa_nulas_as_series_nao_calculadas(tmp_path: Path) -> None:
+    from fakes import linhas_canonicas as lc
+
+    d1, d2 = date(2024, 3, 4), date(2024, 3, 5)
+    opcoes = lc.opcoes(
+        [lc.opcao(d1, "AAAAC30", "AAAA3"), lc.opcao(d2, "AAAAC30", "AAAA3"), lc.opcao(d1, "AAAAC32", "AAAA3")]
+    )
+    gregas_schema = REGISTRO_PROJETO["opcoes_gregas"].schema
+    gregas = pl.DataFrame(
+        [
+            {"data": d1, "ticker": "AAAAC30", "objeto_ticker": "AAAA3", "iv": 0.31, "situacao": "calculada",
+             "modelo": "black_scholes", "publicado_em": d1, "liberado_em": d1, "qualidade": "original",
+             "fonte": "derivados", "carga_id": "c1"},
+            {"data": d1, "ticker": "AAAAC32", "objeto_ticker": "AAAA3", "situacao": "iliquida",
+             "publicado_em": d1, "liberado_em": d1, "qualidade": "revisado", "fonte": "derivados", "carga_id": "c1"},
+        ],
+        schema=gregas_schema,
+    )  # fmt: skip
+    cfg = lc.base(tmp_path, {"opcoes": opcoes, "opcoes_gregas": gregas})
+    with BaseEm(d2, cfg=cfg) as b:
+        df = b.opcoes("AAAA3")
+        sem = b.opcoes("AAAA3", com_gregas=False)
+    comuns = len(COLUNAS_COMUNS)
+    assert df.columns[: len(sem.columns) - comuns] == sem.columns[:-comuns]
+    assert df.columns[-comuns:] == sem.columns[-comuns:]  # colunas comuns da opção no fim
+    assert df.schema == OPCOES_COM_GREGAS
+    linhas = {(r["data"], r["ticker"]): r for r in df.iter_rows(named=True)}
+    assert linhas[(d1, "AAAAC30")]["iv"] == 0.31
+    assert linhas[(d1, "AAAAC32")]["situacao"] == "iliquida" and linhas[(d1, "AAAAC32")]["iv"] is None
+    # em d2 a série negociou, mas não tem gregas: nada vem de d1
+    assert linhas[(d2, "AAAAC30")]["iv"] is None and linhas[(d2, "AAAAC30")]["situacao"] is None
+    assert df.height == sem.height == 3
+    # a qualidade das gregas (pior insumo do cálculo) vem à parte; `qualidade` continua a da opção
+    assert linhas[(d1, "AAAAC32")]["qualidade_gregas"] == "revisado"
+    assert linhas[(d1, "AAAAC32")]["qualidade"] == "original"
+    assert linhas[(d1, "AAAAC30")]["qualidade_gregas"] == "original"
+    assert linhas[(d2, "AAAAC30")]["qualidade_gregas"] is None
 
 
 # --- macro ---------------------------------------------------------------------------------------

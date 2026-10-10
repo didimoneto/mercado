@@ -41,7 +41,17 @@ from mercado.regras.classes import TPMERC_LOTE
 from mercado.regras.fundamentos import parametros_indicadores
 from mercado.tabelas.escrita import anos_gravados, caminho_particao
 from mercado.tabelas.registro import REGISTRO, SUFIXO_VERSOES, Registro, Tabela
-from mercado.tabelas.schemas import INDICADORES, SERIES_MACRO, SchemaInvalido, cnpj_sem_pontuacao, diferencas_de_schema
+from mercado.tabelas.schemas import (
+    COLUNAS_COMUNS,
+    COLUNAS_GREGAS,
+    INDICADORES,
+    OPCOES,
+    OPCOES_COM_GREGAS,
+    SERIES_MACRO,
+    SchemaInvalido,
+    cnpj_sem_pontuacao,
+    diferencas_de_schema,
+)
 
 log = logging.getLogger(__name__)
 
@@ -149,10 +159,28 @@ class BaseEm:
         return self._linhas("precos", condicoes)
 
     def opcoes(self, objeto: str, com_gregas: bool = True) -> pl.DataFrame:
-        """Séries de opções sobre `objeto` (ticker à vista) negociadas até D, ordenadas por (data, ticker)."""
-        if com_gregas:
-            raise NotImplementedError("gregas chegam na Tarefa 7.0 (dados-b3); use com_gregas=False")
-        return self._linhas("opcoes", [("objeto_ticker = ?", objeto)])
+        """Séries de opções sobre `objeto` (ticker à vista) negociadas até D, ordenadas por (data, ticker).
+
+        Com `com_gregas=True` (padrão), no schema `OPCOES_COM_GREGAS`: cada linha ganha as colunas de
+        `opcoes_gregas` do mesmo pregão (vol implícita, gregas, `situacao`...) e `qualidade_gregas` (a pior entre os
+        insumos do cálculo; `qualidade` continua a da opção). Só a situação `calculada` tem vol implícita; série sem
+        linha em `opcoes_gregas` (objeto fora do Universo do mês) fica com essas colunas nulas.
+        Uma série sem negócio num pregão não tem linha nele, e nada é copiado de outro pregão (RF-26).
+        """
+        if not com_gregas:
+            return self._linhas("opcoes", [("objeto_ticker = ?", objeto)])
+        colunas = ", ".join(
+            [
+                *(f"o.{_identificador(c)}" for c in OPCOES if c not in COLUNAS_COMUNS),
+                *(f"g.{_identificador(origem)} AS {_identificador(saida)}" for saida, origem in COLUNAS_GREGAS.items()),
+                *(f"o.{_identificador(c)}" for c in COLUNAS_COMUNS),
+            ]
+        )
+        consulta = (
+            f"SELECT {colunas} FROM opcoes o LEFT JOIN opcoes_gregas g ON g.data = o.data AND g.ticker = o.ticker "
+            "WHERE o.objeto_ticker = ? ORDER BY o.data, o.ticker"
+        )
+        return self.sql(consulta, [objeto]).cast(OPCOES_COM_GREGAS)
 
     def proventos(self, tickers: Sequence[str] | None = None) -> pl.DataFrame:
         """Proventos e eventos societários liberados até D (aprovados antes de D), na ordem da chave."""
@@ -196,7 +224,13 @@ class BaseEm:
         return self._linhas("macro", [("list_contains(?::VARCHAR[], serie)", list(series))])
 
     def universo(self) -> pl.DataFrame:
-        raise NotImplementedError("o Universo chega na Tarefa 7.0 (dados-b3)")
+        """O Universo vigente em D (RF-22/23): as linhas do mês mais recente já liberado (o do 1º pregão do mês de D, a
+        partir dele), ordenadas por ticker; vazio antes do primeiro Universo. Não confere se é o mês de D (antes do 1º
+        pregão do mês, ou num mês sem Universo gravado, vem o anterior): quem sabe que D é pregão confere (as gregas
+        avisam). Os meses anteriores ficam na relação `universo` de `sql()`."""
+        tabela = self._registro["universo"]
+        consulta = "SELECT * FROM universo WHERE mes = (SELECT max(mes) FROM universo) ORDER BY ticker"
+        return self.sql(consulta).cast(tabela.schema)
 
     # --- interno ----------------------------------------------------------------------------------
 

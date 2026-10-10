@@ -25,3 +25,15 @@ b3:
             IGCX, IGCT, IGNM, ITAG, IVBX, ISEE, ICO2, BDRX, AGFS, IFIL]
   # pageSize do GetListedCashDividends (o máximo aceito: 200 devolve totalRecords null e nenhum resultado).
   pagina_proventos: 120
+universo:
+  # Universo mensal (RF-22 a RF-24), calculado no 1º pregão de cada mês com os pregões anteriores a ele.
+  janela_pregoes: 63          # ~3 meses de pregões antes do 1º pregão do mês
+  presenca_minima: 0.90       # negociado em >= 90% dos pregões da janela
+  acoes_etfs: 40              # ações/ETFs de maior volume financeiro médio
+  objetos_opcoes: 6           # ativos-objeto de maior volume financeiro médio em opções
+gregas:
+  negocios_minimos: 10        # liquidez mínima da série no pregão para ter vol implícita
+  cdi_defasagem_maxima: 5     # pregões; CDI mais velho que isso -> séries `sem_taxa` (o normal é 1)
+  passos_tempo: 50            # malha da diferença finita do QuantLib (americanas com dividendo)
+  passos_preco: 100
+  processos: 0                # multiprocessamento por pregão (0 = um processo por CPU)

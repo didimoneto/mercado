@@ -105,3 +105,18 @@ def test_parametros_da_b3(tmp_path, monkeypatch):
     arquivo.write_text("b3:\n  indices: [IBOV, ibov]\n")
     with pytest.raises(ValueError, match="índice"):
         carregar_config(arquivo, data_dir=tmp_path)
+
+
+def test_parametros_do_universo_e_das_gregas(tmp_path, monkeypatch):
+    monkeypatch.delenv("MERCADO_CONFIG", raising=False)
+    cfg = carregar_config(data_dir=tmp_path)
+    assert (cfg.universo.janela_pregoes, cfg.universo.presenca_minima) == (63, 0.90)
+    assert (cfg.universo.acoes_etfs, cfg.universo.objetos_opcoes) == (40, 6)
+    assert (cfg.gregas.negocios_minimos, cfg.gregas.cdi_defasagem_maxima) == (10, 5)
+    arquivo = tmp_path / "dados.yaml"
+    arquivo.write_text("universo:\n  presenca_minima: 1.5\n")
+    with pytest.raises(ValueError, match="presenca_minima"):
+        carregar_config(arquivo, data_dir=tmp_path)
+    arquivo.write_text("gregas:\n  negocios_minimos: 0\n")
+    with pytest.raises(ValueError, match="negocios_minimos"):
+        carregar_config(arquivo, data_dir=tmp_path)

@@ -10,6 +10,8 @@ Manter apenas contexto duravel e cross-task. Nao duplicar fatos obvios do reposi
 - Tarefa 6.0 concluída: `mercado.fontes.{cvm_comum,cvm_cadastro,cvm_demonstracoes,cvm_versoes,cvm_ipe,cvm}`, `mercado.regras.fundamentos`, `derivados/indicadores.sql`; tabelas `empresas` (versionada por FCA), `demonstracoes` e `capital` (versionadas por documento (cnpj, tipo, dt_refer)), `eventos`; `BaseEm.demonstracoes/eventos/indicadores`. Carga real validada só em cópia no scratchpad; `data/` ainda **não** tem as tabelas CVM e nenhuma versão anterior foi baixada (comandos e decisões em PENDENCIAS).
 - Tarefa 3.0 concluída: `mercado.regras.liberacao`, `mercado.tabelas.{schemas,registro}`, `mercado.pit.base_em.BaseEm`, `mercado.qualidade.estado`, CLI `consultar`. Carga real 2010–2026 do COTAHIST em `data/` já no schema canônico; `data/estado.json` ainda não existe (use `permitir_nao_apta=True` até a 8.0).
 
+- Tarefa 7.0 concluída: `mercado.derivados.{universo,precificacao,opcoes_gregas}`, tabelas `universo` (mes, ticker; `acoes_etfs`/`objeto_opcoes`) e `opcoes_gregas` (data, ticker; `situacao`), `BaseEm.universo()` (vigente) e `opcoes(com_gregas=True)`. Validado só em cópia no scratchpad (73 min para 2010–2026); `data/` ainda **não** tem as tabelas (depende de macro/proventos em `data/`; comando em PENDENCIAS).
+
 ## Decisoes Compartilhadas
 - Todo download passa por `Armazem.obter(fonte, url, nome=None, *, datado=False, metodo="GET", **kwargs)`; falha de rede nunca levanta (vira linha `falha` no manifesto e `ResultadoDownload.ok=False`). `caminho` relativo a `data/raw/` (`<fonte>/<nome>`, nome padrão = último segmento da URL).
 - Invariante: um `caminho` pertence a uma única URL. Outra URL com um `nome` que já tem `ok` de outra URL levanta `ValueError` antes de requisitar; use `nome` distinto (ex.: codificar parâmetros do POST no nome). A mesma URL em caminhos diferentes é permitida.
@@ -31,7 +33,7 @@ Manter apenas contexto duravel e cross-task. Nao duplicar fatos obvios do reposi
 - Tabela nova = schema em `tabelas/schemas.py` (colunas comuns no fim) + `Tabela(...)` em `tabelas/registro.REGISTRO` (chave, `particao` Date, `Versionamento(coluna, documento)` se reapresentável). Escrita: `escrever_tabelas({nome: df}, raiz, anos=)` valida o schema canônico. Leitura: só `BaseEm(D)`; o teste de propriedade (`tests/integracao/test_anti_lookahead.py`) cobre a tabela sozinho e exige que todo método público novo de `BaseEm` entre em `CHAMADAS`.
 - Versionadas: a vigente em D é a maior versão liberada **por documento** (versão inteira); `<tabela>_versoes` expõe todas as versões liberadas até D.
 - `carga_id` das linhas = carga que baixou o bruto (`ResultadoDownload.carga_id`), não a carga atual: mesmo bruto -> mesmo Parquet (idempotência byte a byte entre cargas).
-- `BaseEm` usa DuckDB em memória travado (sem arquivos, sem variáveis Python, config bloqueada) com `pyarrow.dataset` já filtrados; nunca abre `data/mercado.duckdb`. Métodos sem dados levantam `NotImplementedError` com a tarefa (ex.: `opcoes(com_gregas=True)` -> 7.0).
+- `BaseEm` usa DuckDB em memória travado (sem arquivos, sem variáveis Python, config bloqueada) com `pyarrow.dataset` já filtrados; nunca abre `data/mercado.duckdb`. Métodos sem dados levantam `NotImplementedError` com a tarefa (desde a 7.0 nenhum método público levanta).
 
 - Fonte que se sobrescreve: `ItemDownload(..., datado=True)` e `Armazem.tem_ok/ok_conferido(..., datado=True)` (cópia de hoje); cópias de outros dias são lidas do `manifesto(fonte)` e conferidas com `ok_conferido(fonte, url, nome_com_data)`.
 - Serviços JSON da B3: `mercado.fontes.b3_json` (`url_b3`/`parametros_b3`, `numero_br`, `data_br`, `ler_json`, `ErroFormatoB3`); o nome do bruto é sempre explícito (o base64 pode ter `/`).
@@ -55,11 +57,15 @@ Manter apenas contexto duravel e cross-task. Nao duplicar fatos obvios do reposi
 - Disco: ~8 GB livres em 10/10/2026 (raiz 96%); o scratchpad é compartilhado entre sessões. Cargas grandes (versões da CVM, ~28 GB) dependem de decisão do usuário.
 - `test_anti_lookahead.py`: chave inteira sozinha é sorteada em 10^9; a contagem de views versionadas vem do registro.
 
+- Derivados leem por `BaseEm(D, permitir_nao_apta=True)` (rodam antes da qualidade); Universo antes das gregas; `carregar_universo`/`carregar_gregas(cfg, cal, desde, ate)` refazem anos inteiros. Gregas usam processos **spawn**: script/CLI que as chama precisa do guard `if __name__ == "__main__"`.
+
 ## Riscos Abertos
 - ETFs deslistados antes de 2025-06-16 são classificados `fundo` (lista é união de fotos recentes da B3) — decisão do usuário em tasks/PENDENCIAS.md; afeta o Universo (7.0).
 - `config/feriados.yaml`: 2027 `previsto`, fim de 2026 `parcial` (PENDENCIAS).
 - (Resolvido na 3.0) O lock de escrita do `Armazem` em `data/mercado.duckdb` não afeta `BaseEm`/`consultar`, que leem só os Parquets; continua bloqueando outro `Armazem` (duas cargas simultâneas).
 - Separador `\` em ZIPs antigos da CVM é recusado hoje (ver memory/task_1.md Follow-up).
+
+- IV dos dados reais abaixo da meta de 95% (92,9%) e indício de strike protegido por proventos na B3 (PENDENCIAS #7).
 
 ## Handoffs
 - Para 7.0: `empresas` só tem tickers a partir do FCA 2018 (PENDENCIAS); os CNPJs do Universo devem virar `prioritarios` de `CvmVersoesFonte` (passada a `fontes.cvm.carregar_demonstracoes`).
@@ -72,3 +78,4 @@ Manter apenas contexto duravel e cross-task. Nao duplicar fatos obvios do reposi
 - Para 9.0: `carregar_macro(FontesMacro.criar(armazem, cal, desde=), raiz, ate)` já orquestra as 5 fontes macro (~25 requisições/dia depois da primeira carga de ~123); as cópias datadas somam ~19 MB/dia (Tesouro 14 MB) — evitar cópia idêntica à anterior. ANBIMA só tem ~3 semanas: o histórico depende de coletar todo dia.
 - Para 7.0: taxa livre de risco = `BaseEm(D).macro(["cdi"])` (% ao dia; em D o último visível é o de D−1).
 - Para 9.0: `carregar_cotahist` refaz todos os anos a cada chamada; o diário do dia dá 404 até ~21h45 e vira linha `falha`.
+- Para 8.0/9.0 (da 7.0): checks de `opcoes_gregas.situacao` (sem_solucao, sem_objeto, sem_taxa, sem_calendario) e meses sem Universo; a 9.0 precisa de um modo incremental das gregas (o ano inteiro de 2025 leva ~9 min).

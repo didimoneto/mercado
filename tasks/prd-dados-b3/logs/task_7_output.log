@@ -1,0 +1,24 @@
+# Log da Tarefa 7 - Universo mensal e gregas das opções
+Data: 2026-10-10T10:09:03-03:00
+Status: completed
+
+## Resumo da Execucao
+- Universo mensal (derivados/universo.py) a partir de BaseEm(pregão anterior ao 1º do mês); tabela universo.
+- Precificação (derivados/precificacao.py): Black-Scholes vetorizado + IV do vollib; americanas com dividendos no QuantLib (diferença finita).
+- Pipeline por pregão com multiprocessamento (derivados/opcoes_gregas.py); tabela opcoes_gregas com situacao.
+- BaseEm.universo() (vigente) e BaseEm.opcoes(com_gregas=True) (join do mesmo pregão).
+- Config universo/gregas, regras novas em regras/opcoes.py, techspec atualizada, PENDENCIAS (6 itens).
+- Validação na base real (cópia no scratchpad): 2010–2026 em 73 min; IV em 92,9% das séries calculáveis (89,1% em 2025).
+
+## Arquivos Modificados
+- Novos: src/mercado/derivados/{universo,opcoes_gregas,precificacao}.py; tests/unit/derivados/*; tests/integracao/test_universo_gregas_pit.py; tests/fakes/linhas_canonicas.py; data/logs/derivados_task7.py (fora do git)
+- Alterados: src/mercado/{config.py,regras/opcoes.py,tabelas/schemas.py,tabelas/registro.py,pit/base_em.py}; config/dados.yaml; pyproject.toml; uv.lock; tests/unit/{test_config.py,tabelas/test_registro.py,regras/test_regras_opcoes.py,pit/test_base_em.py}; tasks/prd-dados-b3/{techspec.md,tasks.md,7_task.md}; tasks/PENDENCIAS.md
+
+## Testes Executados
+- uv run pytest -q: 1317 passed, 13 deselected (baseline 1274)
+- ruff check/format, mypy: limpos
+
+## Erros Encontrados
+- QuantLib com NPV 0 (evaluationDate padrão = hoje) -> fixada na referência sintética
+- Calendário projetava 31/12/2024 sem feriados -> derivados limitados ao último pregão conhecido
+- Script com spawn sem guard de __main__ reexecutava nos filhos -> main() + guard

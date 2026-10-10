@@ -1,5 +1,5 @@
 ---
-status: pending
+status: completed
 title: "Tarefa 7.0: Universo mensal e gregas das opções"
 type: data
 complexity: high

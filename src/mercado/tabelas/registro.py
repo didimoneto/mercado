@@ -32,9 +32,11 @@ from mercado.tabelas.schemas import (
     INDICES,
     MACRO,
     OPCOES,
+    OPCOES_GREGAS,
     PRECOS,
     PREGOES,
     PROVENTOS,
+    UNIVERSO,
 )
 
 
@@ -138,4 +140,6 @@ REGISTRO: Registro = montar_registro(
         versionamento=Versionamento("versao", documento=DOCUMENTO_CVM),
     ),
     Tabela("eventos", EVENTOS, chave=("num_protocolo",), particao="data_entrega"),
+    Tabela("universo", UNIVERSO, chave=("mes", "ticker"), particao="mes"),
+    Tabela("opcoes_gregas", OPCOES_GREGAS, chave=("data", "ticker"), particao="data"),
 )

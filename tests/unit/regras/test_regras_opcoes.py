@@ -1,5 +1,7 @@
 import csv
+import math
 from datetime import date
+from decimal import Decimal
 from pathlib import Path
 from typing import get_args
 
@@ -8,12 +10,17 @@ import pytest
 
 from mercado.regras.calendario import Calendario, Feriados
 from mercado.regras.opcoes import (
+    DIAS_UTEIS_ANO,
     Estilo,
     TipoOpcao,
+    anos_uteis,
     dias_uteis_ate_vencimento,
+    dividendo_ate_vencimento,
     expr_eh_opcao_de_acao,
     expr_estilo,
     expr_tipo,
+    moneyness,
+    taxa_do_cdi,
 )
 
 FIXTURES = Path(__file__).parents[2] / "fixtures" / "cotahist"
@@ -96,3 +103,35 @@ def test_dias_uteis_ate_o_vencimento_atravessando_feriado() -> None:
     assert dias_uteis_ate_vencimento(date(2026, 11, 6), date(2026, 11, 6), cal) == 0
     with pytest.raises(ValueError, match="vencida"):
         dias_uteis_ate_vencimento(date(2026, 11, 9), date(2026, 11, 6), cal)
+
+
+def test_tempo_ate_o_vencimento_em_anos_de_252_dias_uteis() -> None:
+    assert DIAS_UTEIS_ANO == 252
+    assert anos_uteis(252) == 1.0
+    assert anos_uteis(21) == pytest.approx(1 / 12)
+    with pytest.raises(ValueError):
+        anos_uteis(-1)
+
+
+def test_taxa_do_cdi_desconta_como_o_cdi_composto_por_dia_util() -> None:
+    # CDI de 0,040168% ao dia (~10,65% ao ano): exp(-r * du/252) = (1 + cdi)^-du
+    r = taxa_do_cdi(Decimal("0.040168"))
+    assert math.exp(-r * anos_uteis(63)) == pytest.approx((1 + 0.00040168) ** -63, rel=1e-12)
+    assert pytest.approx(math.exp(r) - 1, rel=1e-12) == (1 + 0.00040168) ** 252 - 1
+    assert taxa_do_cdi(Decimal(0)) == 0.0
+    with pytest.raises(ValueError):
+        taxa_do_cdi(Decimal(-100))
+
+
+def test_dividendo_entra_so_com_data_ex_depois_de_d_ate_o_vencimento() -> None:
+    d, venc = date(2024, 3, 1), date(2024, 3, 15)
+    assert not dividendo_ate_vencimento(d, date(2024, 3, 1), venc)  # data-ex em D: o fechamento de D já é ex
+    assert dividendo_ate_vencimento(d, date(2024, 3, 4), venc)
+    assert dividendo_ate_vencimento(d, venc, venc)  # o objeto do vencimento já sai sem o provento
+    assert not dividendo_ate_vencimento(d, date(2024, 3, 18), venc)
+
+
+def test_moneyness_e_strike_sobre_spot() -> None:
+    assert moneyness(Decimal("38.5"), Decimal("35")) == pytest.approx(1.1)
+    with pytest.raises(ValueError):
+        moneyness(Decimal(10), Decimal(0))

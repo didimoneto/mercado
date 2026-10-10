@@ -86,11 +86,40 @@ class B3Config(_Imutavel):
         return indices
 
 
+class UniversoConfig(_Imutavel):
+    """Universo mensal (RF-22 a RF-24; `mercado.derivados.universo`), calculado no 1º pregão de cada mês."""
+
+    # Pregões anteriores ao 1º pregão do mês que entram na média do volume financeiro (~3 meses).
+    janela_pregoes: int = Field(63, ge=1)
+    # Elegibilidade: fração mínima dos pregões da janela com negócio no lote padrão (ou nas opções do objeto).
+    presenca_minima: float = Field(0.90, gt=0, le=1)
+    # Ações/ETFs de maior volume médio e ativos-objeto de maior volume médio em opções.
+    acoes_etfs: int = Field(40, ge=1)
+    objetos_opcoes: int = Field(6, ge=1)
+
+
+class GregasConfig(_Imutavel):
+    """Vol implícita e gregas das opções do Universo (RF-25/26; `mercado.derivados.opcoes_gregas`)."""
+
+    # Liquidez mínima: séries com menos negócios no pregão ficam sem vol implícita (`situacao` = iliquida).
+    negocios_minimos: int = Field(10, ge=1)
+    # Idade máxima do último CDI divulgado, em pregões até D (o normal é 1: o CDI de D sai depois do fechamento);
+    # mais velho que isso (buraco em `macro`), as séries ficam `sem_taxa`.
+    cdi_defasagem_maxima: int = Field(5, ge=1)
+    # Malha da diferença finita do QuantLib nas americanas com dividendo (passos de tempo e de preço).
+    passos_tempo: int = Field(50, ge=10)
+    passos_preco: int = Field(100, ge=20)
+    # Processos do multiprocessamento por pregão (0 = um por CPU).
+    processos: int = Field(0, ge=0)
+
+
 class Config(_Imutavel):
     data_dir: Path
     http: HttpConfig = Field(default_factory=HttpConfig)
     zip: ZipConfig = Field(default_factory=ZipConfig)
     b3: B3Config = Field(default_factory=B3Config)
+    universo: UniversoConfig = Field(default_factory=UniversoConfig)
+    gregas: GregasConfig = Field(default_factory=GregasConfig)
 
     @property
     def raw_dir(self) -> Path:
