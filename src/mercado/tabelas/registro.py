@@ -20,10 +20,14 @@ from types import MappingProxyType
 import polars as pl
 
 from mercado.tabelas.schemas import (
+    CAPITAL,
     COLUNAS_COMUNS,
     CURVA,
+    DEMONSTRACOES,
+    EMPRESAS,
     ETTJ,
     ETTJ_SVENSSON,
+    EVENTOS,
     FOCUS,
     INDICES,
     MACRO,
@@ -74,6 +78,10 @@ class Tabela:
 
 SUFIXO_VERSOES = "_versoes"  # todas as versões liberadas até D de uma tabela versionada
 
+# O documento reapresentável da CVM (DFP ou ITR de uma companhia numa data de referência): demonstrações e
+# composição do capital vêm dele e competem versão a versão.
+DOCUMENTO_CVM = ("cnpj", "tipo", "dt_refer")
+
 Registro = Mapping[str, Tabela]
 
 
@@ -108,4 +116,26 @@ REGISTRO: Registro = montar_registro(
     Tabela("curva", CURVA, chave=("data", "titulo", "vencimento"), particao="data"),
     Tabela("ettj", ETTJ, chave=("data", "curva", "vertice_du"), particao="data"),
     Tabela("ettj_svensson", ETTJ_SVENSSON, chave=("data", "curva"), particao="data"),
+    Tabela(
+        "empresas",
+        EMPRESAS,
+        chave=("cnpj", "ticker", "id_documento"),
+        particao="dt_refer",
+        versionamento=Versionamento("id_documento", documento=("cnpj",)),
+    ),
+    Tabela(
+        "demonstracoes",
+        DEMONSTRACOES,
+        chave=("cnpj", "tipo", "dt_refer", "demonstracao", "consolidado", "cd_conta", "periodo", "versao"),
+        particao="dt_refer",
+        versionamento=Versionamento("versao", documento=DOCUMENTO_CVM),
+    ),
+    Tabela(
+        "capital",
+        CAPITAL,
+        chave=("cnpj", "tipo", "dt_refer", "versao"),
+        particao="dt_refer",
+        versionamento=Versionamento("versao", documento=DOCUMENTO_CVM),
+    ),
+    Tabela("eventos", EVENTOS, chave=("num_protocolo",), particao="data_entrega"),
 )

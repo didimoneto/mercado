@@ -10,9 +10,10 @@ ZIP passa por `Armazem.extrair(resultado)` e a fonte precisa saber o que cada br
 from __future__ import annotations
 
 import logging
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from datetime import date
+from pathlib import Path
 from typing import Any, Protocol, TypeVar
 
 import polars as pl
@@ -32,7 +33,8 @@ class ItemDownload:
     lugar de um diário). `datado` pede a cópia datada do dia (fontes que se sobrescrevem). `formulario`
     são os campos de um POST de formulário (ex.: ANBIMA ETTJ); vazio = GET. `aceita_vazio=False` faz da
     resposta sem corpo uma falha de download (o item continua pendente), para fontes em que o corpo vazio
-    é indisponibilidade e não "nada a informar".
+    é indisponibilidade e não "nada a informar". `preparar` transforma o arquivo baixado antes de o armazém
+    registrá-lo (`Armazem.obter(preparar=)`; ex.: descartar o PDF dos documentos da CVM).
     """
 
     fonte: str
@@ -42,6 +44,7 @@ class ItemDownload:
     datado: bool = False
     formulario: tuple[tuple[str, str], ...] = ()
     aceita_vazio: bool = True
+    preparar: Callable[[Path], object] | None = None
 
 
 def baixar_item(armazem: Armazem, item: ItemDownload) -> ResultadoDownload:
@@ -49,6 +52,8 @@ def baixar_item(armazem: Armazem, item: ItemDownload) -> ResultadoDownload:
     http: dict[str, Any] = {} if item.aceita_vazio else {"aceita_vazio": False}
     if item.formulario:
         http |= {"metodo": "POST", "data": dict(item.formulario)}
+    if item.preparar is not None:
+        http["preparar"] = item.preparar
     resultado = armazem.obter(item.fonte, item.url, item.nome, datado=item.datado, **http)
     if resultado.ok:
         return resultado

@@ -7,6 +7,7 @@ Manter apenas contexto duravel e cross-task. Nao duplicar fatos obvios do reposi
 - Tarefa 2.0 concluída: `mercado.regras.{calendario,lote,opcoes,classes}`, `mercado.fontes.{cotahist_layout,cotahist}` (`CotahistFonte`, `carregar_cotahist`), `mercado.tabelas.escrita`.
 - Tarefa 4.0 concluída: `mercado.regras.ajuste`, `mercado.fontes.{b3_json,b3_indices,b3_proventos}`, `mercado.derivados` (`precos_ajustados.sql`), tabelas `indices` e `proventos`, `BaseEm.precos(ajustado=True)` e `BaseEm.proventos()`. Carga real validada só numa cópia em scratchpad; `data/` ainda **não** tem `indices`/`proventos` (comando em PENDENCIAS).
 - Tarefa 5.0 concluída: `mercado.fontes.{bcb,ibge,tesouro,anbima_ettj,macro,copias,formato_macro}`, tabelas `macro`, `focus`, `curva` (Tesouro), `ettj`, `ettj_svensson`, `BaseEm.macro(series)`. Carga real validada só em cópia no scratchpad; `data/` ainda **não** tem as tabelas macro (comando em PENDENCIAS).
+- Tarefa 6.0 concluída: `mercado.fontes.{cvm_comum,cvm_cadastro,cvm_demonstracoes,cvm_versoes,cvm_ipe,cvm}`, `mercado.regras.fundamentos`, `derivados/indicadores.sql`; tabelas `empresas` (versionada por FCA), `demonstracoes` e `capital` (versionadas por documento (cnpj, tipo, dt_refer)), `eventos`; `BaseEm.demonstracoes/eventos/indicadores`. Carga real validada só em cópia no scratchpad; `data/` ainda **não** tem as tabelas CVM e nenhuma versão anterior foi baixada (comandos e decisões em PENDENCIAS).
 - Tarefa 3.0 concluída: `mercado.regras.liberacao`, `mercado.tabelas.{schemas,registro}`, `mercado.pit.base_em.BaseEm`, `mercado.qualidade.estado`, CLI `consultar`. Carga real 2010–2026 do COTAHIST em `data/` já no schema canônico; `data/estado.json` ainda não existe (use `permitir_nao_apta=True` até a 8.0).
 
 ## Decisoes Compartilhadas
@@ -42,11 +43,17 @@ Manter apenas contexto duravel e cross-task. Nao duplicar fatos obvios do reposi
 - Números de fontes externas: polars arredonda em silêncio ao converter para `pl.Decimal`; usar `fontes.formato_macro` (`decimal_exato`, `serie_decimal_virgula`).
 - Testes de fonte sem rede: `tests/fakes/armazem_falso.py` (`armazem_falso(data_dir, {url: bytes})` -> Armazem real + servidor falso + relógio ajustável).
 
+- Download que precisa ser reduzido antes de virar bruto (PDF da CVM): `ItemDownload(preparar=...)` -> `Armazem.obter(preparar=)`; o manifesto guarda sha256/bytes do arquivo preparado; `ValueError` do `preparar` = linha `falha`. Ler poucos arquivos de ZIP grande ou de ZIP interno sem extrair: `Armazem.ler_do_zip(resultado, *caminho)` / `listar_zip` (mesmos limites da extração).
+- Dados com data de entrega sem hora (CVM): `regras.liberacao.liberado_entrega_cvm` + `liberacoes_por_data(serie, regra)` (uma chamada por data distinta).
+- Indicadores: regras e contas só em `regras.fundamentos` (parâmetros do SQL por `parametros_indicadores`); contas cujo código muda com o plano (lucro, PL) são achadas pela descrição; classe ON/PN pelo sufixo do ticker (o `Valor_Mobiliario` do FCA erra).
+
 ## Aprendizados Compartilhados
-- Context7 indisponível nas sessões das Tarefas 1.0 a 5.0; APIs conferidas por introspecção/experimento (polars 2.0.0: memory/task_2.md; DuckDB 1.5.6/pyarrow 26: memory/task_3.md).
+- Context7 indisponível nas sessões das Tarefas 1.0 a 6.0; APIs conferidas por introspecção/experimento (polars 2.0.0: memory/task_2.md; DuckDB 1.5.6/pyarrow 26: memory/task_3.md).
 - polars `join_asof` com `by` não confere a ordenação: ordenar os dois lados por data e passar `check_sortedness=False`.
 - Dados reais da B3 têm surpresas que fixtures não mostram (TOTREG em duas convenções, FATCOT 10^6, registros repetidos): validar cada fonte nova também contra uma carga real pequena.
 - Testes sem `__init__.py`: nomes de arquivo de teste únicos entre pastas.
+- Disco: ~8 GB livres em 10/10/2026 (raiz 96%); o scratchpad é compartilhado entre sessões. Cargas grandes (versões da CVM, ~28 GB) dependem de decisão do usuário.
+- `test_anti_lookahead.py`: chave inteira sozinha é sorteada em 10^9; a contagem de views versionadas vem do registro.
 
 ## Riscos Abertos
 - ETFs deslistados antes de 2025-06-16 são classificados `fundo` (lista é união de fotos recentes da B3) — decisão do usuário em tasks/PENDENCIAS.md; afeta o Universo (7.0).
@@ -55,6 +62,8 @@ Manter apenas contexto duravel e cross-task. Nao duplicar fatos obvios do reposi
 - Separador `\` em ZIPs antigos da CVM é recusado hoje (ver memory/task_1.md Follow-up).
 
 ## Handoffs
+- Para 7.0: `empresas` só tem tickers a partir do FCA 2018 (PENDENCIAS); os CNPJs do Universo devem virar `prioritarios` de `CvmVersoesFonte` (passada a `fontes.cvm.carregar_demonstracoes`).
+- Para 8.0: resumos tipados da CVM em `fontes.cvm` (`ResumoCargaCvm`, `ResumoDemonstracoes`); separar versão anterior "pendente" de "falhou" (hoje todas `revisado`); `fontes.cvm_versoes.comparar_com_csv` para check amostral.
 - Para 8.0: `DiagnosticoProventos.problemas()` (lacunas RF-10, emissores sem cópia, eventos sem ativo, rótulos ignorados) só existe em memória durante `carregar_proventos`; `proventos.liberado_apos_data_com` é o alerta persistido. Evento de dinheiro sem fechamento de referência não ajusta (dá para detectar por SQL: data-com sem preço do ISIN até ela).
 - Para 9.0: `carregar_proventos` re-baixa ~836 emissores por dia (~50 min); `carregar_indices` 25 requisições/dia após a carga histórica.
 - Estrutura `Problema` já existe em `mercado.problemas` (criada pela Tarefa 2.0 do `memoria-vault`): `Problema(severidade, check, onde, descricao, trecho)`, `Severidade` crítico/alerta/informativo, `tem_critico`, `formatar_texto`, `formatar_markdown(titulo=)`. A Tarefa 8.0 deve reutilizá-la (`onde` = `fonte/tabela`, exemplos/contagem no `trecho` ou estendendo a dataclass), sem criar outra.

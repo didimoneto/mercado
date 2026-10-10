@@ -11,7 +11,8 @@ Cada linha da tabela, com a hora que a fonte passa para `liberado_em`:
 
 - Preços, opções, índices: publicado no pregão, hora `FECHAMENTO` -> o próprio pregão
   (`expr_liberado_no_pregao`).
-- Demonstrações, IPE, avisos: DT_RECEB / Data_Entrega, sem hora (`None`) -> próximo pregão.
+- Demonstrações, FCA, IPE, avisos: DT_RECEB / Data_Entrega, sem hora -> próximo pregão
+  (`liberado_entrega_cvm`; `liberacoes_por_data` aplica a regra a uma coluna).
 - Proventos: data_aprovacao, sem hora -> próximo pregão (`liberado_provento`); alerta se liberado
   depois da data-com (`provento_liberado_depois_da_data_com`).
 - Focus: `publicacao_focus(data_coleta)` (1º pregão da semana seguinte), `HORA_FOCUS` -> esse pregão.
@@ -31,6 +32,7 @@ Datas antes do primeiro pregão conhecido, ou num ano sem feriados cadastrados, 
 from __future__ import annotations
 
 import calendar
+from collections.abc import Callable
 from datetime import date, time, timedelta
 from enum import StrEnum
 
@@ -62,17 +64,35 @@ def expr_liberado_no_pregao(data_pregao: pl.Expr) -> pl.Expr:
     return data_pregao
 
 
-def liberado_provento(data_aprovacao: date, cal: Calendario) -> date:
-    """Proventos: o próximo pregão após a aprovação (data sem hora).
+def _depois_da_data_sem_hora(publicado_em: date, cal: Calendario) -> date:
+    """O próximo pregão após uma data sem hora; antes do primeiro pregão conhecido, esse primeiro pregão.
 
-    Aprovação antes do primeiro pregão conhecido vira esse primeiro pregão: o verdadeiro `liberado_em`
-    (o pregão seguinte à aprovação) é no máximo ele, então a troca só atrasa a liberação (conservador) e
-    nenhuma consulta da base cai antes dele.
+    O verdadeiro `liberado_em` (o pregão seguinte à data) é no máximo o primeiro pregão conhecido, então a
+    troca só atrasa a liberação (conservador) e nenhuma consulta da base cai antes dele.
     """
     primeiro = cal.primeiro_pregao_conhecido
-    if primeiro is not None and data_aprovacao < primeiro:
+    if primeiro is not None and publicado_em < primeiro:
         return primeiro
-    return liberado_em(data_aprovacao, None, cal)
+    return liberado_em(publicado_em, None, cal)
+
+
+def liberado_provento(data_aprovacao: date, cal: Calendario) -> date:
+    """Proventos: o próximo pregão após a aprovação (data sem hora; ver `_depois_da_data_sem_hora`)."""
+    return _depois_da_data_sem_hora(data_aprovacao, cal)
+
+
+def liberado_entrega_cvm(data_entrega: date, cal: Calendario) -> date:
+    """Demonstrações (DT_RECEB), FCA e Eventos do IPE (Data_Entrega): o próximo pregão após a entrega na CVM
+    (data sem hora; ver `_depois_da_data_sem_hora`)."""
+    return _depois_da_data_sem_hora(data_entrega, cal)
+
+
+def liberacoes_por_data(datas: pl.Series, regra: Callable[[date], date]) -> pl.Series:
+    """`regra` aplicada a cada data de `datas` (Date), calculada uma vez por data distinta (tabelas grandes,
+    como `demonstracoes`, repetem a mesma data de entrega em milhares de linhas). Nulo continua nulo."""
+    unicas = [d for d in datas.unique().to_list() if d is not None]
+    mapa = {d: regra(d) for d in unicas}
+    return datas.replace_strict(mapa, default=None, return_dtype=pl.Date()).alias(datas.name)
 
 
 def provento_liberado_depois_da_data_com(liberado: date, *, data_com: date) -> bool:

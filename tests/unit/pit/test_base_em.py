@@ -301,9 +301,6 @@ def test_fechar_libera_a_conexao(cfg: Config) -> None:
     ("chamada", "tarefa"),
     [
         (lambda b: b.opcoes("PETR4"), "7.0"),
-        (lambda b: b.demonstracoes("00.000.000/0001-91"), "6.0"),
-        (lambda b: b.indicadores(), "6.0"),
-        (lambda b: b.eventos(date(2020, 1, 1)), "6.0"),
         (lambda b: b.universo(), "7.0"),
     ],
 )

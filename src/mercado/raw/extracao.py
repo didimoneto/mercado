@@ -13,12 +13,16 @@ muda em `destino`.
 
 from __future__ import annotations
 
+import io
 import os
 import shutil
 import stat
 import zipfile
 import zlib
+from collections.abc import Callable, Iterator, Sequence
+from contextlib import contextmanager
 from pathlib import Path, PurePosixPath
+from typing import IO
 
 from mercado.config import ZipConfig
 
@@ -53,6 +57,81 @@ def extrair_zip(arquivo: Path, destino: Path, limites: ZipConfig) -> list[Path]:
         shutil.rmtree(temporario, ignore_errors=True)
         raise
     return [destino / p.relative_to(temporario) for p in arquivos]
+
+
+def listar_zip(arquivo: Path, caminho: Sequence[str], limites: ZipConfig) -> list[str]:
+    """Nomes das entradas (sem pastas) do ZIP em `caminho` dentro de `arquivo` (vazio = o próprio arquivo;
+    `("x.itr",)` = o ZIP interno `x.itr`). Nada vai para o disco; ver `ler_do_zip`."""
+    with _abrir_aninhado(arquivo, caminho, limites) as zf:
+        return [info.filename for info in zf.infolist() if not info.is_dir()]
+
+
+def ler_do_zip(arquivo: Path, caminho: Sequence[str], limites: ZipConfig) -> bytes:
+    """O conteúdo da entrada `caminho[-1]`, que pode estar em ZIPs internos (`("x.itr", "InfoFinaDFin.xml")`).
+
+    Lê só o necessário, em memória, com as regras de `extrair_zip`: nome seguro, limites por arquivo e de
+    razão de compressão e o limite de aninhamento. Entrada inexistente ou violação levanta `ZipRecusado`.
+    """
+    if not caminho:
+        raise ValueError("informe a entrada a ler")
+    with _abrir_aninhado(arquivo, caminho[:-1], limites) as zf:
+        return _Extracao(limites).ler(zf, caminho[-1], _rotulo(arquivo, caminho[:-1]))
+
+
+def _rotulo(arquivo: Path, caminho: Sequence[str]) -> str:
+    return "/".join([arquivo.name, *caminho])
+
+
+@contextmanager
+def _abrir_aninhado(arquivo: Path, caminho: Sequence[str], limites: ZipConfig) -> Iterator[zipfile.ZipFile]:
+    if len(caminho) > limites.max_niveis_aninhados:
+        raise ZipRecusado(f"{_rotulo(arquivo, caminho)}: excede {limites.max_niveis_aninhados} níveis aninhados")
+    if not zipfile.is_zipfile(arquivo):
+        raise ZipRecusado(f"{arquivo.name}: não é um ZIP válido")
+    try:
+        with zipfile.ZipFile(arquivo) as zf:
+            atual = zf
+            for nivel, interno in enumerate(caminho):
+                conteudo = _Extracao(limites).ler(atual, interno, _rotulo(arquivo, caminho[:nivel]))
+                atual = zipfile.ZipFile(io.BytesIO(conteudo))
+            yield atual
+    except zipfile.BadZipFile as erro:
+        raise ZipRecusado(f"{_rotulo(arquivo, caminho)}: ZIP corrompido ({erro})") from erro
+
+
+def regravar_zip_sem(arquivo: Path, descartar: Callable[[str], bool], limites: ZipConfig) -> list[str]:
+    """Regrava `arquivo` (um ZIP baixado) sem as entradas do primeiro nível em que `descartar(nome)` é True e
+    devolve os nomes descartados (ex.: o PDF dos documentos da CVM, que é o grosso do download e não é lido).
+
+    As entradas mantidas passam pelas mesmas regras de `extrair_zip` (nome seguro, sem link, sem duplicata,
+    limites de tamanho e de razão de compressão) e são copiadas sem alteração de conteúdo (ZIPs internos
+    continuam ZIPs). Qualquer violação levanta `ZipRecusado` e deixa `arquivo` como estava; a troca é atômica.
+    """
+    temporario = arquivo.with_name(arquivo.name + ".regravando")
+    copia = _Extracao(limites)
+    descartados: list[str] = []
+    try:
+        if not zipfile.is_zipfile(arquivo):
+            raise ZipRecusado(f"{arquivo.name}: não é um ZIP válido")
+        with zipfile.ZipFile(arquivo) as origem, zipfile.ZipFile(temporario, "w", zipfile.ZIP_DEFLATED) as destino:
+            vistos: set[str] = set()
+            raiz_ficticia = temporario.parent.resolve() / "_"  # só para validar os nomes; nada é extraído
+            for info in origem.infolist():
+                _Extracao._validar(info, arquivo.name, raiz_ficticia, vistos)
+                if info.is_dir():
+                    continue
+                if descartar(info.filename):
+                    descartados.append(info.filename)
+                    continue
+                copia.copiar_para_zip(origem, info, arquivo.name, destino)
+        os.replace(temporario, arquivo)
+    except zipfile.BadZipFile as erro:
+        temporario.unlink(missing_ok=True)
+        raise ZipRecusado(f"{arquivo.name}: ZIP corrompido ({erro})") from erro
+    except BaseException:
+        temporario.unlink(missing_ok=True)
+        raise
+    return descartados
 
 
 def _criar_pasta(pasta: Path, origem: str, entrada: str) -> None:
@@ -138,6 +217,43 @@ class _Extracao:
         return alvo
 
     def _copiar(self, zf: zipfile.ZipFile, info: zipfile.ZipInfo, origem: str, alvo: Path) -> None:
+        limite = self._conferir_cabecalho(info, origem)
+        try:
+            with alvo.open("wb") as saida:
+                self._transferir(zf, info, origem, saida, limite)
+        except _ERROS_DE_DESCOMPACTACAO as erro:
+            raise ZipRecusado(f"{origem}: '{info.filename}' não pôde ser descompactado ({erro})") from erro
+
+    def ler(self, zf: zipfile.ZipFile, nome: str, origem: str) -> bytes:
+        """O conteúdo da entrada `nome` de `zf` em memória, com as regras e os limites da extração."""
+        try:
+            info = zf.getinfo(nome)
+        except KeyError as erro:
+            raise ZipRecusado(f"{origem}: sem a entrada '{nome}'") from erro
+        self._validar(info, origem, Path("/_").resolve(), set())
+        limite = self._conferir_cabecalho(info, origem)
+        saida = io.BytesIO()
+        try:
+            self._transferir(zf, info, origem, saida, limite)
+        except _ERROS_DE_DESCOMPACTACAO as erro:
+            raise ZipRecusado(f"{origem}: '{nome}' não pôde ser descompactado ({erro})") from erro
+        return saida.getvalue()
+
+    def copiar_para_zip(
+        self, zf: zipfile.ZipFile, info: zipfile.ZipInfo, origem: str, destino: zipfile.ZipFile
+    ) -> None:
+        """Copia a entrada `info` de `zf` para o ZIP `destino` (mesmo nome), com os limites da extração."""
+        limite = self._conferir_cabecalho(info, origem)
+        try:
+            nova = zipfile.ZipInfo(info.filename, info.date_time)
+            nova.compress_type = zipfile.ZIP_DEFLATED
+            with destino.open(nova, "w") as saida:
+                self._transferir(zf, info, origem, saida, limite)
+        except _ERROS_DE_DESCOMPACTACAO as erro:
+            raise ZipRecusado(f"{origem}: '{info.filename}' não pôde ser descompactado ({erro})") from erro
+
+    def _conferir_cabecalho(self, info: zipfile.ZipInfo, origem: str) -> int:
+        """Recusa pelo cabeçalho (tamanho declarado e razão de compressão); devolve o limite por arquivo."""
         limite = self._limites.max_descompactado_bytes
         if info.file_size > limite:
             raise ZipRecusado(
@@ -150,14 +266,13 @@ class _Extracao:
                     f"{origem}: '{info.filename}' tem razão de compressão {razao:.0f}, "
                     f"acima de {self._limites.max_razao_compressao:.0f} (possível zip bomb)"
                 )
-        try:
-            self._gravar(zf, info, origem, alvo, limite)
-        except _ERROS_DE_DESCOMPACTACAO as erro:
-            raise ZipRecusado(f"{origem}: '{info.filename}' não pôde ser descompactado ({erro})") from erro
+        return limite
 
-    def _gravar(self, zf: zipfile.ZipFile, info: zipfile.ZipInfo, origem: str, alvo: Path, limite: int) -> None:
+    def _transferir(
+        self, zf: zipfile.ZipFile, info: zipfile.ZipInfo, origem: str, saida: IO[bytes], limite: int
+    ) -> None:
         gravados = 0
-        with zf.open(info) as entrada, alvo.open("wb") as saida:
+        with zf.open(info) as entrada:
             while bloco := entrada.read(_TAMANHO_BLOCO):
                 gravados += len(bloco)
                 self._total += len(bloco)

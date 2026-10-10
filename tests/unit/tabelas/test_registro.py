@@ -58,7 +58,18 @@ def test_registro_tem_as_tabelas_com_chave_e_particao() -> None:
         "curva": (("data", "titulo", "vencimento"), "data", False),
         "ettj": (("data", "curva", "vertice_du"), "data", False),
         "ettj_svensson": (("data", "curva"), "data", False),
+        "empresas": (("cnpj", "ticker", "id_documento"), "dt_refer", True),
+        "demonstracoes": (
+            ("cnpj", "tipo", "dt_refer", "demonstracao", "consolidado", "cd_conta", "periodo", "versao"),
+            "dt_refer",
+            True,
+        ),
+        "capital": (("cnpj", "tipo", "dt_refer", "versao"), "dt_refer", True),
+        "eventos": (("num_protocolo",), "data_entrega", False),
     }
+    assert REGISTRO["empresas"].versionamento == Versionamento("id_documento", documento=("cnpj",))
+    for nome in ("demonstracoes", "capital"):
+        assert REGISTRO[nome].versionamento == Versionamento("versao", documento=("cnpj", "tipo", "dt_refer"))
     assert all(nome == t.nome for nome, t in REGISTRO.items())
 
 

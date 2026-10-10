@@ -1,6 +1,8 @@
 import dataclasses
 import hashlib
+import io
 import os
+import zipfile
 from datetime import UTC, datetime, timedelta
 
 import duckdb
@@ -476,3 +478,66 @@ def test_ok_conferido_datado_recusa_relogio_sem_fuso(montar):
     armazem, _, _ = montar({}, relogio=lambda: datetime(2026, 10, 9, 12, 0))
     with pytest.raises(ValueError, match="fuso"):
         armazem.ok_conferido("b3", URL, "p.json", datado=True)
+
+
+# --- preparar o bruto antes de registrar (Tarefa 6.0: documentos da CVM sem o PDF) -------------------------
+
+
+def _zip_com(entradas: dict[str, bytes]) -> bytes:
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as z:
+        for nome, conteudo in entradas.items():
+            z.writestr(nome, conteudo)
+    return buf.getvalue()
+
+
+def _sem_pdf(armazem: Armazem):
+    return lambda caminho: armazem.regravar_zip_sem(caminho, lambda nome: nome.endswith(".pdf"))
+
+
+def test_preparar_regrava_antes_de_registrar_e_o_manifesto_guarda_o_arquivo_preparado(montar):
+    corpo = _zip_com({"doc.xml": b"<a/>", "doc.pdf": b"%PDF" + b"x" * 10_000})
+    url = "https://enet.exemplo/doc?id=1"
+    armazem, servidor, cfg = montar({url: [httpx.Response(200, content=corpo)]})
+    preparar = _sem_pdf(armazem)
+    r = armazem.obter("cvm_versoes", url, "DFP/2025/1.zip", preparar=preparar)
+    assert r.ok and r.baixado_agora
+    assert armazem.listar_zip(r) == ["doc.xml"]
+    assert r.bytes == r.caminho.stat().st_size < len(corpo)
+    assert r.sha256 == hashlib.sha256(r.caminho.read_bytes()).hexdigest()
+    linha = armazem.manifesto("cvm_versoes")[-1]
+    assert (linha.sha256, linha.bytes) == (r.sha256, r.bytes)
+    # idempotente: o arquivo preparado confere com o manifesto, nada é baixado de novo
+    de_novo = armazem.obter("cvm_versoes", url, "DFP/2025/1.zip", preparar=preparar)
+    assert de_novo.ok and not de_novo.baixado_agora and len(servidor.pedidos) == 1
+    assert armazem.tem_ok("cvm_versoes", url, "DFP/2025/1.zip")
+
+
+def test_preparar_que_recusa_o_conteudo_vira_falha_sem_arquivo(montar):
+    url = "https://enet.exemplo/doc?id=2"
+    armazem, _, cfg = montar({url: [httpx.Response(200, content=b"<html>erro do servidor</html>")]})
+    r = armazem.obter("cvm_versoes", url, "DFP/2025/2.zip", preparar=_sem_pdf(armazem))
+    assert not r.ok and "recusado ao preparar" in (r.erro or "")
+    assert not r.caminho.exists()
+    assert armazem.manifesto("cvm_versoes")[-1].status == "falha"
+    assert not armazem.tem_ok("cvm_versoes", url, "DFP/2025/2.zip")
+
+
+def test_ler_do_zip_le_entrada_e_entrada_de_zip_interno_sem_extrair(montar, tmp_path):
+    interno = _zip_com({"InfoFinaDFin.xml": b"<x>1</x>"})
+    corpo = _zip_com({"015253201109300301.itr": interno, "Formulario.xml": b"<f/>"})
+    url = "https://enet.exemplo/doc?id=3"
+    armazem, _, cfg = montar({url: [httpx.Response(200, content=corpo)]})
+    r = armazem.obter("cvm_versoes", url, "ITR/2011/3.zip")
+    assert sorted(armazem.listar_zip(r)) == ["015253201109300301.itr", "Formulario.xml"]
+    assert armazem.listar_zip(r, "015253201109300301.itr") == ["InfoFinaDFin.xml"]
+    assert armazem.ler_do_zip(r, "015253201109300301.itr", "InfoFinaDFin.xml") == b"<x>1</x>"
+    assert armazem.ler_do_zip(r, "Formulario.xml") == b"<f/>"
+    assert not cfg.extraido_dir.exists()
+
+
+def test_ler_do_zip_de_download_com_falha_e_erro(montar):
+    armazem, _, _ = montar({})
+    r = armazem.obter("cvm_versoes", "https://enet.exemplo/x?id=9", "x.zip")
+    with pytest.raises(ValueError, match="falha"):
+        armazem.ler_do_zip(r, "a.xml")

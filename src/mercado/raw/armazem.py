@@ -36,7 +36,7 @@ from urllib.parse import urlsplit
 import duckdb
 
 from mercado.config import Config
-from mercado.raw.extracao import extrair_zip
+from mercado.raw.extracao import extrair_zip, ler_do_zip, listar_zip, regravar_zip_sem
 from mercado.raw.http import ErroHttp, Http
 from mercado.regras import FUSO_B3
 
@@ -163,6 +163,7 @@ class Armazem:
         *,
         datado: bool = False,
         metodo: str = "GET",
+        preparar: Callable[[Path], object] | None = None,
         **kwargs_http: Any,
     ) -> ResultadoDownload:
         """Garante o bruto de `url` em `raw/<fonte>/<nome>`; baixa só se ainda não estiver ok no armazém.
@@ -171,6 +172,11 @@ class Armazem:
         `raw/<fonte>/`, e não pode ser um caminho que já pertence a outra URL. Erros de uso viram
         `ValueError` antes de qualquer requisição. Uma falha definitiva de rede vira linha `falha` no
         manifesto e um resultado com `ok=False`; nunca levanta.
+
+        `preparar` transforma o arquivo recém-baixado antes de ele ser registrado (ex.: tirar o PDF dos
+        documentos da CVM, `raw.extracao.regravar_zip_sem`): o sha256 e o tamanho do manifesto são os do
+        arquivo preparado, o único que fica no disco. Se `preparar` recusar o conteúdo (`ValueError`, como
+        `ZipRecusado` de um corpo que não é ZIP), o arquivo é apagado e o download vira linha `falha`.
         """
         momento = self._momento()
         relativo = _caminho_relativo(fonte, url, nome)
@@ -193,6 +199,18 @@ class Armazem:
             resultado = ResultadoDownload(fonte, url, caminho, "falha", self._carga_id, erro=str(erro))
             self._registrar(resultado, momento)
             return resultado
+        if preparar is not None:
+            try:
+                preparar(caminho)
+            except ValueError as erro:
+                caminho.unlink(missing_ok=True)
+                log.error("bruto recusado ao preparar %s (%s): %s", url, fonte, erro)
+                resultado = ResultadoDownload(
+                    fonte, url, caminho, "falha", self._carga_id, erro=f"bruto recusado ao preparar: {erro}"
+                )
+                self._registrar(resultado, momento)
+                return resultado
+            tamanho = caminho.stat().st_size
 
         resultado = ResultadoDownload(
             fonte, url, caminho, "ok", self._carga_id, _sha256(caminho), tamanho, baixado_agora=True
@@ -213,6 +231,28 @@ class Armazem:
         if not resultado.ok:
             raise ValueError(f"não é possível extrair um download com falha: {resultado.url}")
         return extrair_zip(resultado.caminho, self._destino_extracao(resultado), self._cfg.zip)
+
+    def listar_zip(self, resultado: ResultadoDownload, *caminho: str) -> list[str]:
+        """Entradas do ZIP do armazém (ou do ZIP interno em `caminho`), sem extrair (`extracao.listar_zip`)."""
+        return listar_zip(self._exigir_ok(resultado), caminho, self._cfg.zip)
+
+    def ler_do_zip(self, resultado: ResultadoDownload, *caminho: str) -> bytes:
+        """Uma entrada do ZIP do armazém, em memória e com os limites de `extrair` (`extracao.ler_do_zip`).
+
+        Para ler poucos arquivos de um ZIP grande (ex.: o índice e as demonstrações de um ZIP da CVM, sem as
+        DMPL) ou um arquivo dentro de um ZIP interno (`ler_do_zip(r, "x.itr", "InfoFinaDFin.xml")`).
+        """
+        return ler_do_zip(self._exigir_ok(resultado), caminho, self._cfg.zip)
+
+    def regravar_zip_sem(self, caminho: Path, descartar: Callable[[str], bool]) -> list[str]:
+        """`extracao.regravar_zip_sem` com os limites do armazém; para usar como `preparar` de `obter`."""
+        return regravar_zip_sem(caminho, descartar, self._cfg.zip)
+
+    @staticmethod
+    def _exigir_ok(resultado: ResultadoDownload) -> Path:
+        if not resultado.ok:
+            raise ValueError(f"não é possível ler um download com falha: {resultado.url}")
+        return resultado.caminho
 
     def descartar_extracao(self, resultado: ResultadoDownload) -> None:
         """Apaga o que `extrair(resultado)` gravou em `data/extraido/` (descartável; o bruto fica)."""

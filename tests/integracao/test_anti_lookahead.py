@@ -1,8 +1,8 @@
 """Teste de propriedade anti-lookahead (ADR 0007): nenhuma relação de `BaseEm(D)` vê o que foi liberado depois de D.
 
 A base sintética é gerada a partir do schema de **toda** tabela do registro do projeto (mais uma tabela
-versionada só de teste, enquanto o projeto não tem uma), então uma tabela nova entra no teste sem que
-ele seja editado. Para cada D sorteado em cada Split (ADR 0002), cada relação exposta é comparada com a
+versionada só de teste, com poucos documentos para garantir reapresentações), então uma tabela nova entra no
+teste sem que ele seja editado. Para cada D sorteado em cada Split (ADR 0002), cada relação exposta é comparada com a
 referência calculada aqui em polars: só linhas com `liberado_em <= D` e, nas versionadas, só a maior
 versão liberada de cada documento.
 """
@@ -86,14 +86,21 @@ def _valor(tipo: pl.DataType, rng: random.Random, vocabulario: tuple[str, ...] =
     raise NotImplementedError(f"gerador sintético sem suporte ao tipo {tipo}: acrescente-o aqui")
 
 
+def _valor_da_coluna(tabela: Tabela, coluna: str, rng: random.Random) -> Any:
+    tipo = tabela.schema[coluna]
+    if tabela.chave == (coluna,) and tipo.is_integer():
+        return rng.randrange(
+            10**9
+        )  # chave inteira sozinha (ex.: `eventos.num_protocolo`): poucos valores repetiriam tudo
+    return _valor(tipo, rng, VOCABULARIO_DA_COLUNA.get((tabela.nome, coluna), VOCABULARIO))
+
+
 def linhas_sinteticas(tabela: Tabela, rng: random.Random, n: int = LINHAS_POR_TABELA) -> pl.DataFrame:
     """`n` linhas aleatórias no schema canônico de `tabela` (sem chave repetida), liberadas em todo o período."""
     proprias = [c for c in tabela.schema if c not in COLUNAS_COMUNS]
     linhas = []
     for _ in range(n):
-        linha = {
-            c: _valor(tabela.schema[c], rng, VOCABULARIO_DA_COLUNA.get((tabela.nome, c), VOCABULARIO)) for c in proprias
-        }
+        linha = {c: _valor_da_coluna(tabela, c, rng) for c in proprias}
         publicado = _data(rng)
         linha |= {
             "publicado_em": publicado,
@@ -249,8 +256,9 @@ def test_a_propriedade_detecta_versao_errada(
     d = date(2024, 6, 15)
     with BaseEm(d, cfg=cfg, registro=REGISTRO_TESTE) as base:
         problemas = violacoes(base, tabelas, d)
-    assert len(views_adulteradas) == 1, "a view versionada deixou de ser criada pelo caminho esperado"
-    assert any(p.startswith(f"{VERSIONADA_TESTE.nome}: difere") for p in problemas)
+    versionadas = [t for t in REGISTRO_TESTE.values() if t.versionamento is not None]
+    assert len(views_adulteradas) == len(versionadas), "a view versionada deixou de ser criada pelo caminho esperado"
+    assert {t.nome for t in versionadas} <= {p.split(":")[0] for p in problemas if "difere" in p}
 
 
 def test_base_real_do_projeto_usa_o_mesmo_registro(tmp_path: Path) -> None:

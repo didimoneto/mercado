@@ -1,0 +1,24 @@
+# Log da Tarefa 6.0 - CVM: cadastro, demonstrações com versões originais, Eventos, capital e indicadores
+Data: 2026-10-10T10:01:36Z
+Status: completed
+
+## Resumo da Execucao
+- Etapa 0: sem conflitos PRD/TechSpec/ADR; dependências 3.0 e 4.0 completed. Baseline 1159 testes passando; git status vazio.
+- Pesquisa nos dados reais (DFP/ITR/FCA/IPE/FRE e documentos do ENET) antes do código: capital só desde 2020, FCA sem ticker antes de 2018, LINK_DOC só em https, formatos do XML novo (DFP e ITR) e antigo (ValorContaN = período N, confirmado conta a conta).
+- Implementadas as fontes cvm_cadastro (empresas versionada por FCA), cvm_demonstracoes (CSVs + índice + capital com escala inferida), cvm_versoes (fila priorizada/retomável/limitada, PDF descartado antes do registro, parsers novo e antigo com defusedxml, validação cruzada), cvm_ipe (eventos por numProtocolo), a carga combinada com preenchimento "revisado" e a escala do capital, e BaseEm.demonstracoes/eventos/indicadores (SQL sob demanda com regras em regras/fundamentos.py).
+- Armazém: Armazem.obter(preparar=), ler_do_zip/listar_zip (leitura em memória com os limites de segurança) e regravar_zip_sem.
+- Carga real 2010-2026 validada numa cópia no scratchpad (FCA, IPE, DFP/ITR; 15 versões pelo ENET); várias surpresas reais tratadas com teste.
+- Etapa 7 (review) pulada por instrução do orquestrador; pendências do usuário em tasks/PENDENCIAS.md ([prd-dados-b3 #6]).
+
+## Arquivos Modificados
+- Novos: src/mercado/fontes/{cvm_comum,cvm_cadastro,cvm_demonstracoes,cvm_versoes,cvm_ipe,cvm}.py, src/mercado/regras/fundamentos.py, src/mercado/derivados/indicadores.sql, tests/fakes/cvm_fixtures.py, tests/fixtures/cvm/*, tests/unit/fontes/test_cvm_*.py, tests/unit/pit/test_indicadores.py, tests/unit/regras/test_fundamentos.py, tests/integracao/test_cvm_pit.py, tests/rede/test_cvm_rede.py, data/logs/carga_cvm_task6.py
+- Alterados: src/mercado/tabelas/{schemas,registro}.py, src/mercado/pit/base_em.py, src/mercado/derivados/__init__.py, src/mercado/regras/liberacao.py, src/mercado/raw/{armazem,extracao}.py, src/mercado/fontes/__init__.py, pyproject.toml, tests/unit/{pit/test_base_em,tabelas/test_registro,raw/test_armazem,raw/test_extracao,regras/test_liberacao}.py, tests/integracao/test_anti_lookahead.py, docs/fontes-de-dados.md, tasks/prd-dados-b3/techspec.md, tasks/PENDENCIAS.md
+
+## Testes Executados
+- uv run pytest -q: 1266 passed, 13 deselected (exit 0)
+- uv run pytest -q -m rede tests/rede/test_cvm_rede.py: 1 passed (exit 0)
+- uv run ruff check . / ruff format --check src tests / mypy: limpos
+
+## Erros Encontrados
+- Dados reais: conta repetida no documento, versão repetida no índice, IPE <= 2015 com numSequencia=0, tesouraria negativa, lucro em 3.09 (Itaú), FCA com classe errada (MGLU3), valor de mercado nulo com tickers= — todos corrigidos com teste (ver memory/task_6.md).
+- Disco com ~8 GB livres impede a carga completa das 7.550 versões anteriores (~28 GB): pendência do usuário.

@@ -34,13 +34,14 @@ import pyarrow as pa
 import pyarrow.dataset as ds
 
 from mercado.config import Config, carregar_config
-from mercado.derivados import sql_precos_ajustados
+from mercado.derivados import sql_indicadores, sql_precos_ajustados
 from mercado.qualidade.estado import Estado, EstadoInvalido, ler_estado
 from mercado.regras.ajuste import TIPOS_DE_RAZAO, TIPOS_EM_DINHEIRO
 from mercado.regras.classes import TPMERC_LOTE
+from mercado.regras.fundamentos import parametros_indicadores
 from mercado.tabelas.escrita import anos_gravados, caminho_particao
 from mercado.tabelas.registro import REGISTRO, SUFIXO_VERSOES, Registro, Tabela
-from mercado.tabelas.schemas import SERIES_MACRO, SchemaInvalido, diferencas_de_schema
+from mercado.tabelas.schemas import INDICADORES, SERIES_MACRO, SchemaInvalido, cnpj_sem_pontuacao, diferencas_de_schema
 
 log = logging.getLogger(__name__)
 
@@ -161,13 +162,28 @@ class BaseEm:
         return self._linhas("proventos", condicoes)
 
     def demonstracoes(self, cnpj: str) -> pl.DataFrame:
-        raise NotImplementedError("demonstrações chegam na Tarefa 6.0 (dados-b3)")
+        """Demonstrações da companhia (`cnpj` com ou sem pontuação) na versão vigente em D de cada documento:
+        a maior versão já liberada (a original antes da reapresentação, RF-12). As versões anteriores ficam na
+        relação `demonstracoes_versoes` de `sql()`."""
+        return self._linhas("demonstracoes", [("cnpj = ?", cnpj_sem_pontuacao(cnpj))])
 
     def indicadores(self, tickers: Sequence[str] | None = None) -> pl.DataFrame:
-        raise NotImplementedError("indicadores chegam na Tarefa 6.0 (dados-b3)")
+        """Indicadores fundamentalistas de cada ação/unit do FCA vigente com preço até D (RF-13), no schema
+        `tabelas.schemas.INDICADORES`, ordenados por ticker: preço de D com os 4 trimestres e o balanço mais
+        recentes liberados (`mercado/derivados/indicadores.sql`, regras em `mercado.regras.fundamentos`)."""
+        parametros = {
+            "d": self.d,
+            "tickers": None if tickers is None else list(tickers),
+            "tpmerc_lote": TPMERC_LOTE,
+            "tipos_em_dinheiro": list(TIPOS_EM_DINHEIRO),
+            **parametros_indicadores(),
+        }
+        return self.sql(sql_indicadores(), parametros).cast(INDICADORES)
 
     def eventos(self, desde: date) -> pl.DataFrame:
-        raise NotImplementedError("Eventos da CVM chegam na Tarefa 6.0 (dados-b3)")
+        """Eventos da CVM (IPE) entregues de `desde` em diante e já liberados em D (o pregão seguinte à entrega),
+        na ordem da entrega no ENET."""
+        return self._linhas("eventos", [("data_entrega >= ?", desde)])
 
     def macro(self, series: Sequence[str]) -> pl.DataFrame:
         """Valores das `series` de `macro` (`cdi`, `ipca`, `pib_var_trimestral`...) já divulgados em D,

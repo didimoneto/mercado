@@ -1,5 +1,5 @@
 """Derivados da base: materializados (Universo e gregas, Tarefa 7.0) e consultas sob demanda usadas por
-`BaseEm` (preço ajustado; indicadores na Tarefa 6.0), que dependem de D e por isso não são gravados."""
+`BaseEm` (preço ajustado e indicadores fundamentalistas), que dependem de D e por isso não são gravados."""
 
 from __future__ import annotations
 
@@ -19,3 +19,8 @@ def sql_precos_ajustados() -> str:
     if _MARCADOR_FATOR not in sql:
         raise ValueError(f"precos_ajustados.sql sem o marcador {_MARCADOR_FATOR}")
     return sql.replace(_MARCADOR_FATOR, sql_fator_data_ex("valor_dinheiro", "razao", "fechamento_data_com"))
+
+
+def sql_indicadores() -> str:
+    """O SQL de `indicadores.sql` (os parâmetros vêm de `mercado.regras.fundamentos.parametros_indicadores`)."""
+    return files(__package__).joinpath("indicadores.sql").read_text(encoding="utf-8")

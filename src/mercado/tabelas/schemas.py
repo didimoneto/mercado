@@ -11,14 +11,15 @@ colunas comuns sem nulos e `liberado_em >= publicado_em`.
 
 from __future__ import annotations
 
+import re
 from collections.abc import Sequence
-from typing import Any
+from typing import Any, overload
 
 import polars as pl
 
 from mercado.regras.lote import TIPO_PRECO
 
-QUALIDADES = ("original", "revisado", "aproximado")
+QUALIDADES = ("original", "revisado", "aproximado")  # da melhor para a pior (o "pior" de vários insumos)
 TIPO_QUALIDADE = pl.Enum(QUALIDADES)
 
 # De onde veio a linha: acrescentadas por `quadro` a partir do bruto (o resto vem da própria fonte).
@@ -201,6 +202,152 @@ ETTJ_SVENSSON = _com_colunas_comuns(
         "beta4": pl.Float64(),
         "lambda1": pl.Float64(),
         "lambda2": pl.Float64(),
+    }
+)
+
+
+# --- CVM (Tarefa 6.0): cadastro (FCA), demonstrações DFP/ITR, composição do capital e Eventos (IPE) ---------
+
+# Valores das contas como a CVM publica (VL_CONTA com 10 casas no CSV; inteiros pt-BR nos XMLs), na escala
+# da coluna `escala` (`ESCALAS_CVM`): o valor em reais é vl_conta × multiplicador da escala.
+TIPO_VALOR_CONTA = pl.Decimal(28, 10)
+
+# Escalas da moeda e das quantidades de ações (ESCALA_MOEDA do CSV; códigos 1 e 2 dos XMLs).
+ESCALAS_CVM = ("UNIDADE", "MIL")
+
+# Pontuação do CNPJ formatado (`00.864.214/0001-06`): as tabelas guardam só os 14 dígitos.
+_PONTUACAO_CNPJ = r"[.\-/]"
+
+
+@overload
+def cnpj_sem_pontuacao(cnpj: str) -> str: ...
+@overload
+def cnpj_sem_pontuacao(cnpj: pl.Expr) -> pl.Expr: ...
+def cnpj_sem_pontuacao(cnpj: str | pl.Expr) -> str | pl.Expr:
+    """`00.864.214/0001-06` -> `00864214000106`, num texto ou numa expressão polars (a regra única de como o
+    CNPJ é guardado; as fontes ainda conferem os 14 dígitos)."""
+    if isinstance(cnpj, str):
+        return re.sub(_PONTUACAO_CNPJ, "", cnpj)
+    return cnpj.str.replace_all(_PONTUACAO_CNPJ, "")
+
+
+# Documentos de demonstrações financeiras (CATEG_DOC do índice).
+TIPOS_DOCUMENTO_CVM = ("DFP", "ITR")
+
+# Demonstrações carregadas (sufixo dos CSVs `<tipo>_cia_aberta_<demonstracao>_<ind|con>_<ano>.csv`).
+DEMONSTRACOES_CVM = ("BPA", "BPP", "DRE", "DFC_MI", "DFC_MD", "DVA")
+
+# Período de cada linha: `saldo` (balanço, na data de referência), `acumulado` (do início do exercício até a
+# data de referência) ou `trimestre` (só os três meses do trimestre; ITR, DRE). No 1º trimestre e na DFP os
+# dois coincidem e só existe `acumulado`.
+PERIODOS_CVM = ("saldo", "acumulado", "trimestre")
+
+DEMONSTRACOES = _com_colunas_comuns(
+    {
+        "cnpj": pl.String(),  # 14 dígitos, sem pontuação
+        "tipo": pl.String(),  # `TIPOS_DOCUMENTO_CVM`
+        "dt_refer": pl.Date(),  # data de referência do documento (fim do trimestre ou do exercício)
+        "versao": pl.Int32(),  # VERSAO do índice (1 = original; reapresentações 2, 3...)
+        "demonstracao": pl.String(),  # `DEMONSTRACOES_CVM`
+        "consolidado": pl.Boolean(),
+        "cd_conta": pl.String(),
+        "periodo": pl.String(),  # `PERIODOS_CVM`
+        "dt_ini_exerc": pl.Date(),  # início do período (nulo no balanço)
+        "dt_fim_exerc": pl.Date(),
+        "ds_conta": pl.String(),
+        "vl_conta": TIPO_VALOR_CONTA,
+        "escala": pl.String(),  # `ESCALAS_CVM`
+        "conta_fixa": pl.Boolean(),  # conta do plano padrão da CVM (ST_CONTA_FIXA = S)
+        "id_doc": pl.Int64(),  # ID_DOC do índice: o documento no ENET (LINK_DOC)
+    }
+)
+
+# Composição do capital, com as quantidades de ações como a companhia informou, na escala `escala_qtd`
+# (ações = quantidade × multiplicador da escala). O CSV da CVM não traz a escala: ela vem do XML do documento
+# ou é inferida (`fontes.cvm_demonstracoes.inferir_escala_qtd`); nula = desconhecida.
+CAPITAL = _com_colunas_comuns(
+    {
+        "cnpj": pl.String(),
+        "tipo": pl.String(),
+        "dt_refer": pl.Date(),
+        "versao": pl.Int32(),
+        "qtd_on": pl.Int64(),  # ações ordinárias do capital integralizado
+        "qtd_pn": pl.Int64(),  # preferenciais (todas as classes)
+        "qtd_total": pl.Int64(),
+        "tesouraria_on": pl.Int64(),
+        "tesouraria_pn": pl.Int64(),
+        "tesouraria_total": pl.Int64(),
+        "escala_qtd": pl.String(),  # `ESCALAS_CVM` ou nula (desconhecida)
+        "id_doc": pl.Int64(),
+    }
+)
+
+# Eventos (IPE): fatos relevantes, comunicados, avisos aos acionistas, calendários etc. O documento fica no link.
+EVENTOS = _com_colunas_comuns(
+    {
+        "num_protocolo": pl.Int64(),  # numProtocolo do link: identifica a entrega no ENET (único em todos os anos)
+        "protocolo": pl.String(),  # Protocolo_Entrega (nulo nos relatórios de proventos e nas entregas até 2015)
+        "versao": pl.Int32(),  # nula nas entregas até 2015
+        "cnpj": pl.String(),
+        "denominacao": pl.String(),
+        "codigo_cvm": pl.String(),
+        "categoria": pl.String(),
+        "tipo": pl.String(),
+        "especie": pl.String(),
+        "assunto": pl.String(),
+        "data_referencia": pl.Date(),
+        "data_entrega": pl.Date(),
+        "apresentacao": pl.String(),  # Tipo_Apresentacao (AP - Apresentação, RE - Reapresentação...)
+        "link": pl.String(),
+    }
+)
+
+# Ticker <-> CNPJ (FCA valor_mobiliario, só ações e units negociadas em bolsa). Cada FCA entregue é uma versão
+# da lista de valores mobiliários da companhia; vale a do maior `id_documento` liberado (o FCA mais recente).
+EMPRESAS = _com_colunas_comuns(
+    {
+        "cnpj": pl.String(),
+        "ticker": pl.String(),
+        "id_documento": pl.Int64(),  # ID_Documento do FCA (sequência do ENET: cresce com a entrega)
+        "dt_refer": pl.Date(),  # Data_Referencia do FCA
+        "denominacao": pl.String(),
+        "valor_mobiliario": pl.String(),  # `Ações Ordinárias`, `Ações Preferenciais`, `Units`
+        "classe_pn": pl.String(),  # sigla da classe preferencial (PNA, PNB...), quando informada
+        "inicio": pl.Date(),  # Data_Inicio_Negociacao (a menor entre as linhas do ticker)
+        "fim": pl.Date(),  # Data_Fim_Negociacao (nula enquanto negocia)
+        "segmento": pl.String(),  # segmento de listagem (Novo Mercado, Nível 1...)
+        "setor": pl.String(),  # Setor_Atividade do FCA geral
+    }
+)
+
+# Saída de `BaseEm.indicadores` (calculada sob demanda em D, não gravada): um ticker por linha, com o preço de
+# D, os fundamentos do último documento liberado e as datas de publicação/liberação do insumo mais recente.
+TIPO_INDICADOR = pl.Float64()
+INDICADORES = pl.Schema(
+    {
+        "ticker": pl.String(),
+        "cnpj": pl.String(),
+        "data_preco": pl.Date(),  # último pregão com fechamento do ticker até D
+        "preco": TIPO_PRECO,
+        "dt_refer": pl.Date(),  # documento mais recente liberado (balanço e fim da janela TTM)
+        "valor_mercado": TIPO_INDICADOR,  # Σ classes: fechamento × ações em circulação (reais)
+        "receita_ttm": TIPO_INDICADOR,
+        "ebitda_ttm": TIPO_INDICADOR,
+        "lucro_ttm": TIPO_INDICADOR,
+        "patrimonio_liquido": TIPO_INDICADOR,
+        "divida_liquida": TIPO_INDICADOR,
+        "p_l": TIPO_INDICADOR,
+        "p_vp": TIPO_INDICADOR,
+        "ev_ebitda": TIPO_INDICADOR,
+        "roe": TIPO_INDICADOR,
+        "roic": TIPO_INDICADOR,
+        "margem_bruta": TIPO_INDICADOR,
+        "margem_liquida": TIPO_INDICADOR,
+        "divida_liquida_ebitda": TIPO_INDICADOR,
+        "dy_12m": TIPO_INDICADOR,
+        "publicado_em": pl.Date(),  # o mais recente entre os insumos
+        "liberado_em": pl.Date(),  # o mais recente entre os insumos (sempre <= D)
+        "qualidade": TIPO_QUALIDADE,  # a pior entre os insumos: demonstrações, capital e FCA (`QUALIDADES`)
     }
 )
 

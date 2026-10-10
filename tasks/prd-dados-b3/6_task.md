@@ -1,5 +1,5 @@
 ---
-status: pending
+status: completed
 title: "Tarefa 6.0: CVM — cadastro, demonstrações com versões originais, Eventos, capital e indicadores"
 type: data
 complexity: high
@@ -29,16 +29,16 @@ Carregar os dados abertos da CVM: vínculo ticker ↔ CNPJ (FCA), demonstraçõe
 
 ## Subtarefas
 
-- [ ] 6.1 Fixtures: recortes de CSVs DFP/ITR de 2 empresas (uma com reapresentação), índice com versões, XML novo (recorte Energisa v1), XML antigo (recorte ITR 3T2011), FCA e IPE
-- [ ] 6.2 Cadastro FCA com testes (troca de ticker)
-- [ ] 6.3 Demonstrações CSV com testes
-- [ ] 6.4 Parser XML novo e antigo com testes; validação cruzada XML × CSV
-- [ ] 6.5 Downloader de versões (fila priorizada, retomada, descarte do PDF) com testes com mock
-- [ ] 6.6 Capital (ou alternativa) com testes
-- [ ] 6.7 IPE com testes
-- [ ] 6.8 Indicadores SQL com testes de resultado conhecido (empresa sintética com 5 trimestres)
-- [ ] 6.9 Teste de integração: `BaseEm` antes e depois de uma reapresentação devolve v1 e v2
-- [ ] 6.10 Rodar todos os testes
+- [x] 6.1 Fixtures: recortes de CSVs DFP/ITR de 2 empresas (uma com reapresentação), índice com versões, XML novo (recorte Energisa v1), XML antigo (recorte ITR 3T2011), FCA e IPE
+- [x] 6.2 Cadastro FCA com testes (troca de ticker)
+- [x] 6.3 Demonstrações CSV com testes
+- [x] 6.4 Parser XML novo e antigo com testes; validação cruzada XML × CSV
+- [x] 6.5 Downloader de versões (fila priorizada, retomada, descarte do PDF) com testes com mock
+- [x] 6.6 Capital (ou alternativa) com testes
+- [x] 6.7 IPE com testes
+- [x] 6.8 Indicadores SQL com testes de resultado conhecido (empresa sintética com 5 trimestres)
+- [x] 6.9 Teste de integração: `BaseEm` antes e depois de uma reapresentação devolve v1 e v2
+- [x] 6.10 Rodar todos os testes
 
 ## Detalhes de Implementação
 
@@ -53,8 +53,8 @@ Ver techspec: "Modelos de Dados" (`empresas`, `demonstracoes`, `capital`, `event
 
 ## Testes da Tarefa
 
-- [ ] Testes de unidade: FCA, CSVs, XML (novo e antigo), downloader, IPE, indicadores
-- [ ] Testes de integração: seleção de versão via `BaseEm`; anti-lookahead cobrindo `demonstracoes`, `capital`, `eventos` e `empresas`
+- [x] Testes de unidade: FCA, CSVs, XML (novo e antigo), downloader, IPE, indicadores
+- [x] Testes de integração: seleção de versão via `BaseEm`; anti-lookahead cobrindo `demonstracoes`, `capital`, `eventos` e `empresas`
 
 <critical>SEMPRE CRIE E EXECUTE OS TESTES DA TAREFA ANTES DE CONSIDERÁ-LA FINALIZADA</critical>
 

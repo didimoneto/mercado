@@ -71,6 +71,11 @@ module = ["pyarrow", "pyarrow.*"]
 ignore_missing_imports = true
 
 [[tool.mypy.overrides]]
+# defusedxml não publica tipos (usado em `mercado.fontes.cvm_versoes`, XMLs da CVM).
+module = ["defusedxml", "defusedxml.*"]
+ignore_missing_imports = true
+
+[[tool.mypy.overrides]]
 # python-bcb não publica tipos (usado só em `mercado.fontes.bcb`, para a URL do SGS e a base do Olinda).
 module = ["bcb", "bcb.*"]
 ignore_missing_imports = true

@@ -17,7 +17,9 @@ from mercado.regras.liberacao import (
     divulgacao_aproximada_ibge,
     expr_liberado_no_pregao,
     fim_do_mes,
+    liberacoes_por_data,
     liberado_em,
+    liberado_entrega_cvm,
     liberado_ibge,
     liberado_meta_selic,
     liberado_provento,
@@ -119,6 +121,30 @@ def test_precos_opcoes_e_indices_liberados_no_proprio_pregao(cal: Calendario) ->
 def test_demonstracoes_ipe_e_avisos_sem_hora(cal: Calendario) -> None:
     # DT_RECEB numa sexta: só entra na segunda, mesmo que tenha sido entregue antes das 17h.
     assert liberado_em(SEX, None, cal) == date(2026, 1, 12)
+
+
+def test_entrega_na_cvm_libera_no_pregao_seguinte(cal: Calendario) -> None:
+    assert liberado_entrega_cvm(QUA, cal) == SEX  # quinta (QUI) não teve pregão
+    assert liberado_entrega_cvm(SEX, cal) == date(2026, 1, 12)
+    assert liberado_entrega_cvm(SAB, cal) == date(2026, 1, 12)
+    assert liberado_entrega_cvm(date(2026, 2, 13), cal) == date(2026, 2, 18)  # projeção: pula o Carnaval
+    # antes do primeiro pregão conhecido: o primeiro pregão (conservador, como nos proventos)
+    assert liberado_entrega_cvm(date(2025, 12, 20), cal) == SEG
+
+
+def test_liberacoes_por_data_aplica_a_regra_uma_vez_por_data_e_preserva_nulos(cal: Calendario) -> None:
+    chamadas: list[date] = []
+
+    def regra(d: date) -> date:
+        chamadas.append(d)
+        return liberado_entrega_cvm(d, cal)
+
+    datas = pl.Series("publicado_em", [SEX, SEX, None, QUA, SEX], dtype=pl.Date())
+    liberadas = liberacoes_por_data(datas, regra)
+    assert liberadas.name == "publicado_em" and liberadas.dtype == pl.Date()
+    assert liberadas.to_list() == [date(2026, 1, 12), date(2026, 1, 12), None, SEX, date(2026, 1, 12)]
+    assert sorted(chamadas) == [QUA, SEX]
+    assert liberacoes_por_data(pl.Series("x", [], dtype=pl.Date()), regra).to_list() == []
 
 
 def test_proventos_pela_aprovacao_com_alerta_se_liberado_depois_da_data_com(cal: Calendario) -> None:

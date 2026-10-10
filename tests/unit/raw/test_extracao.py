@@ -10,7 +10,7 @@ from hypothesis import given, settings
 from hypothesis import strategies as st
 
 from mercado.config import ZipConfig
-from mercado.raw.extracao import ZipRecusado, extrair_zip
+from mercado.raw.extracao import ZipRecusado, extrair_zip, ler_do_zip, listar_zip, regravar_zip_sem
 
 LIMITES = ZipConfig(
     max_descompactado_bytes=50 * 1024 * 1024,
@@ -278,3 +278,61 @@ def test_extensoes_aninhadas_vem_da_configuracao(tmp_path):
     so_zip = LIMITES.model_copy(update={"extensoes_aninhadas": frozenset({".zip"})})
     destino = tmp_path / "out"
     assert _relativos(destino, extrair_zip(arq, destino, so_zip)) == ["x.itr"]
+
+
+# --- leitura em memória e regravação sem entradas (Tarefa 6.0) ---------------------------------------------
+
+
+def test_ler_do_zip_le_uma_entrada_e_entradas_de_zips_internos(tmp_path):
+    n2 = _zip_bytes({"fundo.xml": b"<a/>"})
+    n1 = _zip_bytes({"meio.itr": n2, "meio.txt": b"m"})
+    arq = _zip(tmp_path / "topo.zip", {"doc.zip": n1, "x.csv": b"1"})
+    assert ler_do_zip(arq, ("x.csv",), LIMITES) == b"1"
+    assert ler_do_zip(arq, ("doc.zip", "meio.itr", "fundo.xml"), LIMITES) == b"<a/>"
+    assert sorted(listar_zip(arq, ("doc.zip",), LIMITES)) == ["meio.itr", "meio.txt"]
+
+
+def test_ler_do_zip_recusa_entrada_ausente_aninhamento_e_bomba(tmp_path):
+    arq = _zip(tmp_path / "a.zip", {"x.csv": b"1", "bomba.txt": b"\0" * (5 * 1024 * 1024)})
+    with pytest.raises(ZipRecusado, match="sem a entrada"):
+        ler_do_zip(arq, ("y.csv",), LIMITES)
+    with pytest.raises(ZipRecusado, match="razão de compressão"):
+        ler_do_zip(arq, ("bomba.txt",), LIMITES)
+    n3 = _zip_bytes({"f.txt": b"f"})
+    profundo = _zip(tmp_path / "p.zip", {"a.zip": _zip_bytes({"b.zip": _zip_bytes({"c.zip": n3})})})
+    with pytest.raises(ZipRecusado, match="níveis"):
+        ler_do_zip(profundo, ("a.zip", "b.zip", "c.zip", "f.txt"), LIMITES)
+    nao_zip = tmp_path / "n.zip"
+    nao_zip.write_bytes(b"<html>")
+    with pytest.raises(ZipRecusado, match="não é um ZIP"):
+        listar_zip(nao_zip, (), LIMITES)
+
+
+def test_regravar_zip_sem_descarta_so_as_entradas_pedidas_e_preserva_o_resto(tmp_path):
+    interno = _zip_bytes({"InfoFinaDFin.xml": b"<x/>"})
+    arq = _zip(tmp_path / "doc.zip", {"a.xml": b"<a/>", "doc.pdf": b"%PDF...", "x.itr": interno, "pasta/": b""})
+    descartados = regravar_zip_sem(arq, lambda nome: nome.endswith(".pdf"), LIMITES)
+    assert descartados == ["doc.pdf"]
+    with zipfile.ZipFile(arq) as z:
+        assert sorted(z.namelist()) == ["a.xml", "x.itr"]
+        assert z.read("x.itr") == interno  # ZIP interno copiado byte a byte
+        assert all(i.compress_type == zipfile.ZIP_DEFLATED for i in z.infolist())
+    assert not list(tmp_path.glob("*.regravando"))
+
+
+@pytest.mark.parametrize("nome", ["../fora.xml", "/abs.xml", "a\\b.xml"])
+def test_regravar_zip_sem_recusa_nome_inseguro_e_nao_muda_o_arquivo(tmp_path, nome):
+    arq = _zip(tmp_path / "doc.zip", {nome: b"x", "doc.pdf": b"%PDF"})
+    antes = arq.read_bytes()
+    with pytest.raises(ZipRecusado):
+        regravar_zip_sem(arq, lambda n: n.endswith(".pdf"), LIMITES)
+    assert arq.read_bytes() == antes
+    assert not list(tmp_path.glob("*.regravando"))
+
+
+def test_regravar_zip_sem_recusa_o_que_nao_e_zip(tmp_path):
+    arq = tmp_path / "doc.zip"
+    arq.write_bytes(b"<html>erro</html>")
+    with pytest.raises(ZipRecusado, match="não é um ZIP"):
+        regravar_zip_sem(arq, lambda n: True, LIMITES)
+    assert arq.read_bytes() == b"<html>erro</html>"
