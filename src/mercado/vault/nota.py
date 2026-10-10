@@ -47,8 +47,10 @@ _BOM = "\ufeff"
 _WIKILINK = re.compile(
     r"(?P<embed>!)?\[\[(?P<alvo>[^\[\]|#\n]*)(?:#(?P<secao>[^\[\]|\n]*))?(?:\|(?P<alias>[^\[\]\n]*))?\]\]"
 )
+# A cerca de fechamento usa o mesmo caractere e tem pelo menos o comprimento da de abertura (CommonMark).
 _BLOCO_CODIGO = re.compile(
-    r"^[ \t]{0,3}(?P<cerca>`{3,}|~{3,})[^\n]*\n.*?(?:^[ \t]{0,3}(?P=cerca)[ \t]*$|\Z)", re.M | re.S
+    r"^[ \t]{0,3}(?P<cerca>(?P<c>[`~])(?P=c){2,})[^\n]*\n.*?(?:^[ \t]{0,3}(?P=cerca)(?P=c)*[ \t]*$|\Z)",
+    re.M | re.S,
 )
 _CODIGO_INLINE = re.compile(r"(?P<crases>`+)[^\n]+?(?P=crases)")
 
@@ -97,7 +99,7 @@ def _nfc(texto: str) -> str:
     return unicodedata.normalize("NFC", texto)
 
 
-def _mascarar_codigo(texto: str) -> str:
+def mascarar_codigo(texto: str) -> str:
     """Troca blocos e trechos de código por espaços do mesmo tamanho (preserva as posições)."""
 
     def branco(m: re.Match[str]) -> str:
@@ -117,11 +119,11 @@ def _limpar(parte: str | None) -> str | None:
 def extrair_links(corpo: str) -> list[Link]:
     """Wikilinks de `corpo`, na ordem em que aparecem, fora de código."""
     links: list[Link] = []
-    for m in _WIKILINK.finditer(_mascarar_codigo(corpo)):
+    for m in _WIKILINK.finditer(mascarar_codigo(corpo)):
         alvo = _limpar(m.group("alvo"))
-        if alvo is None:  # `[[#seção]]` (própria nota) ou `[[ ]]`
+        alvo = alvo.removesuffix(".md") if alvo else None
+        if not alvo:  # `[[#seção]]` (própria nota), `[[ ]]` ou `[[.md]]`
             continue
-        alvo = alvo.removesuffix(".md")
         links.append(
             Link(
                 alvo=alvo,
@@ -167,13 +169,20 @@ def ler_nota(caminho: Path) -> Nota:
     return Nota(caminho, nome, MappingProxyType(meta), corpo, tuple(extrair_links(corpo)), erro)
 
 
-def _e_nota(relativo: Path, *, incluir_staging: bool) -> bool:
+def no_vault(relativo: Path, *, incluir_staging: bool) -> bool:
+    """Se o arquivo em `relativo` (caminho relativo à raiz) está fora das pastas que não fazem parte do Vault.
+
+    Vale para notas e anexos: pastas ocultas, `_modelos/`, `_config/`, `_evidencia/` e, salvo `incluir_staging`,
+    `_lotes/` ficam de fora.
+    """
     pastas = relativo.parts[:-1]
     if any(p.startswith(".") or p in PASTAS_IGNORADAS for p in pastas):
         return False
-    if not incluir_staging and PASTA_STAGING in pastas:
-        return False
-    return relativo.name.lower() not in ARQUIVOS_IGNORADOS
+    return incluir_staging or PASTA_STAGING not in pastas
+
+
+def _e_nota(relativo: Path, *, incluir_staging: bool) -> bool:
+    return no_vault(relativo, incluir_staging=incluir_staging) and relativo.name.lower() not in ARQUIVOS_IGNORADOS
 
 
 def listar_notas(raiz: Path, *, incluir_staging: bool = False) -> list[Nota]:

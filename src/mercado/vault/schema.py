@@ -34,10 +34,20 @@ from __future__ import annotations
 from collections.abc import Mapping
 from datetime import date
 from pathlib import Path
-from typing import Annotated, Literal, Self, get_args
+from typing import Annotated, Literal, NamedTuple, Self, get_args
 
-from pydantic import BaseModel, ConfigDict, Field, StringConstraints, TypeAdapter, ValidationError, model_validator
-from pydantic_core import ErrorDetails
+from pydantic import (
+    AfterValidator,
+    BaseModel,
+    BeforeValidator,
+    ConfigDict,
+    Field,
+    StringConstraints,
+    TypeAdapter,
+    ValidationError,
+    model_validator,
+)
+from pydantic_core import ErrorDetails, PydanticCustomError
 
 from mercado.vault.nota import Nota
 
@@ -76,6 +86,14 @@ Url = Annotated[str, StringConstraints(pattern=r"^https?://\S+$")]
 Wikilink = Annotated[str, StringConstraints(pattern=r"^\[\[[^\[\]]+\]\]$")]
 
 
+def _nao_vazia[T](itens: tuple[T, ...]) -> tuple[T, ...]:
+    # Checado depois dos itens: com `Field(min_length=1)`, um item inválido também gera um falso
+    # "too_short" (o pydantic só conta os itens válidos de uma tupla).
+    if not itens:
+        raise PydanticCustomError("too_short", "precisa de ao menos um item")
+    return itens
+
+
 class _Modelo(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True)
 
@@ -108,6 +126,14 @@ class Vigencia(_Modelo):
         return self
 
 
+def _nulo_vazio(valor: object) -> object:
+    return () if valor is None else valor
+
+
+FontesOpcionais = Annotated[tuple[Fonte, ...], BeforeValidator(_nulo_vazio)]
+"""`fontes` opcional (moc, licao): em branco no YAML (`fontes:`) é o mesmo que ausente, sem erro."""
+
+
 class _Obsidian(_Modelo):
     """Campos que o Obsidian grava por conta própria (Properties)."""
 
@@ -126,7 +152,7 @@ class _Curada(_Obsidian):
 
 
 class _ComFontes(_Curada):
-    fontes: tuple[Fonte, ...] = Field(min_length=1)
+    fontes: Annotated[tuple[Fonte, ...], AfterValidator(_nao_vazia)]
 
 
 class Conceito(_ComFontes):
@@ -153,7 +179,7 @@ class Regra(_ComFontes):
 
 class Moc(_Curada):
     tipo: Literal["moc"]
-    fontes: tuple[Fonte, ...] = ()
+    fontes: FontesOpcionais = ()
 
 
 class Licao(_Curada):
@@ -165,11 +191,11 @@ class Licao(_Curada):
     """
 
     tipo: Literal["licao"]
-    fontes: tuple[Fonte, ...] = ()
+    fontes: FontesOpcionais = ()
     rodada: Kebab
     split: Literal["treino"]
     periodo_evidencia: Periodo
-    conceitos: tuple[Wikilink, ...] = Field(min_length=1)
+    conceitos: Annotated[tuple[Wikilink, ...], AfterValidator(_nao_vazia)]
 
 
 class Diario(_Obsidian):
@@ -187,25 +213,46 @@ ModeloNota = Annotated[
 _ADAPTADOR: TypeAdapter[ModeloNota] = TypeAdapter(ModeloNota)
 
 
-class FrontmatterInvalido(ValueError):
-    """Frontmatter ausente, ilegível ou fora do schema do tipo. `erros` = [(campo, mensagem)]."""
+class ErroDeCampo(NamedTuple):
+    """Um erro do schema: `campo` (ex.: `fontes.0.url`), `tipo` do erro do pydantic e `mensagem`.
 
-    def __init__(self, erros: list[tuple[str, str]], caminho: Path | None = None) -> None:
+    `tipo` é o do pydantic (`missing`, `literal_error`, `too_short`...), com duas convenções: campo nulo no YAML
+    (`data_conhecimento:` em branco) conta como `missing`, e falha de leitura do arquivo é `leitura`.
+    """
+
+    campo: str
+    tipo: str
+    mensagem: str
+
+
+class FrontmatterInvalido(ValueError):
+    """Frontmatter ausente, ilegível ou fora do schema do tipo. `erros` = [`ErroDeCampo`]."""
+
+    def __init__(self, erros: list[ErroDeCampo], caminho: Path | None = None) -> None:
         self.erros = erros
         self.caminho = caminho
         onde = f"{caminho.as_posix()}: " if caminho is not None else ""
-        detalhes = "; ".join(f"{campo}: {msg}" if campo else msg for campo, msg in erros)
+        detalhes = "; ".join(f"{e.campo}: {e.mensagem}" if e.campo else e.mensagem for e in erros)
         super().__init__(f"{onde}frontmatter inválido — {detalhes}")
 
 
 _ERROS_DO_DISCRIMINADOR = frozenset({"union_tag_invalid", "union_tag_not_found"})
+_ERROS_SEM_NULO_AUSENTE = _ERROS_DO_DISCRIMINADOR | {"extra_forbidden"}
+"""Erros em que um `input` None não quer dizer campo em branco (campo desconhecido continua desconhecido)."""
 
 
 def _campo(err: ErrorDetails) -> str:
     # Nos erros de um membro da união discriminada, loc[0] é sempre a tag (ex.: ('caso', 'data_conhecimento')).
     # Os erros do próprio discriminador (`tipo` ausente ou desconhecido) não têm loc de membro.
     loc = err["loc"] if err["type"] in _ERROS_DO_DISCRIMINADOR else err["loc"][1:]
-    return ".".join(str(p) for p in loc)
+    # Erros sem `loc` são do discriminador: `tipo` ausente ou desconhecido.
+    return ".".join(str(p) for p in loc) or "tipo"
+
+
+def _tipo_do_erro(err: ErrorDetails) -> str:
+    # Campo em branco no YAML chega como None: para o schema, é o mesmo que ausente (o modelo de nota deixa
+    # campos obrigatórios em branco). Campo desconhecido em branco continua `extra_forbidden`.
+    return "missing" if err["type"] not in _ERROS_SEM_NULO_AUSENTE and err.get("input") is None else err["type"]
 
 
 def validar_frontmatter(meta: Mapping[str, object], *, caminho: Path | None = None) -> ModeloNota:
@@ -213,13 +260,12 @@ def validar_frontmatter(meta: Mapping[str, object], *, caminho: Path | None = No
     try:
         return _ADAPTADOR.validate_python(dict(meta))
     except ValidationError as e:
-        # Erros sem `loc` são do discriminador: `tipo` ausente ou desconhecido.
-        erros = [(_campo(err) or "tipo", err["msg"]) for err in e.errors()]
+        erros = [ErroDeCampo(_campo(err), _tipo_do_erro(err), err["msg"]) for err in e.errors()]
         raise FrontmatterInvalido(erros, caminho) from e
 
 
 def validar_nota(nota: Nota) -> ModeloNota:
     """Valida o frontmatter de uma `Nota` lida do disco (um erro de leitura também vira `FrontmatterInvalido`)."""
     if nota.erro is not None:
-        raise FrontmatterInvalido([("", nota.erro)], nota.caminho)
+        raise FrontmatterInvalido([ErroDeCampo("", "leitura", nota.erro)], nota.caminho)
     return validar_frontmatter(nota.meta, caminho=nota.caminho)

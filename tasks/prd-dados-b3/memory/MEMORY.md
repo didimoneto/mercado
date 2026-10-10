@@ -43,6 +43,7 @@ Manter apenas contexto duravel e cross-task. Nao duplicar fatos obvios do reposi
 - Separador `\` em ZIPs antigos da CVM é recusado hoje (ver memory/task_1.md Follow-up).
 
 ## Handoffs
+- Estrutura `Problema` já existe em `mercado.problemas` (criada pela Tarefa 2.0 do `memoria-vault`): `Problema(severidade, check, onde, descricao, trecho)`, `Severidade` crítico/alerta/informativo, `tem_critico`, `formatar_texto`, `formatar_markdown(titulo=)`. A Tarefa 8.0 deve reutilizá-la (`onde` = `fonte/tabela`, exemplos/contagem no `trecho` ou estendendo a dataclass), sem criar outra.
 - Para 4.0–7.0: cada fonte nova registra suas tabelas e calcula `liberado_em` pela `regras.liberacao`; datas sem hora precisam mapear as datas únicas pelo escalar (não há `expr_` geral).
 - Regravar `data/parquet` do COTAHIST depois de mudar a normalização: `uv run python data/logs/carga_cotahist_task2.py "$PWD/data" 2010-01-01 <hoje>` (~80 s; segura o lock do manifesto).
 - Para 9.0: `carregar_cotahist` refaz todos os anos a cada chamada; o diário do dia dá 404 até ~21h45 e vira linha `falha`.

@@ -13,7 +13,7 @@ periodo_evidencia:
 conceitos:
   - "[[conceito-corrigido]]"
 ---
-<!-- Formato em licoes/README.md. Regra geral e atemporal: sem tickers nem datas. -->
+<!-- Formato em licoes/README.md. Regra geral e atemporal: sem tickers nem datas. A verificação de integridade ignora as URLs e a data de consulta só na seção "## Fontes" e, nos links para Casos, só o nome do Caso (a seção e o alias contam); exceções em _config/permitidos.yaml. -->
 # {{title}}
 
 **Regra.** O que fazer diferente, em uma frase.

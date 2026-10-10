@@ -1,5 +1,5 @@
 ---
-status: pending
+status: completed
 title: "Tarefa 2.0: Verificação de integridade do Vault"
 type: knowledge
 complexity: medium
@@ -24,12 +24,12 @@ Implementar os checks automáticos que garantem a qualidade estrutural e tempora
 
 ## Subtarefas
 
-- [ ] 2.1 Estrutura `Problema` compartilhada
-- [ ] 2.2 Um teste por check com Vault mínimo defeituoso e limpo; implementação de cada check
-- [ ] 2.3 Lista de permitidos com testes (exceção respeitada; fora da lista continua erro)
-- [ ] 2.4 Comando CLI e relatório com testes
-- [ ] 2.5 Teste de integração: Vault real da tarefa 1 passa sem erros
-- [ ] 2.6 Rodar todos os testes
+- [x] 2.1 Estrutura `Problema` compartilhada
+- [x] 2.2 Um teste por check com Vault mínimo defeituoso e limpo; implementação de cada check
+- [x] 2.3 Lista de permitidos com testes (exceção respeitada; fora da lista continua erro)
+- [x] 2.4 Comando CLI e relatório com testes
+- [x] 2.5 Teste de integração: Vault real da tarefa 1 passa sem erros
+- [x] 2.6 Rodar todos os testes
 
 ## Detalhes de Implementação
 
@@ -43,8 +43,8 @@ Ver techspec: "Integridade da Avaliação" (detecção de datas e tickers) e "In
 
 ## Testes da Tarefa
 
-- [ ] Testes de unidade: cada check e a lista de permitidos
-- [ ] Testes de integração: comando `mercado vault integridade` sobre fixture defeituosa e sobre o Vault real
+- [x] Testes de unidade: cada check e a lista de permitidos
+- [x] Testes de integração: comando `mercado vault integridade` sobre fixture defeituosa e sobre o Vault real
 
 <critical>SEMPRE CRIE E EXECUTE OS TESTES DA TAREFA ANTES DE CONSIDERÁ-LA FINALIZADA</critical>
 

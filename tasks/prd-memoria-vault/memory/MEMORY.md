@@ -4,6 +4,7 @@ Manter apenas contexto duravel e cross-task. Nao duplicar fatos obvios do reposi
 
 ## Estado Atual
 - Tarefa 1.0 concluída: `knowledge/` (estrutura, mapas, modelos, `.obsidian/`), `mercado.vault.nota` e `mercado.vault.schema`.
+- Tarefa 2.0 concluída: `mercado.problemas` (Problema/Severidade/relatórios, compartilhado com `dados-b3`), `mercado.vault.integridade` (`checar`, `checar_vault`, `carregar_permitidos`) e `mercado vault integridade`.
 
 ## Decisoes Compartilhadas
 - `Nota.meta` é bruto; validar com `schema.validar_nota` (`FrontmatterInvalido`). Erros de leitura em `Nota.erro`. `listar_notas` mostra duplicados; `carregar_vault` levanta `NomeDuplicado`.
@@ -13,6 +14,8 @@ Manter apenas contexto duravel e cross-task. Nao duplicar fatos obvios do reposi
 - Loader ignora `_modelos/`, `_config/`, `_evidencia/`, pastas ocultas, `README.md` e `_lotes/` (salvo `incluir_staging`).
 - Diário segue o formato do techspec `modo-ao-vivo`; Lição segue esta techspec (divergência com `revisor` em PENDENCIAS).
 
+- Integridade: `checar_vault(raiz, incluir_staging=)` → `list[Problema]` (todos `CRITICO`); bloquear com `problemas.tem_critico`. Temporais ignoram frontmatter, código, URLs, `consultado em AAAA-MM-DD`, links para Casos e `_config/permitidos.yaml`. Órfãs dispensam `moc`/`diario`. `VAULT_PADRAO` fica em `mercado.vault.nota`.
+
 ## Aprendizados Compartilhados
 - Context7 indisponível nas sessões autônomas: conferir APIs por introspecção do pacote instalado.
 - Arquivos de teste precisam de basename único (sem `__init__.py` em `tests/`): usar prefixo `test_vault_`.
@@ -21,4 +24,5 @@ Manter apenas contexto duravel e cross-task. Nao duplicar fatos obvios do reposi
 - Formato da Lição (frontmatter vs `_evidencia/`) a decidir pelo usuário antes das Tarefas 3.0/5.0 do revisor.
 
 ## Handoffs
+- Para a Tarefa 5.0: com `--incluir-staging`, notas novas do lote são órfãs até um MOC linkar para elas e uma cópia do MOC no staging com o nome do aprovado vira `nome-duplicado`; o `aprovar` deve checar o estado pós-movimento (ex.: em diretório temporário).
 - Para a Tarefa 3.0 (já nos requirements de `3_task.md`): na cópia materializada, retirar também `rodada`, `split` e `periodo_evidencia` do frontmatter das Lições (prometido em `knowledge/licoes/README.md`), além de `lote`, `status`, `confianca`.

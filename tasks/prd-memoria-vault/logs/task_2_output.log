@@ -1,0 +1,33 @@
+# Log da Tarefa 2 - Verificação de integridade do Vault
+Data: 2026-10-10T00:49:55Z
+Status: completed
+
+## Resumo da Execucao
+- Etapa 0: nenhum conflito PRD/techspec/ADRs; dependência 1.0 completed.
+- Baseline: árvore git limpa; 563 passed, 1 deselected.
+- Criado `mercado.problemas` (estrutura Problema + relatório texto/markdown compartilhados com dados-b3).
+- Criado `mercado.vault.integridade` com os checks do RF-20 (estruturais e temporais) e lista de permitidos.
+- CLI `mercado vault integridade [--incluir-staging] [--vault] [--relatorio]` (0 sem problemas, 1 com problemas).
+- Schema: lista não vazia via AfterValidator (evita falso too_short do pydantic); TIPOS_COM_FONTES.
+- nota.py: mascarar_codigo público; correções menores da review da Tarefa 1.0 (cerca longa, [[.md]]).
+- Modelos de nota e mapa raiz documentam o que a integridade ignora e onde ficam as exceções.
+- Etapa 7 (review) pulada por instrução do orquestrador (outra etapa faz a review).
+
+## Arquivos Modificados
+- Novos: src/mercado/problemas.py, src/mercado/vault/integridade.py, knowledge/_config/permitidos.yaml,
+  tests/unit/test_problemas.py, tests/unit/vault/test_vault_integridade.py,
+  tests/integracao/vault/test_vault_integridade_cli.py, tests/fixtures/vault/{limpo,defeituoso}/
+- Modificados: src/mercado/cli.py, src/mercado/vault/{__init__,nota,schema}.py,
+  tests/unit/vault/test_vault_{nota,schema}.py, knowledge/00-mapa.md,
+  knowledge/_modelos/{conceito,setor,regra,licao}.md, tasks/prd-memoria-vault/{2_task.md,tasks.md,memory/*}
+
+## Testes Executados
+- uv run pytest -q → 653 passed, 1 deselected (exit 0)
+- uv run ruff check src tests → All checks passed
+- uv run mypy → Success: no issues found in 30 source files
+- uv run mercado vault integridade → "nenhum problema" (exit 0)
+- uv run mercado vault integridade --vault tests/fixtures/vault/defeituoso → 11 problemas (exit 1)
+
+## Erros Encontrados
+- pydantic: tupla com Field(min_length=1) gera falso "too_short" quando um item falha → trocado por AfterValidator.
+- Heredoc python com replace falhou numa asserção (sem gravar) → edição refeita com a ferramenta Edit.

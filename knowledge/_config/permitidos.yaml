@@ -1,0 +1,13 @@
+# Exceções dos checks temporais da integridade do Vault (`mercado vault integridade`).
+#
+# Notas de conceito, setor e lição não podem citar anos nem códigos de negociação; notas de regra não
+# podem citar códigos de negociação (anos são permitidos). Quando um trecho com ano ou código não é um
+# evento datado nem um ativo específico (ex.: o número de uma lei citado numa nota de conceito), ele pode
+# entrar aqui. Cada exceção leva o trecho exato, o motivo e, opcionalmente, as notas em que vale
+# (vazio = em qualquer nota). Fora desta lista, o trecho continua sendo erro.
+#
+# Exemplo:
+#   - trecho: "Lei 11.033/2004"
+#     motivo: número da lei que define a tributação de renda variável, não um evento datado
+#     notas: [tributacao-de-acoes-no-swing-trade]
+permitidos: []

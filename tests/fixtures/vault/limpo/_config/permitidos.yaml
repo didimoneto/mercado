@@ -1,0 +1,4 @@
+permitidos:
+  - trecho: "Lei 11.033/2004"
+    motivo: número de lei, não evento datado
+    notas: [delta]

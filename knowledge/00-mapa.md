@@ -40,7 +40,8 @@ abertos), verificadas contra as fontes citadas e aprovadas pelo usuário.
 
 - Uma nota = um conceito. Nomes em kebab-case, únicos e estáveis; ligações por wikilinks.
 - Notas de conceito, regra e setor são atemporais: sem anos de eventos nem códigos de negociação.
-  Exemplos históricos ficam nos Casos.
+  Exemplos históricos ficam nos Casos. A verificação de integridade (`mercado vault integridade`) confere
+  isso; as exceções aceitas ficam em `_config/permitidos.yaml`.
 - Notas de regra trazem a vigência (início e fim) de cada versão da regra.
 - As Lições do revisor ficam na pasta `licoes/` e o Diário do Paper trading na pasta `diario/`; o formato
   de cada uma está no `README.md` da pasta.

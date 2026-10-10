@@ -1,7 +1,11 @@
 """Linha de comando `mercado`. No grupo `dados`, `consultar` funciona; os demais ainda são cascas.
 
-Códigos de saída (techspec): 0 = base apta, 2 = base não apta (ou uso inválido), 1 = erro.
-`consultar --permitir-nao-apta` sai com 0 mesmo numa base não apta (só para exploração).
+Códigos de saída do grupo `dados` (techspec `dados-b3`): 0 = base apta, 2 = base não apta (ou uso
+inválido), 1 = erro. `consultar --permitir-nao-apta` sai com 0 mesmo numa base não apta (só para
+exploração).
+
+Grupo `vault` (techspec `memoria-vault`): `integridade` sai com 0 sem problemas, 1 com problemas (ou se o
+Vault não pode ser lido) e 2 em uso inválido.
 """
 
 from __future__ import annotations
@@ -9,6 +13,7 @@ from __future__ import annotations
 import logging
 import sys
 from datetime import UTC, datetime
+from pathlib import Path
 from typing import Annotated
 
 import duckdb
@@ -16,9 +21,11 @@ import polars as pl
 import typer
 
 from mercado.carga import log_da_carga, novo_carga_id
-from mercado.config import carregar_config
+from mercado.config import VAULT_PADRAO, carregar_config
 from mercado.pit.base_em import BaseEm, BaseNaoApta
+from mercado.problemas import formatar_markdown, formatar_texto, tem_critico
 from mercado.tabelas.schemas import SchemaInvalido
+from mercado.vault.integridade import PermitidosInvalido, checar_vault
 
 log = logging.getLogger(__name__)
 
@@ -29,6 +36,8 @@ app = typer.Typer(
 )
 dados = typer.Typer(help="Camada de dados ponto-no-tempo da B3.", no_args_is_help=True)
 app.add_typer(dados, name="dados")
+vault = typer.Typer(help="Vault de conhecimento (knowledge/).", no_args_is_help=True)
+app.add_typer(vault, name="vault")
 
 _FORMATO_DATA = ["%Y-%m-%d"]
 
@@ -114,3 +123,28 @@ def consultar(
         return
     with pl.Config(tbl_rows=linhas, tbl_cols=-1, fmt_str_lengths=80, tbl_width_chars=200):
         typer.echo(str(resultado))
+
+
+@vault.command()
+def integridade(
+    incluir_staging: Annotated[
+        bool, typer.Option(help="Inclui as notas dos Lotes de curadoria em revisão (knowledge/_lotes/).")
+    ] = False,
+    raiz: Annotated[Path, typer.Option("--vault", help="Raiz do Vault.")] = VAULT_PADRAO,
+    relatorio: Annotated[Path | None, typer.Option(help="Também grava o relatório em markdown neste arquivo.")] = None,
+) -> None:
+    """Verifica a integridade do Vault (estrutura e regras temporais) e imprime cada problema com o trecho.
+
+    Saída 0 = sem problemas, 1 = com problemas (ou Vault ilegível, ou relatório que não pôde ser gravado).
+    """
+    try:
+        problemas = checar_vault(raiz, incluir_staging=incluir_staging)
+        typer.echo(formatar_texto(problemas), nl=False)
+        if relatorio is not None:
+            relatorio.parent.mkdir(parents=True, exist_ok=True)
+            relatorio.write_text(formatar_markdown(problemas, titulo="Integridade do Vault"), encoding="utf-8")
+    except (OSError, PermitidosInvalido) as erro:
+        typer.echo(f"erro: {erro}", err=True)
+        raise typer.Exit(code=1) from erro
+    if tem_critico(problemas):
+        raise typer.Exit(code=1)

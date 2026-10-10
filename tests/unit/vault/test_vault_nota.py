@@ -3,7 +3,15 @@ from pathlib import Path
 
 import pytest
 
-from mercado.vault.nota import Link, NomeDuplicado, carregar_vault, extrair_links, ler_nota, listar_notas
+from mercado.vault.nota import (
+    Link,
+    NomeDuplicado,
+    carregar_vault,
+    extrair_links,
+    ler_nota,
+    listar_notas,
+    mascarar_codigo,
+)
 
 FM_CONCEITO = """---
 tipo: conceito
@@ -113,6 +121,26 @@ def test_links_em_codigo_sao_ignorados() -> None:
 
 def test_bloco_de_codigo_sem_fechamento_vai_ate_o_fim() -> None:
     assert [lk.alvo for lk in extrair_links("[[a]]\n```\n[[b]]\n")] == ["a"]
+
+
+def test_cerca_de_fechamento_mais_longa_fecha_o_bloco() -> None:
+    assert [lk.alvo for lk in extrair_links("````\n[[a]]\n`````\n[[b]]")] == ["b"]
+
+
+def test_cerca_de_outro_caractere_nao_fecha_o_bloco() -> None:
+    assert [lk.alvo for lk in extrair_links("```\n[[a]]\n~~~\n[[b]]\n```\n[[c]]")] == ["c"]
+
+
+def test_alvo_so_com_extensao_md_nao_vira_link() -> None:
+    assert extrair_links("[[.md]]") == []
+
+
+def test_mascarar_codigo_preserva_posicoes() -> None:
+    texto = "a `x` b\n```\n2015\n```\nfim"
+    mascarado = mascarar_codigo(texto)
+    assert len(mascarado) == len(texto)
+    assert "2015" not in mascarado and "x" not in mascarado
+    assert mascarado.endswith("fim") and mascarado.count("\n") == texto.count("\n")
 
 
 def test_colchetes_incompletos_nao_viram_link() -> None:

@@ -12,7 +12,7 @@ vigencia:
   inicio:                   # primeiro dia em que esta versão da regra vale (AAAA-MM-DD)
   fim:                      # último dia; vazio = ainda vigente
 ---
-<!-- Nota de regra: pode citar números de lei e datas de vigência, mas não códigos de negociação. Uma nota por versão da regra; versões ligadas entre si. -->
+<!-- Nota de regra: pode citar números de lei e datas de vigência, mas não códigos de negociação. Uma nota por versão da regra; versões ligadas entre si. A verificação de integridade ignora as URLs e a data de consulta só na seção "## Fontes" e, nos links para Casos, só o nome do Caso (a seção e o alias contam); exceções em _config/permitidos.yaml. -->
 # {{title}}
 
 **Regra.** O que a regra determina, em uma ou duas frases.

@@ -19,6 +19,8 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_valida
 
 RAIZ_PROJETO = Path(__file__).resolve().parents[2]
 ARQUIVO_PADRAO = RAIZ_PROJETO / "config" / "dados.yaml"
+VAULT_PADRAO = RAIZ_PROJETO / "knowledge"
+"""O Vault de conhecimento versionado do projeto (mesma ressalva do modo editável acima)."""
 VARIAVEL_DADOS = "MERCADO_DATA"
 VARIAVEL_CONFIG = "MERCADO_CONFIG"
 

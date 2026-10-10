@@ -10,6 +10,7 @@ from mercado.vault.schema import (
     Caso,
     Conceito,
     Diario,
+    ErroDeCampo,
     Fonte,
     FrontmatterInvalido,
     Licao,
@@ -237,7 +238,7 @@ def test_mensagem_traz_o_caminho() -> None:
         validar_frontmatter(sem(VALIDOS["caso"][0], "data_conhecimento"), caminho=Path("casos/x.md"))
     assert erro.value.caminho == Path("casos/x.md")
     assert "casos/x.md" in str(erro.value)
-    assert erro.value.erros  # lista de (campo, mensagem)
+    assert erro.value.erros == [ErroDeCampo("data_conhecimento", "missing", "Field required")]
 
 
 def test_areas_estaveis() -> None:
@@ -279,3 +280,52 @@ def test_validar_nota_com_erro_de_leitura(tmp_path: Path) -> None:
     with pytest.raises(FrontmatterInvalido) as erro:
         validar_nota(ler_nota(caminho))
     assert "YAML" in str(erro.value) and erro.value.caminho == caminho
+
+
+def erros(meta: dict[str, Any]) -> list[tuple[str, str]]:
+    """(campo, tipo) de cada erro do schema para `meta`."""
+    with pytest.raises(FrontmatterInvalido) as erro:
+        validar_frontmatter(meta)
+    return [(e.campo, e.tipo) for e in erro.value.erros]
+
+
+@pytest.mark.parametrize("tipo", sorted(VALIDOS))
+def test_fontes_obrigatorio_so_nos_tipos_com_fontes(tipo: str) -> None:
+    meta = sem(VALIDOS[tipo][0], "fontes")
+    if tipo in {"conceito", "caso", "regra", "setor", "fonte"}:
+        assert erros(meta) == [("fontes", "missing")]
+        assert erros(com(meta, fontes=None)) == [("fontes", "missing")]  # `fontes:` em branco
+        assert erros(com(meta, fontes=[])) == [("fontes", "too_short")]
+    else:
+        validar_frontmatter(meta)
+        if tipo != "diario":  # `fontes:` em branco é o mesmo que ausente onde é opcional
+            modelo = validar_frontmatter(com(meta, fontes=None))
+            assert isinstance(modelo, Moc | Licao) and modelo.fontes == ()
+
+
+def test_tipo_do_erro_distingue_campo_em_branco_de_valor_errado() -> None:
+    caso = VALIDOS["caso"][0]
+    assert erros(com(caso, data_conhecimento=None)) == [("data_conhecimento", "missing")]
+    assert erros(com(caso, data_conhecimento=2015)) == [("data_conhecimento", "date_type")]
+    # Campo desconhecido em branco continua desconhecido.
+    assert erros(com(VALIDOS["conceito"][0], data_conhecimento=None)) == [("data_conhecimento", "extra_forbidden")]
+    assert erros({}) == [("tipo", "union_tag_not_found")]
+
+
+def test_erro_de_leitura_tem_tipo_leitura(tmp_path: Path) -> None:
+    caminho = tmp_path / "x.md"
+    caminho.write_text("---\ntags: [a\n---\n", encoding="utf-8")
+    with pytest.raises(FrontmatterInvalido) as erro:
+        validar_nota(ler_nota(caminho))
+    ((campo, tipo, _),) = erro.value.erros
+    assert (campo, tipo) == ("", "leitura")
+
+
+def test_item_invalido_nao_gera_falso_erro_de_lista_vazia() -> None:
+    fontes = [{"url": "ftp://x", "consultado_em": date(2026, 10, 9)}]
+    with pytest.raises(FrontmatterInvalido) as erro:
+        validar_frontmatter(com(VALIDOS["conceito"][0], fontes=fontes))
+    assert [e.campo for e in erro.value.erros] == ["fontes.0.url"]
+    with pytest.raises(FrontmatterInvalido) as erro:
+        validar_frontmatter(com(VALIDOS["licao"][0], conceitos=["delta"]))
+    assert [e.campo for e in erro.value.erros] == ["conceitos.0"]
