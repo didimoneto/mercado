@@ -1,5 +1,7 @@
 # dados locais (brutos, parquet, duckdb, logs, relatórios de qualidade)
 /data/
+# cópias do Vault em D e demais artefatos de execução (techspec memoria-vault)
+/runs/
 # ambiente Python
 .venv/
 __pycache__/

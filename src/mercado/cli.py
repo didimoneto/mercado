@@ -5,7 +5,8 @@ inválido), 1 = erro. `consultar --permitir-nao-apta` sai com 0 mesmo numa base 
 exploração).
 
 Grupo `vault` (techspec `memoria-vault`): `integridade` sai com 0 sem problemas, 1 com problemas (ou se o
-Vault não pode ser lido) e 2 em uso inválido.
+Vault não pode ser lido) e 2 em uso inválido; `materializar` sai com 0 e imprime o caminho da cópia, 1 se a
+cópia não pôde ser gerada e 2 em uso inválido (inclusive D que não é pregão).
 """
 
 from __future__ import annotations
@@ -21,11 +22,14 @@ import polars as pl
 import typer
 
 from mercado.carga import log_da_carga, novo_carga_id
-from mercado.config import VAULT_PADRAO, carregar_config
+from mercado.config import COPIAS_VAULT_PADRAO, VAULT_PADRAO, carregar_config
 from mercado.pit.base_em import BaseEm, BaseNaoApta
 from mercado.problemas import formatar_markdown, formatar_texto, tem_critico
+from mercado.regras.calendario import CalendarioIndisponivel, calendario_da_base
 from mercado.tabelas.schemas import SchemaInvalido
 from mercado.vault.integridade import PermitidosInvalido, checar_vault
+from mercado.vault.materializar import CacheInvalido, DataNaoEPregao, VazamentoNaCopia, materializar
+from mercado.vault.nota import NomeDuplicado
 
 log = logging.getLogger(__name__)
 
@@ -148,3 +152,33 @@ def integridade(
         raise typer.Exit(code=1) from erro
     if tem_critico(problemas):
         raise typer.Exit(code=1)
+
+
+@vault.command("materializar")
+def vault_materializar(
+    em: Annotated[datetime, typer.Option(formats=_FORMATO_DATA, help="Data de decisão D (AAAA-MM-DD), um pregão.")],
+    destino: Annotated[
+        Path, typer.Option(help="Pasta das cópias; a cópia fica em <destino>/<hash do conteúdo>/.")
+    ] = COPIAS_VAULT_PADRAO,
+    raiz: Annotated[Path, typer.Option("--vault", help="Raiz do Vault.")] = VAULT_PADRAO,
+) -> None:
+    """Gera (ou reaproveita) a cópia filtrada do Vault como visto em D e imprime o caminho dela.
+
+    A cópia tem só as notas aprovadas e visíveis em D, sem links nem menções a notas ocultas, sem os campos de
+    curadoria e com `.origem.json`. Lições ficam ocultas (política padrão até o PRD `revisor`). D precisa ser
+    pregão, conferido com os pregões da base; sem pregões na base, um aviso diz que D não foi conferida. Saída
+    0 = ok, 1 = cópia não gerada (Vault ilegível, nome duplicado, menção a nota oculta fora de link, cache
+    corrompido ou D fora do calendário), 2 = uso inválido (inclusive D que não é pregão).
+    """
+    try:
+        calendario = calendario_da_base(carregar_config().parquet_dir)
+        if calendario is None:
+            typer.echo("aviso: a base não tem pregões; não foi conferido que D é pregão", err=True)
+        copia = materializar(raiz, em.date(), destino=destino, calendario=calendario)
+    except DataNaoEPregao as erro:
+        typer.echo(f"erro: {erro}", err=True)
+        raise typer.Exit(code=2) from erro
+    except (OSError, ValueError, NomeDuplicado, VazamentoNaCopia, CacheInvalido, CalendarioIndisponivel) as erro:
+        typer.echo(f"erro: {erro}", err=True)
+        raise typer.Exit(code=1) from erro
+    typer.echo(str(copia))

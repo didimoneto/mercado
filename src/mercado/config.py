@@ -21,6 +21,8 @@ RAIZ_PROJETO = Path(__file__).resolve().parents[2]
 ARQUIVO_PADRAO = RAIZ_PROJETO / "config" / "dados.yaml"
 VAULT_PADRAO = RAIZ_PROJETO / "knowledge"
 """O Vault de conhecimento versionado do projeto (mesma ressalva do modo editável acima)."""
+COPIAS_VAULT_PADRAO = RAIZ_PROJETO / "runs" / "vault"
+"""Onde ficam as cópias filtradas do Vault em D (`mercado vault materializar`), uma pasta por hash (fora do git)."""
 VARIAVEL_DADOS = "MERCADO_DATA"
 VARIAVEL_CONFIG = "MERCADO_CONFIG"
 

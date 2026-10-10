@@ -1,5 +1,5 @@
 ---
-status: pending
+status: completed
 title: "Tarefa 3.0: Visibilidade em D e cópia filtrada do Vault"
 type: knowledge
 complexity: high
@@ -30,13 +30,13 @@ Implementar "o Vault como visto em D": a regra de visibilidade por tipo de nota 
 
 ## Subtarefas
 
-- [ ] 3.1 Testes da tabela de visibilidade caso a caso (inclusive fronteira `data_conhecimento == D`) e implementação
-- [ ] 3.2 Testes de reescrita (link simples, com alias, com seção, embed, item de lista, linha mista) e implementação
-- [ ] 3.3 Regras com vigência e limpeza de frontmatter, com testes
-- [ ] 3.4 `.origem.json` e cache, com testes
-- [ ] 3.5 **Teste de propriedade (hypothesis)**: para D aleatório entre 2012 e hoje, sobre uma fixture com Casos e regras em várias datas, a cópia não contém arquivo, link, alias nem o nome de nenhuma nota oculta
-- [ ] 3.6 Comando CLI
-- [ ] 3.7 Rodar todos os testes
+- [x] 3.1 Testes da tabela de visibilidade caso a caso (inclusive fronteira `data_conhecimento == D`) e implementação
+- [x] 3.2 Testes de reescrita (link simples, com alias, com seção, embed, item de lista, linha mista) e implementação
+- [x] 3.3 Regras com vigência e limpeza de frontmatter, com testes
+- [x] 3.4 `.origem.json` e cache, com testes
+- [x] 3.5 **Teste de propriedade (hypothesis)**: para D aleatório entre 2012 e hoje, sobre uma fixture com Casos e regras em várias datas, a cópia não contém arquivo, link, alias nem o nome de nenhuma nota oculta
+- [x] 3.6 Comando CLI
+- [x] 3.7 Rodar todos os testes
 
 ## Detalhes de Implementação
 
@@ -50,8 +50,8 @@ Ver techspec: "Modelos de Dados" (tabela de visibilidade e reescrita de links), 
 
 ## Testes da Tarefa
 
-- [ ] Testes de unidade: visibilidade, reescrita, regras, cache
-- [ ] Testes de integração: materializar fixture e Vault real; propriedade anti-lookahead
+- [x] Testes de unidade: visibilidade, reescrita, regras, cache
+- [x] Testes de integração: materializar fixture e Vault real; propriedade anti-lookahead
 
 <critical>SEMPRE CRIE E EXECUTE OS TESTES DA TAREFA ANTES DE CONSIDERÁ-LA FINALIZADA</critical>
 

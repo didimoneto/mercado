@@ -66,7 +66,8 @@ class Nota:
 def carregar_vault(raiz: Path, *, incluir_staging=False) -> dict[str, Nota]: ...
 def checar(vault: dict[str, Nota], cfg: CfgIntegridade) -> list[Problema]: ...
 def visivel_em(nota: Nota, d: date, politica_licoes: PoliticaLicoes) -> bool: ...
-def materializar(raiz: Path, d: date, politica_licoes, destino: Path) -> Path: ...
+def materializar(raiz: Path, d: date, politica_licoes, destino: Path, *, calendario: Calendario | None) -> Path: ...  # sem padrão: pular a conferência de pregão é explícito
+def calendario_da_base(parquet_dir: Path, feriados: Feriados | None = None) -> Calendario | None: ...  # mercado.regras.calendario: pregões da base + feriados; None sem pregões
 
 class ExecutorClaude:
     def rodar(self, *, prompt: str, sistema: Path, cwd: Path, tools: list[str],
@@ -107,13 +108,13 @@ lote: derivativos-001
 | Tipo | Visível em D se | Reescrita na cópia |
 |---|---|---|
 | conceito, setor, moc, fonte | status = aprovada | — |
-| caso | aprovada e `data_conhecimento < D` (estritamente antes; data sem hora → pregão seguinte, como na base de dados) | — |
+| caso | aprovada e `data_conhecimento < D` (estritamente antes; data sem hora → pregão seguinte, como na base de dados: com D pregão, equivale a `liberado_em(data_conhecimento, None, cal) <= D`; `materializar(..., calendario=cal)` recusa D que não é pregão) | — |
 | regra | aprovada e `vigencia.inicio <= D` | se `fim > D` ou nulo, o campo `fim` é removido (o fim futuro é informação futura); se `fim <= D`, a nota recebe o aviso "revogada" |
 | licao | `politica_licoes(nota, D)` (PRD 5; padrão: oculta) | — |
 | diario | nunca (nem no ao vivo; ADR 0014) | — |
 | staging (`_lotes/`), `_modelos/` | nunca | — |
 
-**Reescrita de links na cópia**: para cada link a uma nota não visível, remove o link **e o alias**. Se a linha fica vazia ou vira um item de lista vazio, a linha é removida. Embeds (`![[...]]`) de notas ocultas também são removidos. Campos `lote`, `status` e `confianca` são retirados do frontmatter da cópia (ruído para o analista).
+**Reescrita de links na cópia**: o que cita uma nota não visível sai inteiro, com o link **e o alias**. A unidade vem dos blocos do Markdown (CommonMark com tabelas, via `markdown-it-py`), não das linhas físicas: na prosa, o parágrafo (todas as linhas, inclusive continuações preguiçosas); num título, a seção (até o próximo título de nível igual ou maior); no item de lista, o item com os subitens e continuações; na tabela, a linha (ou a tabela inteira, se o link está no cabeçalho); no callout (`> [!note]`), o callout inteiro, com o título. Um título cuja seção ficou vazia pela remoção também sai. Tirar só o link deixaria o resto da frase ("— quebrou em 2023", "Sucedida por") contando o que o link escondia (reviews da Tarefa 3.0). Embeds (`![[...]]`) de notas ocultas também são removidos; no frontmatter, o texto que cita nota oculta sai inteiro. A guarda `VazamentoNaCopia` procura, na cópia inteira (inclusive anexos de texto), o nome e os `aliases` do frontmatter de toda nota fora da cópia, inclusive as do staging (exceto Diários, cujo nome é a data do pregão, e `_modelos/`, cujo nome é o próprio `tipo`). Campos `lote`, `status` e `confianca` são retirados do frontmatter da cópia (ruído para o analista).
 
 ### Interfaces de Linha de Comando e Agentes
 
@@ -149,14 +150,14 @@ lote: derivativos-001
 ## Integridade da Avaliação
 
 - **Anti-lookahead do Vault** é garantido em duas camadas:
-  1. a integridade bloqueia notas de conceito, regra e setor que citem eventos datados ou tickers;
+  1. a integridade bloqueia notas de conceito, setor, mapa (moc) e lição que citem anos ou tickers, e notas de regra que citem tickers;
   2. a cópia materializada esconde Casos, regras futuras e Lições conforme a política, e remove menções a eles.
 - **Detecção de datas e tickers em notas atemporais** (`integridade.py`):
   - regex de ano `\b(19|20)\d{2}\b` e de ticker `\b[A-Z]{4}(3|4|5|6|11)\b`, ignorando blocos de código e o frontmatter;
   - exceções em `knowledge/_config/permitidos.yaml` (ex.: números de lei como "Lei 11.033/2004" em notas de regra, onde anos são permitidos);
   - notas de regra podem ter anos, mas não tickers.
 - **Teste de propriedade (hypothesis)**: para D aleatório entre 2012 e hoje, a cópia materializada não contém nenhum arquivo, link, alias ou trecho de nome de nota oculta (busca textual pelos nomes de todas as notas ocultas).
-- **Versões**: o Vault de uma Versão é identificado pelo commit (`git rev-parse HEAD:knowledge`). A cópia materializada guarda esse hash e a data D em `.origem.json`. Rodadas da mesma Versão geram cópias idênticas (hash do conteúdo).
+- **Versões**: o Vault de uma Versão é identificado pelo commit (`git rev-parse HEAD:knowledge`). A cópia materializada guarda esse hash e a data D em `.origem.json`. Rodadas da mesma Versão geram cópias idênticas (hash do conteúdo). Como a cópia é compartilhada por todas as materializações com o mesmo conteúdo (inclusive de outras Versões e Ds), o `.origem.json` descreve o conteúdo: `commit` (e `alterado`) são os da **primeira** Versão que gerou esse conteúdo e `d` é a **menor** D que o gerou ou reaproveitou. Quem precisa do commit da Versão de uma Rodada específica (PRD 4, avaliação) o registra no próprio manifesto (`git rev-parse HEAD:knowledge`).
 - **Banco de perguntas**: fica fora de `knowledge/`. A integridade rejeita perguntas que citem tickers ou anos.
 
 ## Abordagem de Testes
@@ -169,7 +170,7 @@ TDD: cada componente começa pelo teste. O LLM é substituído por um binário f
 - `schema`: cada tipo com campos obrigatórios; caso sem `data_conhecimento` falha; regra sem `vigencia` falha.
 - `integridade`: um teste por check, com um Vault mínimo defeituoso e um limpo (links quebrados, órfãs, duplicados, sem fonte, conceito com ano, conceito com ticker, exceção permitida, aprovada linkando rascunho).
 - `temporal`: tabela de visibilidade caso a caso, inclusive a fronteira `data_conhecimento == D`.
-- `materializar`: remoção de link e alias de nota oculta, de embed, de item de lista vazio; remoção do `fim` futuro em regra; limpeza do frontmatter; cache por hash.
+- `materializar`: remoção de link e alias de nota oculta, de embed, do bloco que os cita (parágrafo em várias linhas, seção de título, item com continuação preguiçosa, tabela pelo cabeçalho) e de título que ficou vazio; remoção do `fim` futuro em regra; limpeza do frontmatter; cache por hash.
 - `lote`: guarda de escrita (curador falso escreve fora do staging → lote abortado e revertido); ciclo de correção acontece no máximo uma vez.
 - `claude`: linha de comando montada corretamente; timeout; JSON inválido → retry → falha registrada.
 

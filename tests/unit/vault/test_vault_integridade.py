@@ -290,7 +290,7 @@ def test_rascunho_pode_linkar_rascunho(raiz: Path) -> None:
 # --- temporais -------------------------------------------------------------------------------------
 
 
-@pytest.mark.parametrize("tipo", ["conceito", "setor", "licao"])
+@pytest.mark.parametrize("tipo", ["conceito", "setor", "moc", "licao"])
 def test_ano_em_nota_atemporal(raiz: Path, tipo: str) -> None:
     escrever(raiz, "derivativos/gama.md", "# Gama\n\nA regra mudou em 2015, veja [[delta]].\n", meta(tipo))
     escrever(raiz, "00-mapa.md", "- [[delta]]\n- [[crise-2008]]\n- [[gama]]\n", meta("moc", area="geral"))
@@ -303,7 +303,7 @@ def test_ano_em_nota_atemporal(raiz: Path, tipo: str) -> None:
     assert "'2015'" in p.descricao and tipo in p.descricao
 
 
-@pytest.mark.parametrize("tipo", ["conceito", "setor", "licao", "regra"])
+@pytest.mark.parametrize("tipo", ["conceito", "setor", "moc", "licao", "regra"])
 @pytest.mark.parametrize("ticker", ["PETR4", "VALE3", "BOVA11", "ELET6", "TAEE11"])
 def test_ticker_em_nota_atemporal(raiz: Path, tipo: str, ticker: str) -> None:
     escrever(raiz, "derivativos/gama.md", f"Opções de {ticker} têm liquidez. [[delta]]\n", meta(tipo))
@@ -313,6 +313,16 @@ def test_ticker_em_nota_atemporal(raiz: Path, tipo: str, ticker: str) -> None:
     assert ticker in p.descricao
 
 
+def test_mapa_nao_descreve_caso_com_ano(raiz: Path) -> None:
+    """O mapa é visível em qualquer D: a descrição ao lado do link para um Caso não pode contar quando ele ocorreu."""
+    escrever(
+        raiz, "00-mapa.md", "- [[delta]]\n- [[crise-2008]] — a mineradora quebrou em 2023\n", meta("moc", area="geral")
+    )
+    (p,) = rodar(raiz)
+    assert (p.check, p.onde) == ("ano-em-nota-atemporal", "00-mapa.md")
+    assert "'2023'" in p.descricao
+
+
 def test_regra_pode_ter_anos(raiz: Path) -> None:
     corpo = "A Lei 11.033/2004 fixou a alíquota, em vigor desde 2005-01-01. [[delta]]\n"
     escrever(raiz, "tributacao/aliquota.md", corpo, meta("regra"))
@@ -320,7 +330,7 @@ def test_regra_pode_ter_anos(raiz: Path) -> None:
     assert rodar(raiz) == []
 
 
-@pytest.mark.parametrize("tipo", ["caso", "moc", "fonte"])
+@pytest.mark.parametrize("tipo", ["caso", "fonte"])
 def test_tipos_sem_regra_temporal(raiz: Path, tipo: str) -> None:
     escrever(raiz, "outros/x.md", "Em 2015 a PETR4 subiu. [[delta]]\n", meta(tipo))
     escrever(raiz, "00-mapa.md", "- [[delta]]\n- [[crise-2008]]\n- [[x]]\n", meta("moc", area="geral"))

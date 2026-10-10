@@ -15,8 +15,9 @@ Checks (`Problema.check`):
 - `aprovada-linka-nao-aprovada`: nota aprovada com link para nota em rascunho ou verificada;
 - `orfa`: nota sem nenhum link de entrada vindo de outra nota (mapas e Diários são dispensados: o mapa raiz
   é a entrada do Vault e o Diário não entra na navegação);
-- `ano-em-nota-atemporal`, `ticker-em-nota-atemporal`: conceito, setor e licao não citam anos nem códigos de
-  negociação; regra pode citar anos (vigência, números de lei), mas não códigos de negociação.
+- `ano-em-nota-atemporal`, `ticker-em-nota-atemporal`: conceito, setor, moc e licao não citam anos nem códigos de
+  negociação; regra pode citar anos (vigência, números de lei), mas não códigos de negociação. O mapa entra porque
+  é visível em qualquer D: a descrição ao lado de um link para Caso ("quebrou em 2023") contaria o futuro.
 - `permitido-sem-nota`: entrada de `_config/permitidos.yaml` restrita a uma nota que não existe (renomeada ou
   apagada); a exceção morta voltaria a valer se o nome fosse reutilizado.
 
@@ -47,12 +48,12 @@ import yaml
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
 from mercado.problemas import Problema, Severidade
-from mercado.vault.nota import Link, Nota, extrair_links, listar_notas, mascarar_codigo, no_vault
+from mercado.vault.nota import Link, Nota, caminhos_de_anexos, links_do_frontmatter, listar_notas, mascarar_codigo
 from mercado.vault.schema import ErroDeCampo, FrontmatterInvalido, StatusNota, validar_nota
 
 ARQUIVO_PERMITIDOS = Path("_config") / "permitidos.yaml"
 
-TIPOS_SEM_ANOS = frozenset({"conceito", "setor", "licao"})
+TIPOS_SEM_ANOS = frozenset({"conceito", "setor", "moc", "licao"})
 TIPOS_SEM_TICKERS = TIPOS_SEM_ANOS | {"regra"}
 TIPOS_SEM_ENTRADA = frozenset({"moc", "diario"})
 """Tipos dispensados do check de nota órfã."""
@@ -182,30 +183,13 @@ def _problema_do_schema(nota: Nota, onde: str, erro: ErroDeCampo) -> Problema:
     return _problema("frontmatter", onde, descricao, _valor_do_campo(nota.meta, erro.campo))
 
 
-def _links_do_frontmatter(valor: object) -> Iterator[Link]:
-    """Wikilinks em qualquer texto do frontmatter (o Obsidian aceita links nas Properties)."""
-    if isinstance(valor, str):
-        yield from extrair_links(valor)
-    elif isinstance(valor, Mapping):
-        for item in valor.values():
-            yield from _links_do_frontmatter(item)
-    elif isinstance(valor, list):
-        for item in valor:
-            yield from _links_do_frontmatter(item)
-
-
 def _todos_os_links(nota: Nota) -> list[Link]:
-    return [*nota.links, *_links_do_frontmatter(nota.meta)]
+    return [*nota.links, *links_do_frontmatter(nota.meta)]
 
 
 def listar_anexos(raiz: Path, *, incluir_staging: bool = False) -> frozenset[str]:
-    """Nomes dos arquivos que não são notas (anexos como `![[payoff.png]]`) nas pastas do Vault (`nota.no_vault`),
-    com a mesma regra de staging de `listar_notas`."""
-    return frozenset(
-        c.name
-        for c in raiz.rglob("*")
-        if c.is_file() and c.suffix != ".md" and no_vault(c.relative_to(raiz), incluir_staging=incluir_staging)
-    )
+    """Nomes dos anexos (`nota.caminhos_de_anexos`) aceitos como alvo de link (mesma regra de staging das notas)."""
+    return frozenset(c.name for c in caminhos_de_anexos(raiz, incluir_staging=incluir_staging))
 
 
 def _linha(texto: str, posicao: int) -> str:

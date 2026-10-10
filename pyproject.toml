@@ -8,6 +8,7 @@ dependencies = [
     "defusedxml>=0.7",
     "duckdb>=1.5",
     "httpx>=0.28",
+    "markdown-it-py>=4.0",
     "polars>=2.0",
     "pyarrow>=17",
     "pydantic>=2.9",

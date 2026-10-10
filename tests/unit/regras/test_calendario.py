@@ -1,14 +1,17 @@
 from datetime import date, timedelta
 from pathlib import Path
 
+import polars as pl
 import pytest
 
 from mercado.regras.calendario import (
     Calendario,
     CalendarioIndisponivel,
     Feriados,
+    calendario_da_base,
     carregar_feriados,
 )
+from mercado.tabelas.escrita import caminho_particao
 
 FIXTURE_2024 = Path(__file__).parents[2] / "fixtures" / "cotahist" / "COTAHIST_A2024.TXT"
 
@@ -159,3 +162,41 @@ def test_carregar_feriados_recusa_fim_de_semana_e_ano_trocado(tmp_path: Path) ->
     arquivo.write_text("anos:\n  2026:\n    status: previsto\n    dias:\n      - {data: 2027-01-01, motivo: x}\n")
     with pytest.raises(ValueError, match="2027-01-01"):
         carregar_feriados(arquivo)
+
+
+# --- calendario_da_base -------------------------------------------------------------------------------------------
+
+
+def _gravar_pregoes(parquet_dir: Path, pregoes: list[date]) -> None:
+    df = pl.DataFrame({"data": pregoes})
+    for ano in sorted({d.year for d in pregoes}):
+        caminho = caminho_particao(parquet_dir, "pregoes", ano)
+        caminho.parent.mkdir(parents=True, exist_ok=True)
+        df.filter(pl.col("data").dt.year() == ano).write_parquet(caminho)
+
+
+def test_calendario_da_base_sem_pregoes_e_none(tmp_path: Path, feriados: Feriados) -> None:
+    assert calendario_da_base(tmp_path / "parquet", feriados) is None
+    (tmp_path / "parquet" / "pregoes").mkdir(parents=True)
+    assert calendario_da_base(tmp_path / "parquet", feriados) is None
+
+
+def test_calendario_da_base_le_todas_as_particoes(tmp_path: Path, feriados: Feriados) -> None:
+    pregoes = [date(2015, 6, 12), date(2015, 6, 15), date(2016, 1, 4)]
+    _gravar_pregoes(tmp_path / "parquet", pregoes)
+    cal = calendario_da_base(tmp_path / "parquet", feriados)
+    assert cal is not None
+    assert cal.ultimo_pregao_conhecido == date(2016, 1, 4)
+    assert cal.eh_pregao(date(2015, 6, 15))
+    assert not cal.eh_pregao(date(2015, 6, 16))  # dia útil ausente da base não é pregão
+    assert cal.proximo_pregao(date(2015, 6, 15)) == date(2016, 1, 4)
+    with pytest.raises(CalendarioIndisponivel):
+        cal.eh_pregao(date(2015, 6, 11))
+
+
+def test_calendario_da_base_usa_o_feriados_yaml_por_padrao(tmp_path: Path) -> None:
+    _gravar_pregoes(tmp_path / "parquet", [date(2024, 12, 30)])
+    cal = calendario_da_base(tmp_path / "parquet")
+    assert cal is not None
+    assert not cal.eh_pregao(date(2025, 1, 1))  # Confraternização Universal, de config/feriados.yaml
+    assert cal.eh_pregao(date(2025, 1, 2))

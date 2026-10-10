@@ -16,7 +16,7 @@
 
 - [x] 1.0 Estrutura do Vault, leitura de notas e schemas de frontmatter
 - [x] 2.0 Verificação de integridade do Vault
-- [ ] 3.0 Visibilidade em D e cópia filtrada do Vault
+- [x] 3.0 Visibilidade em D e cópia filtrada do Vault
 - [ ] 4.0 Executor headless do Claude Code e Claude falso para testes
 - [ ] 5.0 Lote de curadoria: curador, verificador, relatório e aprovação
 - [ ] 6.0 Avaliação pelo Banco de perguntas de referência

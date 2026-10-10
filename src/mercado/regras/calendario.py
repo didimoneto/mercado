@@ -9,6 +9,8 @@
 
 `dias_uteis(inicio, fim)` conta os pregões `d` com `inicio < d <= fim`: em D, o número de pregões até o
 vencimento (0 no próprio vencimento).
+
+`calendario_da_base(parquet_dir)` monta o calendário real: pregões gravados na base + `config/feriados.yaml`.
 """
 
 from __future__ import annotations
@@ -19,10 +21,12 @@ from datetime import date, timedelta
 from pathlib import Path
 from typing import Literal
 
+import polars as pl
 import yaml
 from pydantic import BaseModel, ConfigDict, ValidationError
 
 from mercado.config import RAIZ_PROJETO
+from mercado.tabelas.escrita import anos_gravados, caminho_particao
 
 ARQUIVO_FERIADOS = RAIZ_PROJETO / "config" / "feriados.yaml"
 _UM_DIA = timedelta(days=1)
@@ -172,3 +176,16 @@ class Calendario:
 
     def _projetado(self, d: date) -> bool:
         return d.weekday() < 5 and d not in self._feriados.do_ano(d.year)
+
+
+def calendario_da_base(parquet_dir: Path, feriados: Feriados | None = None) -> Calendario | None:
+    """Calendário com os pregões gravados na tabela `pregoes` de `parquet_dir` e os `feriados` (padrão:
+    `config/feriados.yaml`); None se a base não tem pregões (quem usa o Vault sem a camada de dados decide o que
+    fazer, como avisar que D não foi conferida)."""
+    anos = anos_gravados(parquet_dir, "pregoes")
+    if not anos:
+        return None
+    datas = pl.concat(
+        [pl.read_parquet(caminho_particao(parquet_dir, "pregoes", ano), columns=["data"]) for ano in anos]
+    )
+    return Calendario(datas["data"].to_list(), feriados if feriados is not None else carregar_feriados())

@@ -23,7 +23,7 @@ from __future__ import annotations
 import re
 import unicodedata
 from collections import defaultdict
-from collections.abc import Mapping
+from collections.abc import Iterator, Mapping
 from dataclasses import dataclass
 from pathlib import Path
 from types import MappingProxyType
@@ -86,13 +86,13 @@ class Nota:
 
 
 class NomeDuplicado(ValueError):
-    """Duas notas com o mesmo nome: o Obsidian não distinguiria os wikilinks para elas."""
+    """Duas notas (ou dois anexos) com o mesmo nome: o Obsidian não distinguiria os wikilinks para eles."""
 
-    def __init__(self, nome: str, caminhos: list[Path]) -> None:
+    def __init__(self, nome: str, caminhos: list[Path], *, oque: str = "nota") -> None:
         self.nome = nome
         self.caminhos = caminhos
         lista = ", ".join(c.as_posix() for c in caminhos)
-        super().__init__(f"nome de nota duplicado '{nome}': {lista}")
+        super().__init__(f"nome de {oque} duplicado '{nome}': {lista}")
 
 
 def _nfc(texto: str) -> str:
@@ -136,6 +136,21 @@ def extrair_links(corpo: str) -> list[Link]:
             )
         )
     return links
+
+
+def links_do_frontmatter(valor: object) -> Iterator[Link]:
+    """Wikilinks em qualquer texto do frontmatter bruto (o Obsidian aceita links nas Properties).
+
+    As posições de cada `Link` são relativas ao texto do campo em que ele aparece, não ao corpo.
+    """
+    if isinstance(valor, str):
+        yield from extrair_links(valor)
+    elif isinstance(valor, Mapping):
+        for item in valor.values():
+            yield from links_do_frontmatter(item)
+    elif isinstance(valor, list):
+        for item in valor:
+            yield from links_do_frontmatter(item)
 
 
 def _separar_frontmatter(texto: str) -> tuple[dict[str, object], str, str | None]:
@@ -183,6 +198,32 @@ def no_vault(relativo: Path, *, incluir_staging: bool) -> bool:
 
 def _e_nota(relativo: Path, *, incluir_staging: bool) -> bool:
     return no_vault(relativo, incluir_staging=incluir_staging) and relativo.name.lower() not in ARQUIVOS_IGNORADOS
+
+
+def caminhos_de_anexos(raiz: Path, *, incluir_staging: bool = False) -> list[Path]:
+    """Arquivos do Vault que não são notas (anexos como `![[payoff.png]]`), ordenados, com o filtro de `no_vault`.
+
+    Arquivos ocultos (`.gitkeep`, `.DS_Store`) não são anexos: o Obsidian também os ignora.
+    """
+    return sorted(
+        c
+        for c in raiz.rglob("*")
+        if c.is_file()
+        and c.suffix != ".md"
+        and not c.name.startswith(".")
+        and no_vault(c.relative_to(raiz), incluir_staging=incluir_staging)
+    )
+
+
+def anexos_por_nome(raiz: Path, *, incluir_staging: bool = False) -> dict[str, Path]:
+    """Anexos do Vault por nome de arquivo. Nomes repetidos levantam `NomeDuplicado` (o link seria ambíguo)."""
+    por_nome: defaultdict[str, list[Path]] = defaultdict(list)
+    for caminho in caminhos_de_anexos(raiz, incluir_staging=incluir_staging):
+        por_nome[caminho.name].append(caminho)
+    for nome, caminhos in por_nome.items():
+        if len(caminhos) > 1:
+            raise NomeDuplicado(nome, [c.relative_to(raiz) for c in caminhos], oque="anexo")
+    return {nome: caminhos[0] for nome, caminhos in por_nome.items()}
 
 
 def listar_notas(raiz: Path, *, incluir_staging: bool = False) -> list[Nota]:

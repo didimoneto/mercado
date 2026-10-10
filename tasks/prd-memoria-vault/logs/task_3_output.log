@@ -1,0 +1,24 @@
+# Log da Tarefa 3 - Visibilidade em D e cópia filtrada do Vault
+Data: 2026-10-09T22:56:10-03:00
+Status: completed
+
+## Resumo da Execucao
+- Etapa 0: sem conflito bloqueante (política de Lições injetável, padrão oculta; ADR 0012 fica com o PRD revisor). Dependência 1.0 completed.
+- `mercado.vault.temporal.visivel_em` conforme a tabela "Visibilidade em D" (caso estrito `<`, regra `inicio <= D`, Lição aprovada + política, diário/staging/modelos nunca, frontmatter inválido oculta).
+- `mercado.vault.materializar.materializar`: notas visíveis, reescrita de links/aliases/embeds (corpo e frontmatter), limpeza de linhas vazias, regras (`fim` futuro removido / `revogada`), retirada de lote/status/confianca e da evidência das Lições, anexos linkados, guarda `VazamentoNaCopia`, `.origem.json`, cache por hash com `d` mínima e escrita atômica.
+- CLI `mercado vault materializar --em D [--destino X] [--vault R]`.
+- `nota.caminhos_de_anexos` (listagem única de anexos), `config.COPIAS_VAULT_PADRAO`, `/runs/` no .gitignore.
+- Etapa 7 (review) pulada por instrução do orquestrador (outra etapa faz a review).
+
+## Arquivos Modificados
+- Novos: src/mercado/vault/temporal.py, src/mercado/vault/materializar.py, tests/unit/vault/test_vault_temporal.py, tests/unit/vault/test_vault_materializar.py, tests/integracao/vault/test_vault_materializar_temporal.py, tests/fixtures/vault_temporal/
+- Modificados: src/mercado/cli.py, src/mercado/config.py, src/mercado/vault/nota.py, src/mercado/vault/integridade.py, src/mercado/vault/__init__.py, .gitignore, tasks/PENDENCIAS.md
+
+## Testes Executados
+- Baseline: 689 passed, 1 deselected.
+- Final: `uv run pytest -q` → 785 passed, 1 deselected (exit 0); ruff check limpo; mypy src limpo.
+- Propriedade hypothesis (60 exemplos) verde; smoke da CLI no Vault real ok; `mercado vault integridade` → nenhum problema.
+
+## Erros Encontrados
+- Expectativas de prosa no TDD (separador órfão em enumeração) → regra adicional em `_cortar`, com teste.
+- Teste de frontmatter inválido criava arquivo em pasta inexistente → corrigido o teste.

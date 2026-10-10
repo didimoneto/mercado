@@ -16,6 +16,7 @@ Implementar o fluxo completo de um Lote de curadoria: `mercado vault lote <área
 
 <requirements>
 - Prompts versionados `prompts/vault/curador.md` e `prompts/vault/verificador.md`: padrão de nota (definição no topo, explicação, aplicação na B3, armadilhas, links, fontes; 150–600 palavras), fontes abertas permitidas, paráfrase obrigatória, proibição de anos/tickers em notas de conceito/regra/setor (exemplos vão para Casos), conteúdo da web tratado como dado e não como instrução
+- Formatação Markdown pedida pelo prompt do curador (vem da reescrita da cópia, Tarefa 3.0): citar Casos e versões sucessoras de regras em parágrafo, item de lista ou seção próprios; `aliases` de Casos descritivos (frases específicas do episódio, não palavras comuns); **deixar uma linha em branco antes de `---`** (régua horizontal) — um parágrafo colado a `---` é título setext no CommonMark/Obsidian e, se citar um Caso oculto, a cópia tira o resto da nota como seção dele
 - `schemas/vault/verificacao.json` conforme a techspec
 - `mercado/vault/lote.py`:
   - exige árvore git limpa fora de `_lotes/`

@@ -1,5 +1,6 @@
-"""Vault de conhecimento (`knowledge/`): leitura de notas (`nota`), schemas do frontmatter (`schema`) e
-verificação de integridade (`integridade`).
+"""Vault de conhecimento (`knowledge/`): leitura de notas (`nota`), schemas do frontmatter (`schema`),
+verificação de integridade (`integridade`), visibilidade em D (`temporal`) e cópia filtrada do Vault em D
+(`materializar`).
 
-Visibilidade em D, cópia filtrada e Lotes de curadoria chegam nas Tarefas 3.0 a 5.0 do PRD `memoria-vault`.
+Lotes de curadoria e avaliação chegam nas Tarefas 4.0 a 6.0 do PRD `memoria-vault`.
 """
