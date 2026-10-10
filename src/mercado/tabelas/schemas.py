@@ -11,6 +11,9 @@ colunas comuns sem nulos e `liberado_em >= publicado_em`.
 
 from __future__ import annotations
 
+from collections.abc import Sequence
+from typing import Any
+
 import polars as pl
 
 from mercado.regras.lote import TIPO_PRECO
@@ -18,13 +21,15 @@ from mercado.regras.lote import TIPO_PRECO
 QUALIDADES = ("original", "revisado", "aproximado")
 TIPO_QUALIDADE = pl.Enum(QUALIDADES)
 
+# De onde veio a linha: acrescentadas por `quadro` a partir do bruto (o resto vem da própria fonte).
+COLUNAS_DE_ORIGEM = pl.Schema({"fonte": pl.String(), "carga_id": pl.String()})
+
 COLUNAS_COMUNS = pl.Schema(
     {
         "publicado_em": pl.Date(),
         "liberado_em": pl.Date(),
         "qualidade": TIPO_QUALIDADE,
-        "fonte": pl.String(),
-        "carga_id": pl.String(),
+        **COLUNAS_DE_ORIGEM,
     }
 )
 
@@ -117,8 +122,112 @@ INDICES = _com_colunas_comuns(
 )
 
 
+# Valores das séries macro e das estatísticas do Focus: o SGS traz até 6 casas (CDI diário 0,032780), o
+# SIDRA até 2 e o Focus até 4; 10 casas cobrem todos sem arredondar (as fontes recusam valor com mais casas).
+CASAS_VALOR_MACRO = 10
+TIPO_VALOR_MACRO = pl.Decimal(28, CASAS_VALOR_MACRO)
+
+# As séries de `macro` (fontes `bcb`, SGS, e `ibge`, SIDRA): os nomes que as fontes gravam e que
+# `BaseEm.macro` aceita.
+SERIES_MACRO = (
+    "cdi",
+    "selic",
+    "selic_meta",
+    "ptax_venda",
+    "ipca",
+    "pib_var_trimestral",
+    "pib_indice_dessaz",
+    "desemprego_trimestral",
+    "desemprego_movel",
+)
+
+MACRO = _com_colunas_comuns(
+    {
+        "serie": pl.String(),  # nome canônico (`cdi`, `ipca`, `pib_var_trimestral`...; ver as fontes bcb e ibge)
+        "data_ref": pl.Date(),  # dia do valor (séries diárias) ou primeiro dia do período de referência
+        "valor": TIPO_VALOR_MACRO,
+    }
+)
+
+FOCUS = _com_colunas_comuns(
+    {
+        "indicador": pl.String(),  # `ipca`, `selic`, `pib`, `cambio`
+        "data_coleta": pl.Date(),  # `Data` do Olinda
+        "data_referencia": pl.String(),  # período projetado como o Olinda escreve (`2025` nas expectativas anuais)
+        "mediana": TIPO_VALOR_MACRO,
+        "media": TIPO_VALOR_MACRO,
+        "desvio": TIPO_VALOR_MACRO,
+        "minimo": TIPO_VALOR_MACRO,
+        "maximo": TIPO_VALOR_MACRO,
+        "respondentes": pl.Int32(),
+    }
+)
+
+# Taxas em % a.a. (Tesouro com 2 casas, ANBIMA com 4) e PUs do Tesouro Direto em reais (2 casas).
+CASAS_TAXA = 4
+TIPO_TAXA = pl.Decimal(12, CASAS_TAXA)
+TIPO_PU = pl.Decimal(18, 2)
+
+CURVA = _com_colunas_comuns(
+    {
+        "data": pl.Date(),  # Data Base
+        "titulo": pl.String(),  # Tipo Titulo do Tesouro Direto (`Tesouro Prefixado`, `Tesouro IPCA+`...)
+        "vencimento": pl.Date(),
+        "taxa_compra": TIPO_TAXA,
+        "taxa_venda": TIPO_TAXA,
+        "pu_compra": TIPO_PU,
+        "pu_venda": TIPO_PU,
+        "pu_base": TIPO_PU,
+    }
+)
+
+ETTJ = _com_colunas_comuns(
+    {
+        "data": pl.Date(),  # Dt_Ref da ANBIMA
+        "curva": pl.String(),  # `pre`, `ipca`, `inflacao_implicita`, `pre_circular_3361`
+        "vertice_du": pl.Int32(),  # prazo em dias úteis
+        "taxa": TIPO_TAXA,
+    }
+)
+
+# Parâmetros do modelo Svensson ajustado pela ANBIMA (notação científica no CSV: número de modelo, não dinheiro).
+ETTJ_SVENSSON = _com_colunas_comuns(
+    {
+        "data": pl.Date(),
+        "curva": pl.String(),  # `pre`, `ipca`
+        "beta1": pl.Float64(),
+        "beta2": pl.Float64(),
+        "beta3": pl.Float64(),
+        "beta4": pl.Float64(),
+        "lambda1": pl.Float64(),
+        "lambda2": pl.Float64(),
+    }
+)
+
+
 class SchemaInvalido(ValueError):
     """Linhas fora do schema canônico da tabela (colunas, tipos ou colunas comuns)."""
+
+
+def quadro(
+    schema: pl.Schema, linhas: pl.DataFrame | Sequence[Sequence[Any]], *, fonte: str, carga_id: str
+) -> pl.DataFrame:
+    """As linhas de um bruto no schema canônico `schema`, com `fonte` e `carga_id` acrescentados.
+
+    `linhas` traz as colunas da tabela até `qualidade` (as próprias, `publicado_em`, `liberado_em` e
+    `qualidade`), na ordem do schema: tuplas, ou um DataFrame já nesses tipos (nada é convertido em
+    silêncio; tipo diferente é `SchemaInvalido`).
+    """
+    sem_origem = pl.Schema({c: t for c, t in schema.items() if c not in COLUNAS_DE_ORIGEM})
+    if isinstance(linhas, pl.DataFrame):
+        diferencas = diferencas_de_schema(linhas.schema, sem_origem)
+        if diferencas:
+            raise SchemaInvalido(f"linhas de {fonte} fora do schema: {'; '.join(diferencas)}")
+        df = linhas
+    else:
+        df = pl.DataFrame(linhas, schema=sem_origem, orient="row")
+    origem = {"fonte": fonte, "carga_id": carga_id}
+    return df.with_columns(pl.lit(origem[c], tipo).alias(c) for c, tipo in COLUNAS_DE_ORIGEM.items())
 
 
 def diferencas_de_schema(obtido: pl.Schema, esperado: pl.Schema) -> list[str]:

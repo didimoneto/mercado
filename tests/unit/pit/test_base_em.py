@@ -13,6 +13,7 @@ from mercado.config import Config, carregar_config
 from mercado.pit.base_em import BaseEm, BaseNaoApta
 from mercado.qualidade.estado import Estado, gravar_estado
 from mercado.tabelas.escrita import caminho_particao, escrever_tabelas
+from mercado.tabelas.registro import REGISTRO as REGISTRO_PROJETO
 from mercado.tabelas.registro import Registro, Tabela, Versionamento, montar_registro
 from mercado.tabelas.schemas import COLUNAS_COMUNS, TIPO_QUALIDADE, SchemaInvalido
 
@@ -303,7 +304,6 @@ def test_fechar_libera_a_conexao(cfg: Config) -> None:
         (lambda b: b.demonstracoes("00.000.000/0001-91"), "6.0"),
         (lambda b: b.indicadores(), "6.0"),
         (lambda b: b.eventos(date(2020, 1, 1)), "6.0"),
-        (lambda b: b.macro(["cdi"]), "5.0"),
         (lambda b: b.universo(), "7.0"),
     ],
 )
@@ -315,3 +315,37 @@ def test_metodos_ainda_sem_dados_avisam_a_tarefa_em_vez_de_degradar(tmp_path: Pa
         pytest.raises(NotImplementedError, match=tarefa),
     ):
         chamada(b)
+
+
+# --- macro ---------------------------------------------------------------------------------------
+
+
+def test_macro_devolve_so_as_series_pedidas_e_ja_divulgadas(tmp_path: Path) -> None:
+    cfg = carregar_config(data_dir=tmp_path)
+    linhas = pl.DataFrame(
+        {
+            "serie": ["cdi", "cdi", "ipca", "ipca", "selic"],
+            "data_ref": [date(2024, 2, 7), date(2024, 2, 8), date(2023, 12, 1), date(2024, 1, 1), date(2024, 2, 7)],
+            "valor": ["0.043739", "0.043739", "0.56", "0.42", "0.043739"],
+            "publicado_em": [date(2024, 2, 7), date(2024, 2, 8), date(2024, 1, 10), date(2024, 2, 8), date(2024, 2, 7)],
+            "liberado_em": [date(2024, 2, 8), date(2024, 2, 9), date(2024, 1, 10), date(2024, 2, 8), date(2024, 2, 8)],
+        },
+        schema_overrides={"valor": REGISTRO_PROJETO["macro"].schema["valor"]},
+    ).with_columns(qualidade=pl.lit("original", dtype=TIPO_QUALIDADE), fonte=pl.lit("bcb"), carga_id=pl.lit("c1"))
+    escrever_tabelas({"macro": linhas}, cfg.parquet_dir)
+    with BaseEm(date(2024, 2, 7), cfg=cfg, permitir_nao_apta=True) as b:
+        vespera = b.macro(["ipca", "cdi"])
+    with BaseEm(date(2024, 2, 8), cfg=cfg, permitir_nao_apta=True) as b:
+        no_dia = b.macro(["ipca"])
+    assert vespera.select("serie", "data_ref").rows() == [("ipca", date(2023, 12, 1))]
+    assert no_dia.select("serie", "data_ref").rows() == [("ipca", date(2023, 12, 1)), ("ipca", date(2024, 1, 1))]
+    assert no_dia.schema == REGISTRO_PROJETO["macro"].schema
+
+
+def test_macro_recusa_serie_desconhecida(tmp_path: Path) -> None:
+    """Nome errado não pode parecer "ainda não divulgado"."""
+    cfg = carregar_config(data_dir=tmp_path)
+    with BaseEm(date(2024, 2, 7), cfg=cfg, permitir_nao_apta=True) as b:
+        assert b.macro([]).is_empty()
+        with pytest.raises(ValueError, match="cdi_diario"):
+            b.macro(["cdi", "cdi_diario"])

@@ -89,9 +89,11 @@ Colunas comuns a toda tabela normalizada: `publicado_em DATE`, `liberado_em DATE
 | `demonstracoes` | cnpj, dt_refer, demonstracao, consolidado, cd_conta, **versao** | ds_conta, vl_conta, escala, dt_receb | CVM CSV (última versão) + LINK_DOC (versões anteriores) |
 | `capital` | cnpj, dt_refer, versao | qtd_on, qtd_pn, tesouraria | CVM composição do capital [?] confirmar o arquivo no ZIP DFP/ITR |
 | `eventos` | protocolo | cnpj, categoria, tipo, assunto, data_entrega, link | CVM IPE |
-| `macro` | serie, data_ref | valor | BCB SGS, IBGE SIDRA |
-| `focus` | indicador, data_coleta, data_referencia | mediana, media, desvio, respondentes | BCB Olinda |
-| `curva` | data, titulo, vencimento | taxa, pu | Tesouro Direto (2004→); ANBIMA ETTJ (coleta diária daqui em diante) |
+| `macro` | serie, data_ref | valor (`Decimal(28,10)`); `data_ref` = dia (séries diárias) ou 1º dia do período de referência | BCB SGS (cdi, selic, selic_meta, ptax_venda, ipca), IBGE SIDRA (pib_var_trimestral, pib_indice_dessaz, desemprego_trimestral, desemprego_movel) |
+| `focus` | indicador, data_coleta, data_referencia | mediana, media, desvio, minimo, maximo, respondentes | BCB Olinda `ExpectativasMercadoAnuais` (ipca, selic, pib, cambio; só `baseCalculo` 0) |
+| `curva` | data, titulo, vencimento | taxa_compra, taxa_venda, pu_compra, pu_venda, pu_base | Tesouro Direto (2004→) |
+| `ettj` | data, curva, vertice_du | taxa | ANBIMA ETTJ (pre, ipca, inflacao_implicita, pre_circular_3361; coleta diária daqui em diante) |
+| `ettj_svensson` | data, curva | beta1..beta4, lambda1, lambda2 (float) | ANBIMA ETTJ (pre, ipca) |
 | `universo` | mes, ticker | tipo (acao/etf/objeto_opcoes), vol_medio_63, presenca | derivado |
 | `opcoes_gregas` | data, ticker | iv, delta, gama, theta, vega, moneyness, du_venc, modelo | derivado |
 | `downloads` (manifesto) | url, baixado_em | fonte, caminho, sha256, status, bytes | armazém |
@@ -119,9 +121,9 @@ Detalhes e evidências estão em `docs/fontes-de-dados.md`. Tratamento comum: ht
 | B3 proventos / índices | JSON (parâmetros em base64), um emissor ou ano por chamada | proventos: bruto datado `AAAA-MM-DD` a cada carga, uma página por arquivo (vale a cópia completa mais recente de cada emissor); índices: ano fechado baixado uma vez, ano corrente datado a cada carga (só entram pregões anteriores ao dia da cópia) |
 | CVM DFP/ITR/FCA/IPE (ZIPs) | `dados.cvm.gov.br` | **cópia datada a cada carga** (ZIPs mudam semanalmente); daqui em diante dá vintage exato |
 | CVM versões | `LINK_DOC` de toda linha do índice com versão < última | imutável por ID_DOC. O PDF interno é descartado depois da extração |
-| BCB SGS / Focus | python-bcb, séries diárias em blocos de ≤10 anos | relê os últimos 60 dias a cada atualização |
+| BCB SGS / Focus | Armazém faz o HTTP; python-bcb dá a URL do SGS (`bcb.sgs._get_url_and_payload`) e a base do Olinda (as funções de download dele usam um cliente httpx próprio, fora do armazém). Uma consulta por série e ano (bloco ≤ 10 anos) | ano fechado (anterior ao ano de `ate − 60 dias`) baixado uma vez (se a cópia `ok` for ilegível, uma cópia datada do ano por carga até uma válida); janela aberta (até 2 anos) com cópia datada a cada carga: relê os últimos 60 dias |
 | IBGE | SIDRA + `api/v3/calendario/?qtd=3000` | cópia datada (base para vintages futuros) |
-| Tesouro / ANBIMA | CSV completo / POST diário | Tesouro: cópia datada; ANBIMA: um arquivo por Dt_Ref |
+| Tesouro / ANBIMA | CSV completo / POST diário | Tesouro: cópia datada; ANBIMA: um arquivo por Dt_Ref (pregões das últimas 3 semanas antes de `ate`; corpo vazio num pregão da janela = falha de download, o dia continua pendente; resposta 200 fora do formato fica no armazém e o dia é pedido de novo numa cópia datada) |
 | Yahoo | yfinance (grupo opcional `conferencia`), só para o check de divergência | nunca entra em tabela consumível |
 
 **Segurança**: todo arquivo baixado é tratado como não confiável. A extração de ZIP valida caminhos (sem `..` nem caminhos absolutos) e impõe limites de tamanho descompactado e de aninhamento (ZIP dentro de ZIP nos documentos antigos da CVM). XML é lido com `defusedxml`. Não há credenciais.
@@ -137,7 +139,7 @@ Detalhes e evidências estão em `docs/fontes-de-dados.md`. Tratamento comum: ht
 | Proventos | data_aprovacao | não | próximo pregão após aprovação; alerta se > data_com |
 | Focus | 1º pregão da semana seguinte à coleta | 8h30 | esse pregão |
 | IPCA, PIB, PNAD (≥ 2017) | calendário IBGE | 9h | o pregão da divulgação |
-| IPCA, PIB, PNAD (< 2017) | defasagem fixa (RF-18a) | não | próximo pregão, `qualidade='aproximado'` |
+| IPCA, PIB, PNAD (< 2017 ou fora do calendário) | defasagem fixa (RF-18a): IPCA 15º pregão do mês seguinte; PIB +70 d; PNAD mensal +45 d; PNAD trimestral +70 d | não | próximo pregão, `qualidade='aproximado'` (PIB/PNAD com data oficial ficam `revisado`) |
 | Meta Selic (SGS 432) | data de início de vigência | — | essa data. Linhas com data > hoje são descartadas na carga |
 | CDI, Selic diária, PTAX | data_ref | fim do dia | próximo pregão |
 | Tesouro / ANBIMA | Data Base | fim do dia | próximo pregão |

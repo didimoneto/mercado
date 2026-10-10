@@ -19,7 +19,19 @@ from types import MappingProxyType
 
 import polars as pl
 
-from mercado.tabelas.schemas import COLUNAS_COMUNS, INDICES, OPCOES, PRECOS, PREGOES, PROVENTOS
+from mercado.tabelas.schemas import (
+    COLUNAS_COMUNS,
+    CURVA,
+    ETTJ,
+    ETTJ_SVENSSON,
+    FOCUS,
+    INDICES,
+    MACRO,
+    OPCOES,
+    PRECOS,
+    PREGOES,
+    PROVENTOS,
+)
 
 
 @dataclass(frozen=True)
@@ -91,4 +103,9 @@ REGISTRO: Registro = montar_registro(
         chave=("isin", "tipo", "data_aprovacao", "data_com", "parcela"),
         particao="data_com",
     ),
+    Tabela("macro", MACRO, chave=("serie", "data_ref"), particao="data_ref"),
+    Tabela("focus", FOCUS, chave=("indicador", "data_coleta", "data_referencia"), particao="data_coleta"),
+    Tabela("curva", CURVA, chave=("data", "titulo", "vencimento"), particao="data"),
+    Tabela("ettj", ETTJ, chave=("data", "curva", "vertice_du"), particao="data"),
+    Tabela("ettj_svensson", ETTJ_SVENSSON, chave=("data", "curva"), particao="data"),
 )

@@ -27,7 +27,7 @@ from mercado.pit.base_em import BaseEm
 from mercado.qualidade.estado import Estado, gravar_estado
 from mercado.tabelas.escrita import escrever_tabelas
 from mercado.tabelas.registro import REGISTRO, SUFIXO_VERSOES, Tabela, Versionamento, montar_registro
-from mercado.tabelas.schemas import COLUNAS_COMUNS
+from mercado.tabelas.schemas import COLUNAS_COMUNS, SERIES_MACRO
 
 # ADR 0002. O Paper trading vai até o fim dos dados sintéticos.
 SPLITS = {
@@ -39,6 +39,8 @@ SPLITS = {
 INICIO, FIM = date(2009, 1, 1), date(2028, 6, 30)  # datas sintéticas: antes e depois de todos os Splits
 LINHAS_POR_TABELA = 600
 VOCABULARIO = ("AAAA3", "BBBB4", "CCCC11", "DDDD3")  # poucos valores: chaves e documentos se repetem
+# Colunas de texto com valores fechados: o leitor recusa valor fora deles (ex.: `BaseEm.macro`).
+VOCABULARIO_DA_COLUNA = {("macro", "serie"): SERIES_MACRO[:4]}
 
 VERSIONADA_TESTE = Tabela(
     "versionada_teste",
@@ -66,11 +68,11 @@ def _data(rng: random.Random, inicio: date = INICIO, fim: date = FIM) -> date:
     return inicio + timedelta(days=rng.randrange((fim - inicio).days + 1))
 
 
-def _valor(tipo: pl.DataType, rng: random.Random) -> Any:
+def _valor(tipo: pl.DataType, rng: random.Random, vocabulario: tuple[str, ...] = VOCABULARIO) -> Any:
     if tipo == pl.Date():
         return _data(rng)
     if tipo == pl.String():
-        return rng.choice(VOCABULARIO)
+        return rng.choice(vocabulario)
     if isinstance(tipo, pl.Enum):
         return rng.choice(tipo.categories.to_list())
     if isinstance(tipo, pl.Decimal):
@@ -89,7 +91,9 @@ def linhas_sinteticas(tabela: Tabela, rng: random.Random, n: int = LINHAS_POR_TA
     proprias = [c for c in tabela.schema if c not in COLUNAS_COMUNS]
     linhas = []
     for _ in range(n):
-        linha = {c: _valor(tabela.schema[c], rng) for c in proprias}
+        linha = {
+            c: _valor(tabela.schema[c], rng, VOCABULARIO_DA_COLUNA.get((tabela.nome, c), VOCABULARIO)) for c in proprias
+        }
         publicado = _data(rng)
         linha |= {
             "publicado_em": publicado,
@@ -144,7 +148,7 @@ CHAMADAS: list[tuple[str, Callable[[BaseEm], pl.DataFrame]]] = [
     ("demonstracoes", lambda b: b.demonstracoes(VOCABULARIO[0])),
     ("indicadores", lambda b: b.indicadores()),
     ("eventos", lambda b: b.eventos(INICIO)),
-    ("macro", lambda b: b.macro(list(VOCABULARIO))),
+    ("macro", lambda b: b.macro(list(VOCABULARIO_DA_COLUNA[("macro", "serie")]))),
     ("universo", lambda b: b.universo()),
 ]
 NAO_LEITURA = {"sql", "fechar", "relacoes", "d", "estado", "motivo_nao_apta"}

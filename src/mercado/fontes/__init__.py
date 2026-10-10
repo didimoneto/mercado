@@ -13,7 +13,7 @@ import logging
 from collections.abc import Mapping
 from dataclasses import dataclass
 from datetime import date
-from typing import Protocol, TypeVar
+from typing import Any, Protocol, TypeVar
 
 import polars as pl
 
@@ -29,7 +29,10 @@ class ItemDownload:
     """Um arquivo a baixar, com os mesmos argumentos de `Armazem.obter`.
 
     `alternativas` são tentadas em ordem se o download principal falhar (ex.: COTAHIST mensal no
-    lugar de um diário). `datado` pede a cópia datada do dia (fontes que se sobrescrevem).
+    lugar de um diário). `datado` pede a cópia datada do dia (fontes que se sobrescrevem). `formulario`
+    são os campos de um POST de formulário (ex.: ANBIMA ETTJ); vazio = GET. `aceita_vazio=False` faz da
+    resposta sem corpo uma falha de download (o item continua pendente), para fontes em que o corpo vazio
+    é indisponibilidade e não "nada a informar".
     """
 
     fonte: str
@@ -37,11 +40,16 @@ class ItemDownload:
     nome: str | None = None
     alternativas: tuple[ItemDownload, ...] = ()
     datado: bool = False
+    formulario: tuple[tuple[str, str], ...] = ()
+    aceita_vazio: bool = True
 
 
 def baixar_item(armazem: Armazem, item: ItemDownload) -> ResultadoDownload:
     """Baixa `item`; se falhar, tenta as alternativas em ordem e devolve a primeira ok (ou a falha original)."""
-    resultado = armazem.obter(item.fonte, item.url, item.nome, datado=item.datado)
+    http: dict[str, Any] = {} if item.aceita_vazio else {"aceita_vazio": False}
+    if item.formulario:
+        http |= {"metodo": "POST", "data": dict(item.formulario)}
+    resultado = armazem.obter(item.fonte, item.url, item.nome, datado=item.datado, **http)
     if resultado.ok:
         return resultado
     for alternativa in item.alternativas:

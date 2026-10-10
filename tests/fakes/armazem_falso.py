@@ -28,13 +28,25 @@ class Relogio:
 
 @dataclass
 class Servidor:
-    """Responde 200 com o corpo cadastrado para a URL (404 se não houver); `pedidos` guarda as URLs pedidas."""
+    """Responde 200 com o corpo cadastrado para a URL (404 se não houver); `pedidos` guarda as URLs pedidas.
+
+    POST de formulário: o corpo vem de `formularios[(url, corpo do formulário)]` (ex.: `Dt_Ref=...`), e
+    `pedidos` guarda `"<url> <corpo>"`.
+    """
 
     respostas: dict[str, bytes | Callable[[], bytes]] = field(default_factory=dict)
     pedidos: list[str] = field(default_factory=list)
+    formularios: dict[tuple[str, str], bytes | Callable[[], bytes]] = field(default_factory=dict)
 
     def __call__(self, req: httpx.Request) -> httpx.Response:
         url = str(req.url)
+        if req.method == "POST":
+            formulario = req.read().decode()
+            self.pedidos.append(f"{url} {formulario}")
+            corpo_post = self.formularios.get((url, formulario))
+            if corpo_post is None:
+                return httpx.Response(404)
+            return httpx.Response(200, content=corpo_post() if callable(corpo_post) else corpo_post)
         self.pedidos.append(url)
         corpo = self.respostas.get(url)
         if corpo is None:

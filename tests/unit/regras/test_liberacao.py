@@ -7,12 +7,18 @@ import pytest
 
 from mercado.regras.calendario import Calendario, CalendarioIndisponivel, Feriados
 from mercado.regras.liberacao import (
+    DEFASAGEM_IBGE,
     FECHAMENTO,
     FIM_DO_DIA,
     HORA_FOCUS,
     HORA_IBGE,
+    PREGAO_DIVULGACAO_IPCA,
+    ProdutoIbge,
+    divulgacao_aproximada_ibge,
     expr_liberado_no_pregao,
+    fim_do_mes,
     liberado_em,
+    liberado_ibge,
     liberado_meta_selic,
     liberado_provento,
     provento_liberado_depois_da_data_com,
@@ -187,3 +193,62 @@ def test_cdi_selic_diaria_ptax_tesouro_e_anbima_no_fim_do_dia(cal: Calendario, p
 def test_fim_do_dia_e_depois_do_fechamento() -> None:
     assert FIM_DO_DIA > FECHAMENTO
     assert FECHAMENTO > HORA_IBGE > HORA_FOCUS
+
+
+# --- IBGE: calendário oficial ou defasagem fixa (RF-18a) ---------------------------------------
+
+
+def test_defasagens_fixas_do_rf18a() -> None:
+    assert PREGAO_DIVULGACAO_IPCA == 15
+    assert {
+        ProdutoIbge.PIB: timedelta(days=70),
+        ProdutoIbge.PNAD_MENSAL: timedelta(days=45),
+        ProdutoIbge.PNAD_TRIMESTRAL: timedelta(days=70),
+    } == DEFASAGEM_IBGE
+
+
+def test_ipca_aproximado_no_15o_pregao_do_mes_seguinte(cal: Calendario) -> None:
+    # Fevereiro de 2026 (projetado) tem Carnaval em 16–17: 2–6, 9–13, 18–20, 23, 24 -> 24/02 é o 15º.
+    assert divulgacao_aproximada_ibge(ProdutoIbge.IPCA, date(2026, 1, 31), cal) == date(2026, 2, 24)
+
+
+def test_ipca_aproximado_de_dezembro_cai_em_janeiro_do_ano_seguinte(cal: Calendario) -> None:
+    # Janeiro de 2027: só 01/01 é feriado cadastrado -> 4–8 (5), 11–15 (10), 18–22 (15).
+    assert divulgacao_aproximada_ibge(ProdutoIbge.IPCA, date(2026, 12, 31), cal) == date(2027, 1, 22)
+
+
+@pytest.mark.parametrize(
+    ("produto", "fim_periodo", "esperado"),
+    [
+        (ProdutoIbge.PIB, date(2025, 12, 31), date(2026, 3, 11)),  # 70 dias depois do trimestre
+        (ProdutoIbge.PNAD_MENSAL, date(2025, 12, 31), date(2026, 2, 14)),  # 45 dias depois do trimestre móvel
+        (ProdutoIbge.PNAD_TRIMESTRAL, date(2025, 12, 31), date(2026, 3, 11)),
+    ],
+)
+def test_pib_e_pnad_aproximados_por_dias_corridos(
+    cal: Calendario, produto: ProdutoIbge, fim_periodo: date, esperado: date
+) -> None:
+    assert divulgacao_aproximada_ibge(produto, fim_periodo, cal) == esperado
+
+
+def test_fim_de_periodo_que_nao_e_fim_de_mes_e_recusado(cal: Calendario) -> None:
+    with pytest.raises(ValueError, match="último dia"):
+        divulgacao_aproximada_ibge(ProdutoIbge.PIB, date(2025, 12, 30), cal)
+
+
+def test_liberado_ibge_do_calendario_vale_no_pregao_da_divulgacao(cal: Calendario) -> None:
+    assert liberado_ibge(TER, aproximada=False, cal=cal) == TER  # 9h, antes do fechamento
+    assert liberado_ibge(SAB, aproximada=False, cal=cal) == date(2026, 1, 12)
+    assert liberado_ibge(date(2026, 2, 16), aproximada=False, cal=cal) == date(2026, 2, 18)
+
+
+def test_liberado_ibge_aproximado_vale_no_pregao_seguinte(cal: Calendario) -> None:
+    """A data da defasagem fixa não tem hora: regra geral das datas sem hora."""
+    assert liberado_ibge(TER, aproximada=True, cal=cal) == QUA
+    assert liberado_ibge(date(2026, 2, 24), aproximada=True, cal=cal) == date(2026, 2, 25)
+
+
+def test_fim_do_mes() -> None:
+    assert fim_do_mes(2024, 2) == date(2024, 2, 29)
+    assert fim_do_mes(2025, 2) == date(2025, 2, 28)
+    assert fim_do_mes(2025, 12) == date(2025, 12, 31)

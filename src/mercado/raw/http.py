@@ -120,10 +120,11 @@ class Http:
 
         return self._com_retry(url, tentativa)
 
-    def baixar(self, url: str, destino: Path, *, metodo: str = "GET", **kwargs: Any) -> int:
+    def baixar(self, url: str, destino: Path, *, metodo: str = "GET", aceita_vazio: bool = True, **kwargs: Any) -> int:
         """Grava o corpo em `destino` de forma atômica (arquivo `.parcial` + rename) e devolve os bytes.
 
-        Cada tentativa recomeça do zero; em falha definitiva nada fica em `destino`.
+        Cada tentativa recomeça do zero; em falha definitiva nada fica em `destino`. Com
+        `aceita_vazio=False`, um 2xx sem corpo é falha definitiva (a fonte sabe que ali sempre há conteúdo).
         """
         destino.parent.mkdir(parents=True, exist_ok=True)
         parcial = destino.with_name(destino.name + ".parcial")
@@ -136,6 +137,8 @@ class Http:
                     for bloco in resposta.iter_bytes(_TAMANHO_BLOCO):
                         arquivo.write(bloco)
                         total += len(bloco)
+            if not total and not aceita_vazio:
+                raise ErroHttp(url, "resposta sem corpo (permanente)", resposta.status_code)
             os.replace(parcial, destino)
             return total
 

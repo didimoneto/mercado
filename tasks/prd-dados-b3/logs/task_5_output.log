@@ -1,0 +1,23 @@
+# Log da Tarefa 5 - Macro: BCB (SGS e Focus), IBGE, Tesouro Direto e ANBIMA
+Data: 2026-10-10T07:00:00-03:00
+Status: completed
+
+## Resumo da Execucao
+- Etapa 0: sem conflito PRD/TechSpec; dependência 3.0 completed. Desvios documentados na techspec (ETTJ em tabelas próprias; python-bcb só para a URL do SGS/base do Olinda, HTTP pelo Armazem; PNAD trimestral +70 dias).
+- Fontes novas: bcb (SGS 12/11/432/1/433 em janelas anuais com releitura de 60 dias; Focus anual de IPCA/Selic/PIB/câmbio), ibge (SIDRA 5932/1621/4099/6381 + calendário), tesouro (CSV -> curva), anbima_ettj (POST por Dt_Ref -> ettj/ettj_svensson); carga combinada fontes/macro.py; BaseEm.macro.
+- Regras de liberação IBGE em regras/liberacao.py (defasagem fixa conservadora conferida contra o calendário 2017–2027).
+- Carga real numa cópia (scratchpad): 123 brutos, 0 falhas, 129 s; macro 19.330 linhas, focus 84.153, curva 135.089, ettj 1.695, ettj_svensson 30; segunda execução idempotente (53 Parquets com sha256 iguais). data/ não foi alterada (pendência).
+- Etapa 7 (review) pulada por instrução do orquestrador.
+
+## Arquivos Modificados
+- Novos: src/mercado/fontes/{bcb,ibge,tesouro,anbima_ettj,macro,copias,formato_macro}.py; tests/fixtures/macro/*; tests/fakes/macro_fixtures.py; tests/unit/fontes/test_{bcb,ibge,tesouro,anbima_ettj,copias,formato_macro}.py; tests/integracao/test_macro_pit.py; tests/rede/test_macro_rede.py; data/logs/carga_macro_task5.py (fora do git).
+- Alterados: src/mercado/regras/liberacao.py, src/mercado/tabelas/{schemas,registro}.py, src/mercado/pit/base_em.py, src/mercado/fontes/__init__.py, pyproject.toml, tests/fakes/armazem_falso.py, tests/unit/{pit/test_base_em,regras/test_liberacao,tabelas/test_registro}.py, docs/fontes-de-dados.md, tasks/prd-dados-b3/techspec.md.
+
+## Testes Executados
+- Baseline: 1006 passed.
+- Final: `uv run pytest -q` -> 1121 passed, 12 deselected (133 s); `uv run pytest -m rede tests/rede/test_macro_rede.py` -> 5 passed; ruff check/format e mypy limpos.
+
+## Erros Encontrados
+- Olinda devolve HTTP 400 com `+` no $filter (visto só no -m rede): URL passou a usar %20.
+- 15º pregão do mês via pregoes_entre exigia projetar o mês inteiro (31/12/2024 sem feriados cadastrados): trocado por proximo_pregao repetido.
+- PK do manifesto (url, instante) colidiu entre duas cargas no mesmo teste com o relógio falso reiniciado (ANBIMA repete a URL): cada carga do teste usa outro horário.

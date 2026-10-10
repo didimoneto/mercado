@@ -6,6 +6,7 @@ Manter apenas contexto duravel e cross-task. Nao duplicar fatos obvios do reposi
 - Tarefa 1.0 concluída: `mercado.config`, `mercado.raw.{http,armazem,extracao}`, `mercado.carga`, CLI `mercado dados` com cascas (saem com código 1).
 - Tarefa 2.0 concluída: `mercado.regras.{calendario,lote,opcoes,classes}`, `mercado.fontes.{cotahist_layout,cotahist}` (`CotahistFonte`, `carregar_cotahist`), `mercado.tabelas.escrita`.
 - Tarefa 4.0 concluída: `mercado.regras.ajuste`, `mercado.fontes.{b3_json,b3_indices,b3_proventos}`, `mercado.derivados` (`precos_ajustados.sql`), tabelas `indices` e `proventos`, `BaseEm.precos(ajustado=True)` e `BaseEm.proventos()`. Carga real validada só numa cópia em scratchpad; `data/` ainda **não** tem `indices`/`proventos` (comando em PENDENCIAS).
+- Tarefa 5.0 concluída: `mercado.fontes.{bcb,ibge,tesouro,anbima_ettj,macro,copias,formato_macro}`, tabelas `macro`, `focus`, `curva` (Tesouro), `ettj`, `ettj_svensson`, `BaseEm.macro(series)`. Carga real validada só em cópia no scratchpad; `data/` ainda **não** tem as tabelas macro (comando em PENDENCIAS).
 - Tarefa 3.0 concluída: `mercado.regras.liberacao`, `mercado.tabelas.{schemas,registro}`, `mercado.pit.base_em.BaseEm`, `mercado.qualidade.estado`, CLI `consultar`. Carga real 2010–2026 do COTAHIST em `data/` já no schema canônico; `data/estado.json` ainda não existe (use `permitir_nao_apta=True` até a 8.0).
 
 ## Decisoes Compartilhadas
@@ -34,10 +35,15 @@ Manter apenas contexto duravel e cross-task. Nao duplicar fatos obvios do reposi
 - Fonte que se sobrescreve: `ItemDownload(..., datado=True)` e `Armazem.tem_ok/ok_conferido(..., datado=True)` (cópia de hoje); cópias de outros dias são lidas do `manifesto(fonte)` e conferidas com `ok_conferido(fonte, url, nome_com_data)`.
 - Serviços JSON da B3: `mercado.fontes.b3_json` (`url_b3`/`parametros_b3`, `numero_br`, `data_br`, `ler_json`, `ErroFormatoB3`); o nome do bruto é sempre explícito (o base64 pode ter `/`).
 - Proventos ligam ao preço pelo **ISIN**; chave (isin, tipo, data_aprovacao, data_com, parcela). Preço ajustado: fator por (ISIN, data-ex) = `1 − Σdinheiro/fechamento_data_com` × `1/Π razões` (`regras.ajuste.fator_data_ex`/`sql_fator_data_ex`). Units, FIIs e ETFs não recebem dinheiro (a B3 não informa nesses serviços).
+- Tabelas compartilhadas entre fontes (`macro` = SGS + SIDRA): normalizar todas antes de gravar e não regravar tabela de fonte que falhou (`fontes.macro.carregar_macro`, `TABELAS_POR_FONTE`); `escrever_tabelas` substitui a partição inteira.
+- Cópias que se acumulam: `fontes.copias.Conferidor[K]` (primeira no disco e válida, cache por cópia) e as janelas anuais com releitura de 60 dias do BCB (`janelas`, `copias_que_valem`, bruto `AnoDaCopia`).
+- POST de formulário: `ItemDownload(..., formulario=((campo, valor), ...))`; mesma URL em vários brutos exige a chave no `nome` (ANBIMA: `ettj/AAAA-MM-DD.csv`).
+- Regras IBGE em `regras.liberacao`: `ProdutoIbge`, `divulgacao_aproximada_ibge`, `liberado_ibge`; qualidade `aproximado` (sem data oficial) prevalece sobre `revisado` (SIDRA, valor atual).
+- Números de fontes externas: polars arredonda em silêncio ao converter para `pl.Decimal`; usar `fontes.formato_macro` (`decimal_exato`, `serie_decimal_virgula`).
 - Testes de fonte sem rede: `tests/fakes/armazem_falso.py` (`armazem_falso(data_dir, {url: bytes})` -> Armazem real + servidor falso + relógio ajustável).
 
 ## Aprendizados Compartilhados
-- Context7 indisponível nas sessões das Tarefas 1.0 a 4.0; APIs conferidas por introspecção/experimento (polars 2.0.0: memory/task_2.md; DuckDB 1.5.6/pyarrow 26: memory/task_3.md).
+- Context7 indisponível nas sessões das Tarefas 1.0 a 5.0; APIs conferidas por introspecção/experimento (polars 2.0.0: memory/task_2.md; DuckDB 1.5.6/pyarrow 26: memory/task_3.md).
 - polars `join_asof` com `by` não confere a ordenação: ordenar os dois lados por data e passar `check_sortedness=False`.
 - Dados reais da B3 têm surpresas que fixtures não mostram (TOTREG em duas convenções, FATCOT 10^6, registros repetidos): validar cada fonte nova também contra uma carga real pequena.
 - Testes sem `__init__.py`: nomes de arquivo de teste únicos entre pastas.
@@ -54,4 +60,6 @@ Manter apenas contexto duravel e cross-task. Nao duplicar fatos obvios do reposi
 - Estrutura `Problema` já existe em `mercado.problemas` (criada pela Tarefa 2.0 do `memoria-vault`): `Problema(severidade, check, onde, descricao, trecho)`, `Severidade` crítico/alerta/informativo, `tem_critico`, `formatar_texto`, `formatar_markdown(titulo=)`. A Tarefa 8.0 deve reutilizá-la (`onde` = `fonte/tabela`, exemplos/contagem no `trecho` ou estendendo a dataclass), sem criar outra.
 - Para 4.0–7.0: cada fonte nova registra suas tabelas e calcula `liberado_em` pela `regras.liberacao`; datas sem hora precisam mapear as datas únicas pelo escalar (não há `expr_` geral).
 - Regravar `data/parquet` do COTAHIST depois de mudar a normalização: `uv run python data/logs/carga_cotahist_task2.py "$PWD/data" 2010-01-01 <hoje>` (~80 s; segura o lock do manifesto).
+- Para 9.0: `carregar_macro(FontesMacro.criar(armazem, cal, desde=), raiz, ate)` já orquestra as 5 fontes macro (~25 requisições/dia depois da primeira carga de ~123); as cópias datadas somam ~19 MB/dia (Tesouro 14 MB) — evitar cópia idêntica à anterior. ANBIMA só tem ~3 semanas: o histórico depende de coletar todo dia.
+- Para 7.0: taxa livre de risco = `BaseEm(D).macro(["cdi"])` (% ao dia; em D o último visível é o de D−1).
 - Para 9.0: `carregar_cotahist` refaz todos os anos a cada chamada; o diário do dia dá 404 até ~21h45 e vira linha `falha`.

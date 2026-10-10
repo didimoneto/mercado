@@ -15,9 +15,11 @@ Cada linha da tabela, com a hora que a fonte passa para `liberado_em`:
 - Proventos: data_aprovacao, sem hora -> próximo pregão (`liberado_provento`); alerta se liberado
   depois da data-com (`provento_liberado_depois_da_data_com`).
 - Focus: `publicacao_focus(data_coleta)` (1º pregão da semana seguinte), `HORA_FOCUS` -> esse pregão.
-- IPCA, PIB, PNAD (>= 2017): data do calendário IBGE, `HORA_IBGE` -> o pregão da divulgação.
-- IPCA, PIB, PNAD (< 2017): defasagem fixa do RF-18a, sem hora -> próximo pregão
-  (`qualidade='aproximado'`).
+- IPCA, PIB, PNAD (>= 2017): data do calendário IBGE, `HORA_IBGE` -> o pregão da divulgação
+  (`liberado_ibge(..., aproximada=False)`).
+- IPCA, PIB, PNAD (< 2017, ou período ausente do calendário): defasagem fixa do RF-18a
+  (`divulgacao_aproximada_ibge`), sem hora -> próximo pregão (`liberado_ibge(..., aproximada=True)`,
+  `qualidade='aproximado'`).
 - Meta Selic (SGS 432): início de vigência -> essa data; vigência futura é descartada na carga
   (`liberado_meta_selic`, sem calendário).
 - CDI, Selic diária, PTAX, Tesouro, ANBIMA: data_ref / Data Base, `FIM_DO_DIA` -> próximo pregão.
@@ -28,7 +30,9 @@ Datas antes do primeiro pregão conhecido, ou num ano sem feriados cadastrados, 
 
 from __future__ import annotations
 
+import calendar
 from datetime import date, time, timedelta
+from enum import StrEnum
 
 import polars as pl
 
@@ -91,3 +95,51 @@ def liberado_meta_selic(inicio_vigencia: date, *, hoje: date) -> date | None:
     if inicio_vigencia > hoje:
         return None
     return inicio_vigencia
+
+
+def fim_do_mes(ano: int, mes: int) -> date:
+    """O último dia do mês (fim dos períodos de referência do IBGE)."""
+    return date(ano, mes, calendar.monthrange(ano, mes)[1])
+
+
+class ProdutoIbge(StrEnum):
+    """Divulgações do IBGE com regra de liberação própria (a defasagem fixa difere por produto)."""
+
+    IPCA = "ipca"
+    PIB = "pib"  # Contas Nacionais Trimestrais
+    PNAD_MENSAL = "pnad_mensal"  # PNAD Contínua, trimestre móvel (divulgação mensal)
+    PNAD_TRIMESTRAL = "pnad_trimestral"  # PNAD Contínua, trimestre civil
+
+
+# RF-18a: defasagem fixa conservadora quando não há data oficial (antes de 2017 o IBGE não publica o
+# calendário). Conferidas contra o calendário de 2017 a 2027 (docs/fontes-de-dados.md): IPCA saiu de 5 a 12
+# dias corridos após o mês (o 15º pregão do mês seguinte é sempre depois); PIB de 59 a 66 dias; PNAD mensal
+# de 24 a 62 (o pico é da pandemia; antes de 2017, ~30); PNAD trimestral de 43 a 69, por isso 70 e não os
+# 45 dias do exemplo do RF-18a (que valem para o trimestre móvel).
+PREGAO_DIVULGACAO_IPCA = 15
+DEFASAGEM_IBGE = {
+    ProdutoIbge.PIB: timedelta(days=70),
+    ProdutoIbge.PNAD_MENSAL: timedelta(days=45),
+    ProdutoIbge.PNAD_TRIMESTRAL: timedelta(days=70),
+}
+
+
+def divulgacao_aproximada_ibge(produto: ProdutoIbge, fim_periodo: date, cal: Calendario) -> date:
+    """Data de divulgação aproximada (RF-18a) do período que termina em `fim_periodo` (último dia do mês).
+
+    IPCA: o 15º pregão do mês seguinte; PIB e PNAD: `DEFASAGEM_IBGE` dias corridos depois do período.
+    """
+    if fim_periodo != fim_do_mes(fim_periodo.year, fim_periodo.month):
+        raise ValueError(f"{fim_periodo} não é o último dia do mês (fim de período do IBGE)")
+    if produto is ProdutoIbge.IPCA:
+        pregao = fim_periodo
+        for _ in range(PREGAO_DIVULGACAO_IPCA):
+            pregao = cal.proximo_pregao(pregao)
+        return pregao
+    return fim_periodo + DEFASAGEM_IBGE[produto]
+
+
+def liberado_ibge(divulgacao: date, *, aproximada: bool, cal: Calendario) -> date:
+    """IBGE: com data do calendário oficial (9h), o pregão da divulgação; com data aproximada (sem hora), o
+    pregão seguinte."""
+    return liberado_em(divulgacao, None if aproximada else HORA_IBGE, cal)

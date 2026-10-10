@@ -40,7 +40,7 @@ from mercado.regras.ajuste import TIPOS_DE_RAZAO, TIPOS_EM_DINHEIRO
 from mercado.regras.classes import TPMERC_LOTE
 from mercado.tabelas.escrita import anos_gravados, caminho_particao
 from mercado.tabelas.registro import REGISTRO, SUFIXO_VERSOES, Registro, Tabela
-from mercado.tabelas.schemas import SchemaInvalido, diferencas_de_schema
+from mercado.tabelas.schemas import SERIES_MACRO, SchemaInvalido, diferencas_de_schema
 
 log = logging.getLogger(__name__)
 
@@ -169,8 +169,15 @@ class BaseEm:
     def eventos(self, desde: date) -> pl.DataFrame:
         raise NotImplementedError("Eventos da CVM chegam na Tarefa 6.0 (dados-b3)")
 
-    def macro(self, series: list[str]) -> pl.DataFrame:
-        raise NotImplementedError("séries macro chegam na Tarefa 5.0 (dados-b3)")
+    def macro(self, series: Sequence[str]) -> pl.DataFrame:
+        """Valores das `series` de `macro` (`cdi`, `ipca`, `pib_var_trimestral`...) já divulgados em D,
+        ordenados por (serie, data_ref). Nome fora de `SERIES_MACRO` é `ValueError` (vazio quer dizer só
+        "nada divulgado até D"). Expectativas Focus, curva do Tesouro e ETTJ da ANBIMA ficam nas relações
+        `focus`, `curva`, `ettj` e `ettj_svensson` de `sql()`."""
+        desconhecidas = sorted(set(series) - set(SERIES_MACRO))
+        if desconhecidas:
+            raise ValueError(f"séries desconhecidas {desconhecidas}; as de `macro` são {list(SERIES_MACRO)}")
+        return self._linhas("macro", [("list_contains(?::VARCHAR[], serie)", list(series))])
 
     def universo(self) -> pl.DataFrame:
         raise NotImplementedError("o Universo chega na Tarefa 7.0 (dados-b3)")

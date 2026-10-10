@@ -155,6 +155,17 @@ def test_baixar_com_falha_nao_deixa_arquivo(tmp_path):
     assert list(tmp_path.iterdir()) == []
 
 
+def test_baixar_sem_corpo_e_falha_definitiva_so_quando_pedido(tmp_path):
+    http, pedidos, _ = _http([httpx.Response(200, content=b""), httpx.Response(200, content=b"")], tentativas=3)
+    destino = tmp_path / "arq.csv"
+    assert http.baixar("https://a.com/arq.csv", destino) == 0 and destino.read_bytes() == b""
+    destino.unlink()
+    with pytest.raises(ErroHttp, match="sem corpo"):
+        http.baixar("https://a.com/arq.csv", destino, aceita_vazio=False)
+    assert list(tmp_path.iterdir()) == []
+    assert len(pedidos) == 2  # sem corpo não é transitório: não repete na mesma chamada
+
+
 def test_baixar_repete_do_zero_depois_de_falha_transitoria(tmp_path):
     http, pedidos, _ = _http([httpx.Response(500, content=b"lixo"), httpx.Response(200, content=b"bom")])
     destino = tmp_path / "arq.bin"

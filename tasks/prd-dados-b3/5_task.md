@@ -1,5 +1,5 @@
 ---
-status: pending
+status: completed
 title: "Tarefa 5.0: Macro — BCB (SGS e Focus), IBGE, Tesouro Direto e ANBIMA"
 type: data
 complexity: medium
@@ -27,13 +27,13 @@ Carregar as séries macroeconômicas com a data em que cada valor ficou público
 
 ## Subtarefas
 
-- [ ] 5.1 Fixtures reais pequenas (JSON SGS, Focus, SIDRA, calendário IBGE, recorte do CSV do Tesouro, CSV ANBIMA)
-- [ ] 5.2 BCB SGS + meta Selic com testes (blocos de 10 anos com mock, descarte de data futura)
-- [ ] 5.3 Focus com testes de liberação (inclusive segunda-feira feriado)
-- [ ] 5.4 IBGE com calendário, defasagem fixa antes de 2017 e marcas revisado/aproximado, com testes
-- [ ] 5.5 Tesouro e ANBIMA com testes de parse
-- [ ] 5.6 Teste de integração: `BaseEm(D).macro()` na véspera e no dia de uma divulgação de IPCA
-- [ ] 5.7 Rodar todos os testes
+- [x] 5.1 Fixtures reais pequenas (JSON SGS, Focus, SIDRA, calendário IBGE, recorte do CSV do Tesouro, CSV ANBIMA)
+- [x] 5.2 BCB SGS + meta Selic com testes (blocos de 10 anos com mock, descarte de data futura)
+- [x] 5.3 Focus com testes de liberação (inclusive segunda-feira feriado)
+- [x] 5.4 IBGE com calendário, defasagem fixa antes de 2017 e marcas revisado/aproximado, com testes
+- [x] 5.5 Tesouro e ANBIMA com testes de parse
+- [x] 5.6 Teste de integração: `BaseEm(D).macro()` na véspera e no dia de uma divulgação de IPCA
+- [x] 5.7 Rodar todos os testes
 
 ## Detalhes de Implementação
 
@@ -48,8 +48,8 @@ Ver techspec: "Pontos de Integração" (BCB, IBGE, Tesouro, ANBIMA), "Integridad
 
 ## Testes da Tarefa
 
-- [ ] Testes de unidade: parse e liberação de cada fonte
-- [ ] Testes de integração: `BaseEm(D).macro()` em datas de divulgação; anti-lookahead cobrindo `macro`, `focus` e `curva`
+- [x] Testes de unidade: parse e liberação de cada fonte
+- [x] Testes de integração: `BaseEm(D).macro()` em datas de divulgação; anti-lookahead cobrindo `macro`, `focus` e `curva`
 
 <critical>SEMPRE CRIE E EXECUTE OS TESTES DA TAREFA ANTES DE CONSIDERÁ-LA FINALIZADA</critical>
 

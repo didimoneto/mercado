@@ -1,3 +1,6 @@
+from datetime import date
+from decimal import Decimal
+
 import polars as pl
 import pytest
 
@@ -5,12 +8,15 @@ from mercado.tabelas.registro import REGISTRO, Tabela, Versionamento, montar_reg
 from mercado.tabelas.schemas import (
     COLUNAS_COMUNS,
     INDICES,
+    MACRO,
     OPCOES,
     PRECOS,
     PREGOES,
     PROVENTOS,
     QUALIDADES,
+    SchemaInvalido,
     diferencas_de_schema,
+    quadro,
 )
 
 SCHEMA_V = pl.Schema(
@@ -47,6 +53,11 @@ def test_registro_tem_as_tabelas_com_chave_e_particao() -> None:
         "opcoes": (("data", "ticker"), "data", False),
         "indices": (("data", "indice"), "data", False),
         "proventos": (("isin", "tipo", "data_aprovacao", "data_com", "parcela"), "data_com", False),
+        "macro": (("serie", "data_ref"), "data_ref", False),
+        "focus": (("indicador", "data_coleta", "data_referencia"), "data_coleta", False),
+        "curva": (("data", "titulo", "vencimento"), "data", False),
+        "ettj": (("data", "curva", "vertice_du"), "data", False),
+        "ettj_svensson": (("data", "curva"), "data", False),
     }
     assert all(nome == t.nome for nome, t in REGISTRO.items())
 
@@ -131,3 +142,15 @@ def test_relacoes_expostas_e_colisao_com_versoes() -> None:
     for ordem in ((versionada, colide), (colide, versionada)):
         with pytest.raises(ValueError, match="demo_versoes"):
             montar_registro(*ordem)
+
+
+def test_quadro_poe_as_linhas_no_schema_com_fonte_e_carga() -> None:
+    linhas = [("cdi", date(2024, 1, 2), Decimal("0.043739"), date(2024, 1, 2), date(2024, 1, 3), "original")]
+    df = quadro(MACRO, linhas, fonte="bcb", carga_id="c1")
+    assert df.schema == MACRO
+    assert df.select("fonte", "carga_id").row(0) == ("bcb", "c1")
+    assert quadro(MACRO, [], fonte="bcb", carga_id="c1").schema == MACRO
+    sem_origem = df.drop("fonte", "carga_id")
+    assert quadro(MACRO, sem_origem, fonte="ibge", carga_id="c2")["fonte"].to_list() == ["ibge"]
+    with pytest.raises(SchemaInvalido, match="valor"):
+        quadro(MACRO, sem_origem.with_columns(pl.col("valor").cast(pl.Float64)), fonte="ibge", carga_id="c2")

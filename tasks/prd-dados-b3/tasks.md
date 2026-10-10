@@ -20,7 +20,7 @@
 - [x] 2.0 Calendário de pregões e COTAHIST (preços e opções)
 - [x] 3.0 Regras de liberação, tabelas Parquet e API BaseEm(D) com teste anti-lookahead
 - [x] 4.0 Proventos, preço ajustado sob demanda e índices
-- [ ] 5.0 Macro: BCB (SGS e Focus), IBGE, Tesouro Direto e ANBIMA
+- [x] 5.0 Macro: BCB (SGS e Focus), IBGE, Tesouro Direto e ANBIMA
 - [ ] 6.0 CVM: cadastro, demonstrações com versões originais, Eventos, capital e indicadores
 - [ ] 7.0 Universo mensal e gregas das opções
 - [ ] 8.0 Qualidade: checks, relatório, Base apta e conferência com Yahoo
