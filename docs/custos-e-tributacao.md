@@ -29,6 +29,7 @@
 - Desde 05/2021: vencimento na **3ª sexta-feira**; exercício automático após o pregão do vencimento se a opção estiver ≥ R$ 0,01 dentro do dinheiro pelo fechamento do objeto.
 - Antes: vencimento na 3ª segunda-feira, último pregão no dia anterior, exercício manual. Modelagem adotada: exercer se estiver dentro do dinheiro [?].
 - A data de vencimento de cada série vem do DATVEN do COTAHIST.
+- Conferido no COTAHIST da base (2026-10-11, `mercado.regras.opcoes`): o "último pregão no dia anterior" vale só de abr/2013 a abr/2021; até mar/2013 havia negócios no próprio vencimento. 3ª segunda sem pregão → pregão seguinte; 3ª sexta sem pregão → pregão anterior; carnaval na 3ª segunda foi caso a caso (2010-02-08, 2012-02-13, 2015-02-09, 2021-02-22).
 
 ## Lotes e tick
 - Ações: lote padrão 100, fracionário 1–99 (sufixo F) [V parcial]. Opção = 100 ações [?]. Tick R$ 0,01 [?]. ETFs e BDRs podem ter lote próprio: ler do cadastro de instrumentos.

@@ -1,0 +1,38 @@
+# Log da Tarefa 1 - Regras de custos e tributação com vigência
+Data: 2026-10-11T00:33:48-03:00
+Status: completed
+
+## Resumo da Execucao
+- Etapa 0: nenhum conflito PRD/TechSpec/ADRs; sem dependências.
+- Baseline: árvore git limpa; 1705 passed.
+- TDD: testes de vigência/custos/tributação/opções escritos antes (RED na coleta), implementação até GREEN.
+- `regras/vigencia.py`: validação comum (ordem, contíguas, sem sobreposição, desde 2010-01-01, última aberta).
+- `regras/custos.py` + `config/regras/custos.yaml` (5 vigências, confiança V/? por taxa).
+- `regras/tributacao.py` + `config/regras/tributacao.yaml` (2 vigências; JCP 15% → 17,5% em 2026-01-01).
+- `regras/opcoes.py`: época do vencimento, vencimento nominal/padrão com feriados e exceções de carnaval,
+  último pregão de negociação, valor intrínseco e decisão de exercício (≥ R$ 0,01).
+- Conferência na base real: vencimento_padrao = DATVEN principal em 216 meses; último pregão com negócio bate em 335 vencimentos.
+- Etapa 7 (review) pulada por instrução do workflow (outra etapa faz a review).
+
+## Arquivos Modificados
+- src/mercado/regras/vigencia.py (novo)
+- src/mercado/regras/custos.py (novo)
+- src/mercado/regras/tributacao.py (novo)
+- src/mercado/regras/opcoes.py
+- src/mercado/regras/__init__.py
+- docs/custos-e-tributacao.md (adendo sobre vencimento conferido no COTAHIST)
+- config/regras/custos.yaml (novo)
+- config/regras/tributacao.yaml (novo)
+- tests/unit/regras/test_vigencia.py, test_custos.py, test_tributacao.py (novos)
+- tests/unit/regras/test_regras_opcoes.py
+- tests/integracao/backtest/test_regras_configs_reais.py (novo)
+
+## Testes Executados
+- uv run pytest -q → 1790 passed, 35 deselected (366.31s), exit 0 (+85 novos)
+- uv run ruff check src tests → All checks passed!
+- uv run ruff format --check src tests → 224 files already formatted
+- uv run mypy → Success: no issues found in 85 source files
+
+## Erros Encontrados
+- validar_vigencias checava cobertura antes da ordem (mensagem errada para lista fora de ordem) → ordem checada primeiro.
+- Lint E501/SIM300/UP047 e formatação → corrigidos.

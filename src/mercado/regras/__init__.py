@@ -1,9 +1,10 @@
-"""Regras de mercado da B3: única fonte de calendário, liberação, lote, ajuste e opções (techspec).
+"""Regras de mercado da B3: única fonte de calendário, liberação, lote, ajuste, opções, custos e tributação.
 
 Módulos: `calendario` (pregões), `liberacao` (`liberado_em` de cada dado), `lote` (FATCOT), `opcoes`
-(tipo, estilo, dias úteis até o vencimento), `classes` (classe dos ativos do COTAHIST), `ajuste`
-(fatores de proventos do preço ajustado) e `correcoes` (eventos errados da B3 a ignorar); datas locais
-usam o fuso daqui.
+(tipo, estilo, dias úteis até o vencimento, vencimento e exercício por época), `classes` (classe dos ativos
+do COTAHIST), `ajuste` (fatores de proventos do preço ajustado), `correcoes` (eventos errados da B3 a
+ignorar), `custos` (emolumentos por vigência), `tributacao` (IR por vigência, só consultas) e `vigencia`
+(validação e escolha das vigências); datas locais usam o fuso daqui.
 """
 
 from __future__ import annotations

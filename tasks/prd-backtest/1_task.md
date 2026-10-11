@@ -1,5 +1,5 @@
 ---
-status: pending
+status: completed
 title: "Tarefa 1.0: Regras de custos e tributação com vigência"
 type: backtest
 complexity: medium
@@ -26,11 +26,11 @@ Centralizar em `mercado.regras` as regras de custos (emolumentos) e de tributaç
 
 ## Subtarefas
 
-- [ ] 1.1 Testes e implementação de `regras/custos.py` + YAML (fronteiras de vigência, cada tipo)
-- [ ] 1.2 Testes e implementação de `regras/tributacao.py` + YAML (JCP 15% vs 17,5%, isenção por tipo de ativo)
-- [ ] 1.3 Validação do YAML (lacuna ou sobreposição de vigência gera erro)
-- [ ] 1.4 Regra de vencimento e exercício por época em `regras/opcoes.py`, com testes
-- [ ] 1.5 Rodar todos os testes
+- [x] 1.1 Testes e implementação de `regras/custos.py` + YAML (fronteiras de vigência, cada tipo)
+- [x] 1.2 Testes e implementação de `regras/tributacao.py` + YAML (JCP 15% vs 17,5%, isenção por tipo de ativo)
+- [x] 1.3 Validação do YAML (lacuna ou sobreposição de vigência gera erro)
+- [x] 1.4 Regra de vencimento e exercício por época em `regras/opcoes.py`, com testes
+- [x] 1.5 Rodar todos os testes
 
 ## Detalhes de Implementação
 
@@ -44,8 +44,8 @@ Ver techspec: "Modelos de Dados" (Custos, IR) e "Visão Geral dos Componentes" (
 
 ## Testes da Tarefa
 
-- [ ] Testes de unidade: custos, tributação, validação do YAML, vencimento e exercício
-- [ ] Testes de integração: carga das configs reais do repositório sem erros
+- [x] Testes de unidade: custos, tributação, validação do YAML, vencimento e exercício
+- [x] Testes de integração: carga das configs reais do repositório sem erros
 
 <critical>SEMPRE CRIE E EXECUTE OS TESTES DA TAREFA ANTES DE CONSIDERÁ-LA FINALIZADA</critical>
 

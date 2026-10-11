@@ -13,12 +13,30 @@
 - Proventos em dinheiro que entram na precificação de uma série em D: data-ex depois de D e até o
   vencimento (`dividendo_ate_vencimento`); com data-ex em D o fechamento do objeto já é "ex".
 - Moneyness = strike / spot (`moneyness`): abaixo de 1 a call está dentro do dinheiro.
+
+Vencimento e exercício por época (`regra_vencimento`, pela data do vencimento; docs/custos-e-tributacao.md):
+- Vencimentos até abr/2021: 3ª segunda-feira do mês; exercício manual, modelado como "exerce se estiver
+  ≥ R$ 0,01 dentro do dinheiro" ([?]; o motor marca o exercício como modelado).
+- Desde mai/2021: 3ª sexta-feira; exercício automático se ≥ R$ 0,01 dentro do dinheiro pelo fechamento do
+  objeto no vencimento ([V]).
+- Data real de cada série: o DATVEN do COTAHIST (fonte de verdade). `vencimento_padrao` reproduz a regra
+  para quem precisa do vencimento de um mês sem ter a série (ex.: escolher "o vencimento seguinte"):
+  3ª segunda sem pregão → pregão seguinte; 3ª sexta sem pregão → pregão anterior; carnaval na 3ª segunda
+  foi decidido caso a caso pela B3 (`_VENCIMENTOS_EXCEPCIONAIS`). Conferido em 2026-10-11 contra o DATVEN do
+  vencimento principal (o de mais séries) de cada mês de jan/2010 a dez/2027 na base: 216 meses, nenhuma
+  divergência.
+- Último pregão de negociação (`ultimo_pregao_negociacao`): o próprio vencimento até mar/2013 e desde
+  mai/2021; de abr/2013 a abr/2021, o pregão anterior ao vencimento. Inferido do COTAHIST ([?]): nenhum
+  negócio de opção sobre ação com data = DATVEN de abr/2013 a abr/2021, ~70 séries por vencimento antes
+  e milhares depois; o último pregão com negócio bate com a regra nos 335 vencimentos com mais de 500
+  linhas na base (2026-10-11).
 """
 
 from __future__ import annotations
 
 import math
-from datetime import date
+from dataclasses import dataclass
+from datetime import date, timedelta
 from decimal import Decimal
 from typing import Literal
 
@@ -91,3 +109,113 @@ def moneyness(strike: Decimal, spot: Decimal) -> float:
     if spot <= 0:
         raise ValueError(f"spot precisa ser positivo, veio {spot}")
     return float(strike / spot)
+
+
+# --- Vencimento e exercício por época -------------------------------------------------------------------
+
+EpocaVencimento = Literal["segunda", "sexta"]
+
+INICIO_VENCIMENTO_SEXTA = date(2021, 5, 1)
+"""Primeiro mês com vencimento na 3ª sexta e exercício automático (o de abr/2021 ainda foi na 3ª segunda)."""
+INICIO_SEM_NEGOCIO_NO_VENCIMENTO = date(2013, 4, 1)
+"""De abr/2013 até a mudança de mai/2021 as séries deixaram de negociar no dia do vencimento."""
+LIMIAR_EXERCICIO = Decimal("0.01")
+"""Opção exercida no vencimento se estiver pelo menos R$ 0,01 dentro do dinheiro; abaixo disso vira pó."""
+
+_DIA_DA_SEMANA: dict[EpocaVencimento, int] = {"segunda": 0, "sexta": 4}
+_VENCIMENTOS_EXCEPCIONAIS: dict[tuple[int, int], date] = {
+    # Carnaval na 3ª segunda: a B3 antecipou (2010, 2012, 2015) ou adiou (2021) uma semana. DATVEN real.
+    (2010, 2): date(2010, 2, 8),
+    (2012, 2): date(2012, 2, 13),
+    (2015, 2): date(2015, 2, 9),
+    (2021, 2): date(2021, 2, 22),
+}
+
+
+@dataclass(frozen=True)
+class RegraVencimento:
+    """Regra de vencimento e exercício que vale para um vencimento."""
+
+    epoca: EpocaVencimento
+    exercicio_automatico: bool  # False = manual na época, modelado como "exerce se ITM ≥ R$ 0,01"
+    negocia_no_vencimento: bool  # a série ainda tem pregão de negociação no próprio vencimento
+
+
+@dataclass(frozen=True)
+class DecisaoExercicio:
+    """Resultado de uma série no vencimento: exercida ou pó."""
+
+    exerce: bool
+    intrinseco: Decimal  # por ação, nunca negativo
+    automatico: bool  # False = exercício manual da época, modelado
+
+
+def _epoca(mes: date) -> EpocaVencimento:
+    """Época do mês que contém `mes` (qualquer dia do mês serve)."""
+    return "sexta" if mes.replace(day=1) >= INICIO_VENCIMENTO_SEXTA else "segunda"
+
+
+def regra_vencimento(vencimento: date) -> RegraVencimento:
+    """A regra da época do mês de `vencimento`.
+
+    A época vem do mês-calendário da data passada, não do mês de referência da série: um vencimento de
+    abr/2021 que caísse em maio por feriado seria classificado como "sexta". Na prática não acontece (os
+    ajustes de feriado ficam no mesmo mês; ver `vencimento_padrao`), mas quem chama passa a data real.
+    """
+    mes = vencimento.replace(day=1)
+    epoca = _epoca(mes)
+    return RegraVencimento(
+        epoca=epoca,
+        exercicio_automatico=epoca == "sexta",
+        negocia_no_vencimento=not (INICIO_SEM_NEGOCIO_NO_VENCIMENTO <= mes < INICIO_VENCIMENTO_SEXTA),
+    )
+
+
+def vencimento_nominal(ano: int, mes: int) -> date:
+    """3ª segunda (até abr/2021) ou 3ª sexta (desde mai/2021) do mês, sem olhar feriados."""
+    primeiro = date(ano, mes, 1)
+    deslocamento = (_DIA_DA_SEMANA[_epoca(primeiro)] - primeiro.weekday()) % 7
+    return primeiro + timedelta(days=deslocamento + 14)
+
+
+def vencimento_padrao(ano: int, mes: int, cal: Calendario) -> date:
+    """Vencimento das opções sobre ações do mês, com o ajuste de feriado da época (o DATVEN da série prevalece)."""
+    nominal = vencimento_nominal(ano, mes)
+    if cal.eh_pregao(nominal):
+        return nominal
+    excecao = _VENCIMENTOS_EXCEPCIONAIS.get((ano, mes))  # só refina a falta de pregão; nunca contraria `cal`
+    if excecao is not None and cal.eh_pregao(excecao):
+        return excecao
+    if _epoca(nominal) == "segunda":
+        return cal.proximo_pregao(nominal)
+    return cal.pregao_anterior(nominal)
+
+
+def ultimo_pregao_negociacao(vencimento: date, cal: Calendario) -> date:
+    """Último pregão em que uma série com esse vencimento negocia (o vencimento ou o pregão anterior)."""
+    if regra_vencimento(vencimento).negocia_no_vencimento:
+        return vencimento
+    return cal.pregao_anterior(vencimento)
+
+
+def valor_intrinseco(tipo: TipoOpcao, strike: Decimal, objeto: Decimal) -> Decimal:
+    """Quanto a opção está dentro do dinheiro, por ação (zero fora ou no dinheiro)."""
+    if tipo == "call":
+        diferenca = objeto - strike
+    elif tipo == "put":
+        diferenca = strike - objeto
+    else:
+        raise ValueError(f"tipo de opção desconhecido: {tipo!r}")
+    return max(diferenca, Decimal(0))
+
+
+def exercicio_no_vencimento(
+    tipo: TipoOpcao, strike: Decimal, fechamento_objeto: Decimal, vencimento: date
+) -> DecisaoExercicio:
+    """Exercício ou pó no vencimento pelo fechamento do objeto, pela regra da época do vencimento."""
+    intrinseco = valor_intrinseco(tipo, strike, fechamento_objeto)
+    return DecisaoExercicio(
+        exerce=intrinseco >= LIMIAR_EXERCICIO,
+        intrinseco=intrinseco,
+        automatico=regra_vencimento(vencimento).exercicio_automatico,
+    )

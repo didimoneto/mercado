@@ -1,6 +1,6 @@
 import csv
 import math
-from datetime import date
+from datetime import date, timedelta
 from decimal import Decimal
 from pathlib import Path
 from typing import get_args
@@ -16,11 +16,17 @@ from mercado.regras.opcoes import (
     anos_uteis,
     dias_uteis_ate_vencimento,
     dividendo_ate_vencimento,
+    exercicio_no_vencimento,
     expr_eh_opcao_de_acao,
     expr_estilo,
     expr_tipo,
     moneyness,
+    regra_vencimento,
     taxa_do_cdi,
+    ultimo_pregao_negociacao,
+    valor_intrinseco,
+    vencimento_nominal,
+    vencimento_padrao,
 )
 
 FIXTURES = Path(__file__).parents[2] / "fixtures" / "cotahist"
@@ -135,3 +141,131 @@ def test_moneyness_e_strike_sobre_spot() -> None:
     assert moneyness(Decimal("38.5"), Decimal("35")) == pytest.approx(1.1)
     with pytest.raises(ValueError):
         moneyness(Decimal(10), Decimal(0))
+
+
+# --- Vencimento e exercício por época (backtest, Tarefa 1.0) ---------------------------------------------
+
+# Dias de semana sem pregão usados nos casos abaixo (feriados reais).
+_SEM_PREGAO = {
+    date(2010, 2, 15),  # carnaval
+    date(2010, 2, 16),
+    date(2012, 2, 20),  # carnaval
+    date(2012, 2, 21),
+    date(2014, 4, 18),  # Sexta-feira Santa
+    date(2014, 4, 21),  # Tiradentes (3ª segunda)
+    date(2015, 2, 16),  # carnaval
+    date(2015, 2, 17),
+    date(2021, 2, 15),  # carnaval
+    date(2021, 2, 16),
+    date(2022, 4, 15),  # Sexta-feira Santa (3ª sexta)
+    date(2026, 11, 20),  # Consciência Negra (3ª sexta)
+}
+
+
+@pytest.fixture(scope="module")
+def cal_historico() -> Calendario:
+    inicio, fim = date(2010, 1, 4), date(2026, 12, 31)
+    dias = [inicio + timedelta(days=i) for i in range((fim - inicio).days + 1)]
+    pregoes = [d for d in dias if d.weekday() < 5 and d not in _SEM_PREGAO]
+    return Calendario(pregoes, Feriados({}))
+
+
+@pytest.mark.parametrize(
+    ("ano", "mes", "esperado"),
+    [
+        (2010, 1, date(2010, 1, 18)),  # 3ª segunda
+        (2021, 4, date(2021, 4, 19)),  # último vencimento na segunda
+        (2021, 5, date(2021, 5, 21)),  # primeiro na 3ª sexta
+        (2026, 10, date(2026, 10, 16)),
+    ],
+)
+def test_vencimento_nominal_por_epoca(ano: int, mes: int, esperado: date) -> None:
+    assert vencimento_nominal(ano, mes) == esperado
+
+
+@pytest.mark.parametrize(
+    ("ano", "mes", "esperado"),
+    [
+        (2020, 6, date(2020, 6, 15)),  # sem feriado: a própria 3ª segunda
+        (2014, 4, date(2014, 4, 22)),  # 3ª segunda feriado: pregão seguinte (DATVEN real)
+        (2022, 4, date(2022, 4, 14)),  # 3ª sexta feriado: pregão anterior (DATVEN real)
+        (2026, 11, date(2026, 11, 19)),
+        (2010, 2, date(2010, 2, 8)),  # carnaval: exceções da B3 conferidas no DATVEN
+        (2012, 2, date(2012, 2, 13)),
+        (2015, 2, date(2015, 2, 9)),
+        (2021, 2, date(2021, 2, 22)),
+    ],
+)
+def test_vencimento_padrao_com_feriado(cal_historico: Calendario, ano: int, mes: int, esperado: date) -> None:
+    assert vencimento_padrao(ano, mes, cal_historico) == esperado
+
+
+def test_excecao_de_carnaval_nao_contraria_o_calendario() -> None:
+    # Num calendário sintético em que a 3ª segunda de fev/2015 é pregão, vale a data nominal.
+    cal = Calendario([date(2015, 1, 2) + timedelta(days=i) for i in range(60)], Feriados({}))
+    assert vencimento_padrao(2015, 2, cal) == date(2015, 2, 16)
+
+
+def test_excecao_de_carnaval_sem_pregao_segue_a_regra_geral() -> None:
+    # A 3ª segunda (16/02/2015) e a data da exceção (09/02/2015) sem pregão: vale o pregão seguinte.
+    sem_pregao = {date(2015, 2, 9), date(2015, 2, 16)}
+    dias = [date(2015, 1, 2) + timedelta(days=i) for i in range(60)]
+    cal = Calendario([d for d in dias if d not in sem_pregao], Feriados({}))
+    assert vencimento_padrao(2015, 2, cal) == date(2015, 2, 17)
+
+
+def test_regra_por_epoca_do_vencimento() -> None:
+    antiga = regra_vencimento(date(2021, 4, 19))
+    assert antiga.epoca == "segunda"
+    assert antiga.exercicio_automatico is False  # manual, modelado como "exerce se ITM"
+    assert antiga.negocia_no_vencimento is False
+    nova = regra_vencimento(date(2021, 5, 21))
+    assert nova.epoca == "sexta"
+    assert nova.exercicio_automatico is True
+    assert nova.negocia_no_vencimento is True
+    # Até mar/2013 o COTAHIST tem negócios no próprio vencimento.
+    assert regra_vencimento(date(2013, 3, 18)).negocia_no_vencimento is True
+    assert regra_vencimento(date(2013, 4, 15)).negocia_no_vencimento is False
+    # A época vem do mês-calendário da data: qualquer data de abr/2021 é da regra antiga e qualquer de
+    # mai/2021 é da nova, mesmo que fosse um vencimento de abril empurrado para maio.
+    assert regra_vencimento(date(2021, 4, 30)).epoca == "segunda"
+    assert regra_vencimento(date(2021, 5, 3)).epoca == "sexta"
+
+
+@pytest.mark.parametrize(
+    ("vencimento", "esperado"),
+    [
+        (date(2013, 3, 18), date(2013, 3, 18)),
+        (date(2013, 4, 15), date(2013, 4, 12)),  # segunda: último negócio na sexta anterior
+        (date(2014, 4, 22), date(2014, 4, 17)),  # terça depois de Tiradentes; 18/04 foi Sexta-feira Santa
+        (date(2021, 4, 19), date(2021, 4, 16)),
+        (date(2021, 5, 21), date(2021, 5, 21)),
+    ],
+)
+def test_ultimo_pregao_de_negociacao(cal_historico: Calendario, vencimento: date, esperado: date) -> None:
+    assert ultimo_pregao_negociacao(vencimento, cal_historico) == esperado
+
+
+@pytest.mark.parametrize(
+    ("tipo", "strike", "objeto", "intrinseco", "exerce"),
+    [
+        ("call", "10.00", "10.01", "0.01", True),  # ≥ R$ 0,01 dentro do dinheiro
+        ("call", "10.00", "10.005", "0.005", False),
+        ("call", "10.00", "10.00", "0", False),  # no dinheiro: vira pó
+        ("call", "10.00", "9.00", "0", False),
+        ("put", "10.00", "9.99", "0.01", True),
+        ("put", "10.00", "10.50", "0", False),
+    ],
+)
+def test_exercicio_no_vencimento(tipo: TipoOpcao, strike: str, objeto: str, intrinseco: str, exerce: bool) -> None:
+    for vencimento in (date(2019, 6, 17), date(2024, 6, 21)):
+        decisao = exercicio_no_vencimento(tipo, Decimal(strike), Decimal(objeto), vencimento)
+        assert decisao.exerce is exerce
+        assert decisao.intrinseco == Decimal(intrinseco)
+        assert decisao.automatico is (vencimento >= date(2021, 5, 1))
+    assert valor_intrinseco(tipo, Decimal(strike), Decimal(objeto)) == Decimal(intrinseco)
+
+
+def test_exercicio_recusa_tipo_desconhecido() -> None:
+    with pytest.raises(ValueError, match="tipo"):
+        valor_intrinseco("futuro", Decimal(1), Decimal(1))  # type: ignore[arg-type]

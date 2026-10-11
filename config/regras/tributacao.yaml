@@ -1,0 +1,61 @@
+# Tributação de renda variável (pessoa física) por vigência. Lido por `mercado.regras.tributacao`
+# (só consultas por data; a apuração mensal fica no motor de backtest).
+#
+# Pesquisa e fontes: docs/custos-e-tributacao.md (2026-10-09). confianca: "V" = fonte oficial
+# (Receita, Planalto); "?" = secundária/inferência.
+#
+# Regras do arquivo (validadas na carga):
+# - vigências em ordem, contíguas, sem sobreposição, desde 2010-01-01; a última fica aberta (fim: null);
+# - cada vigência é a foto completa das regras (repetir o que não mudou);
+# - números como texto entre aspas (Decimal exato); percentuais em % (chaves `*_pct`; viram fração na
+#   carga: "15" → 0,15), valores em reais;
+# - categorias de IR: comum e day_trade; cada uma compensa ao menos consigo mesma;
+# - classes da isenção: as de `mercado.regras.classes` (acao, etf, fii, bdr, fundo, outro) ou opcao.
+#
+# Conteúdo:
+# - aliquota_pct: 15% sobre o ganho líquido em operações comuns (à vista, opções, ETF de ações) e 20% em
+#   day trade (Lei 11.033/2004; IN RFB 1.585/2015).
+# - isencao: vendas no mês ≤ R$ 20 mil isentam o ganho só de ações à vista. Não vale para ETF, opções,
+#   day trade nem ações vendidas por exercício (IN 1.585, art. 59 §2º). (O ouro tem isenção própria e
+#   está fora do escopo.)
+# - irrf: 0,005% nas operações comuns (no à vista, sobre a venda; em opções, sobre a soma positiva dos
+#   prêmios do dia; não incide no exercício); 1% sobre o resultado positivo do day trade; dispensado
+#   quando o total do mês é ≤ R$ 1. O IRRF é abatido do DARF.
+# - jcp_pct: IR retido no JCP: 15% até 2025-12-31; 17,5% desde 2026-01-01 (LC 224/2025).
+# - compensacao: prejuízo de operações comuns só abate ganho comum (à vista, opções, ETF etc.); prejuízo
+#   de day trade só abate day trade; sem prazo. (FII compensa só com FII: fora do escopo do motor.)
+# - MP 1.303/2025: vigência encerrada, sem efeito; não entra aqui.
+vigencias:
+  - inicio: 2010-01-01
+    fim: 2025-12-31
+    fonte: "Lei 11.033/2004; IN RFB 1.585/2015 (art. 59 §2º, art. 60); JCP: Lei 9.249/1995 art. 9º §2º"
+    confianca: "V"
+    aliquota_pct: {comum: "15", day_trade: "20"}
+    isencao:
+      limite_vendas_mes: "20000.00"
+      classes: [acao]
+      vale_em_day_trade: false
+      vale_na_venda_por_exercicio: false
+    irrf:
+      aliquota_pct: {comum: "0.005", day_trade: "1"}
+      dispensa_ate: "1.00"
+      incide_no_exercicio: false
+    jcp_pct: "15"
+    compensacao: {comum: [comum], day_trade: [day_trade]}
+
+  - inicio: 2026-01-01
+    fim: null
+    fonte: "Lei 11.033/2004; IN RFB 1.585/2015; JCP a 17,5%: LC 224/2025"
+    confianca: "V"
+    aliquota_pct: {comum: "15", day_trade: "20"}
+    isencao:
+      limite_vendas_mes: "20000.00"
+      classes: [acao]
+      vale_em_day_trade: false
+      vale_na_venda_por_exercicio: false
+    irrf:
+      aliquota_pct: {comum: "0.005", day_trade: "1"}
+      dispensa_ate: "1.00"
+      incide_no_exercicio: false
+    jcp_pct: "17.5"
+    compensacao: {comum: [comum], day_trade: [day_trade]}

@@ -1,0 +1,67 @@
+# Emolumentos da B3 (pessoa física) por vigência, em % do valor financeiro, cobrados do comprador e do
+# vendedor, tributos incluídos, na faixa de volume médio diário (ADTV) mais baixa. Corretagem = zero.
+# Lido por `mercado.regras.custos` (`custo(data, tipo, valor_financeiro)`).
+#
+# Pesquisa e fontes: docs/custos-e-tributacao.md (2026-10-09).
+# confianca: "V" = fonte oficial (B3); "?" = fonte secundária ou inferência.
+#
+# Regras do arquivo (validadas na carga):
+# - vigências em ordem, contíguas (fim + 1 dia = início da seguinte), sem sobreposição, desde 2010-01-01;
+# - a última fica aberta (fim: null) e vale até hoje;
+# - taxas como texto entre aspas (Decimal exato), uma por tipo: vista, leilao, vista_day_trade, opcao,
+#   opcao_day_trade. O exercício de opção usa a taxa `vista` sobre strike × quantidade (sem chave própria).
+#
+# Decisões de preenchimento (docs/custos-e-tributacao.md não cobre tudo):
+# - 2010-01-01 a 2011-12-31: a pesquisa começa em 2012; repete a tabela de 2012 ("?"), para a cobertura
+#   começar junto com a base de dados.
+# - Leilão "igual à comum" até 2013-12-01 (a tabela de 2013 só dá o leilão a 0,0345% a partir de 2013-12-02).
+vigencias:
+  - inicio: 2010-01-01
+    fim: 2013-03-31
+    fonte: "InfoMoney 05/03/2013 (tabela anterior a 04/2013); 2010–2011 repetem a de 2012 por falta de fonte"
+    taxas_pct:
+      vista: {pct: "0.0345", confianca: "?"}
+      leilao: {pct: "0.0345", confianca: "?"}
+      vista_day_trade: {pct: "0.025", confianca: "?"}
+      opcao: {pct: "0.134", confianca: "?"}
+      opcao_day_trade: {pct: "0.045", confianca: "?"}
+
+  - inicio: 2013-04-01
+    fim: 2013-12-01
+    fonte: "InfoMoney 05/03/2013 (nova tabela de 04/2013); leilão igual à comum até a mudança de 2013-12-02"
+    taxas_pct:
+      vista: {pct: "0.0325", confianca: "?"}
+      leilao: {pct: "0.0325", confianca: "?"}
+      vista_day_trade: {pct: "0.025", confianca: "?"}
+      opcao: {pct: "0.134", confianca: "?"}
+      opcao_day_trade: {pct: "0.045", confianca: "?"}
+
+  - inicio: 2013-12-02
+    fim: 2021-02-01
+    fonte: "InfoMoney 05/03/2013; leilão a 0,0345% a partir de 2013-12-02"
+    taxas_pct:
+      vista: {pct: "0.0325", confianca: "?"}
+      leilao: {pct: "0.0345", confianca: "?"}
+      vista_day_trade: {pct: "0.025", confianca: "?"}
+      opcao: {pct: "0.134", confianca: "?"}
+      opcao_day_trade: {pct: "0.045", confianca: "?"}
+
+  - inicio: 2021-02-02
+    fim: 2025-07-31
+    fonte: "B3 guidance 2021 (revisão de tarifas de 2021-02-02)"
+    taxas_pct:
+      vista: {pct: "0.0300", confianca: "?"}
+      leilao: {pct: "0.0320", confianca: "?"}
+      vista_day_trade: {pct: "0.0230", confianca: "?"}
+      opcao: {pct: "0.134", confianca: "?"}
+      opcao_day_trade: {pct: "0.045", confianca: "?"}
+
+  - inicio: 2025-08-01
+    fim: null
+    fonte: "b3.com.br, tarifas de ações à vista (Tarifacao_Equities_V3_PT.pdf; CE 026/2025-VPC); OC 120/2025 não mudou a negociação"
+    taxas_pct:
+      vista: {pct: "0.0300", confianca: "V"}
+      leilao: {pct: "0.0320", confianca: "V"}
+      vista_day_trade: {pct: "0.0230", confianca: "V"}
+      opcao: {pct: "0.134", confianca: "V"}
+      opcao_day_trade: {pct: "0.045", confianca: "V"}
