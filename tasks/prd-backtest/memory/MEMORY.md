@@ -16,6 +16,9 @@ Manter apenas contexto duravel e cross-task. Nao duplicar fatos obvios do reposi
 - Tarefa 8.0 concluída (2026-10-11): `backtest/relatorio/{pagina,dashboard,comparativo}.py`, `dashboard.html` em
   toda Rodada (`persistencia.ARQUIVOS`), CLI `comparar`; plotly 7.1 (override mypy). Verificado no navegador
   offline com Rodadas reais (detalhes em `task_8.md`).
+- Tarefa 9.0 concluída (2026-10-11): `Motor.avancar(t, ordens)`/`estado()`/`retomar(painel, estado)`,
+  `backtest/estado.py` (`EstadoMotor` + JSON guiado pelos tipos), `backtest/avanco.py` (Conta persistida do Paper
+  trading: `criar_conta`, `avancar_conta`), CLI `backtest avancar`; equivalência byte a byte com a Rodada no brinquedo.
 
 ## Decisoes Compartilhadas
 - Dinheiro das regras em `Decimal`; números dos YAML de regras como texto (float recusado). `custo(...)` arredonda ao centavo (ROUND_HALF_UP) por operação.
@@ -48,6 +51,14 @@ Manter apenas contexto duravel e cross-task. Nao duplicar fatos obvios do reposi
   (`Motor.opcoes.saidas`, `backtest.motor_opcoes`). Abertura de vendida = `Execucao` venda sem `resultado`; encerramento de vendida =
   compra com `resultado`; exercício/pó/liquidação têm `abertura=None` (não pareiam em day trade no IR).
 
+- Estado do motor entre pregões: **tudo** o que um pregão lê do anterior está em `estado.EstadoMotor`. Quem
+  acrescentar estado novo ao `Motor`/`_Estado`/`OrquestradorOpcoes` que atravessa pregões precisa pô-lo no
+  `EstadoMotor` (+ `Motor.estado`/`retomar`); senão a equivalência `avancar` = `rodar`
+  (`test_motor_avancar`, `test_backtest_avanco`) quebra. Uniões de dataclasses no estado são etiquetadas pelo nome da
+  classe (renomear uma classe da fila muda o formato: subir `VERSAO_ESTADO`).
+- `persistencia.quadro_*` recebem sequências (execuções, posições, eventos, dias de patrimônio com `anterior=`), não o
+  `ResultadoRodada`; `persistencia.trocar_diretorio` é a troca atômica de diretório (Rodada e Conta do Paper trading).
+
 ## Aprendizados Compartilhados
 - Mercado de brinquedo: `from fixtures import mercado_brinquedo as b` (`b.quadros()`, `b.painel(...)` em memória, `b.gravar_base(dir, tabelas, apta=)` para `BaseEm`, `b.adulterar(quadros, depois_de=t)`, `b.ordem(ativo, data, **campos)`); resultados à mão em `fixtures/mercado_brinquedo/esperado.py` e `LEIAME.md`. Tarefas seguintes acrescentam proventos/eventos ao gerador sem mudar os números existentes (ou atualizam `esperado.py` + LEIAME junto).
 - Nomes de arquivo de teste precisam ser únicos no repo (sem `__init__.py` nos testes).
@@ -64,6 +75,9 @@ Manter apenas contexto duravel e cross-task. Nao duplicar fatos obvios do reposi
 
 ## Riscos Abertos
 - Emolumentos antes de 2025-08-01 têm confiança "?" (inclui 2010–2011 repetindo 2012 e leilão = comum até 2013-12-01); pendência do usuário registrada.
+
+- Rodar a suíte enquanto se edita `src/`, `config/` ou `schemas/` faz falhar os testes da sanidade em
+  `test_backtest_referencia.py` (a chave da sanidade inclui o hash do `git diff`).
 
 ## Handoffs
 - Tarefa 6 → 7/8/9: uma Rodada com artefatos = `rodada.rodar_e_gravar(...)` → `RodadaGravada(diretorio, resultado,
@@ -83,3 +97,7 @@ Manter apenas contexto duravel e cross-task. Nao duplicar fatos obvios do reposi
   `config.json`, `metricas.json` e os Parquets de patrimônio/posições/trades/execuções/IR); quem mudar `metricas.json`
   depois da gravação (como `sanidade.marcar_rodadas`) deve refazê-lo. `runs/backtest/comparativos/` não é Rodada
   (sem `config.json`).
+- Tarefa 9 → PRD 4/6 (analista, modo ao vivo): o dia do Paper trading é `avanco.avancar_conta(dir, None)`
+  (pregão t até o fechamento) → Snapshot com `avanco.ler_conta(dir).motor.conta` → Decisão → Ordens de t →
+  `avancar_conta(dir, ordens)`. A configuração fica congelada no `estado.json` da Conta (ADR 0014). A Conta não gera
+  trades, métricas nem dashboard (só o histórico em Parquet nos schemas da Rodada).

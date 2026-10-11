@@ -40,6 +40,19 @@ não há rendimento. Se o CDI de t−1 faltar na base, vale o último liberado (
 
 `resultado()` leva uma cópia da Conta (não muda quando o motor avança, como no Paper trading).
 
+Estado: o que passa de um pregão ao outro é um objeto só, o `backtest.estado.EstadoMotor` (Conta, fila, saídas,
+marcos das fases, contadores), que o motor muda no lugar e divide com o orquestrador de opções; o que só vive dentro
+do pregão fica em `_Pregao` (zerado no passo 1); o histórico (`patrimonio`, `execucoes`, `eventos`...) é do motor.
+
+Paper trading (RF-38): `avancar(t, ordens)` é o atalho das duas fases para o pregão `t` (só a que falta, se o
+fechamento de `t` já foi processado), idempotente no mesmo pregão com as mesmas Ordens; quais fases rodar é
+`estado.plano` (a mesma máquina da Conta persistida), executado por `executar`. `estado()` é uma cópia do
+`EstadoMotor` (serializável em JSON) e `Motor.retomar(painel, estado)` continua de uma cópia dele com outro painel,
+então uma Conta persistida avança um pregão por processo (`backtest.avanco`).
+Avançar pregão a pregão dá o mesmo que `rodar` no mesmo período; a diferença é só o fechamento da Rodada no `fim`
+(a apuração do mês do `fim` quando ele não é o último pregão do mês e as Ordens e saídas pendentes registradas como
+não executadas/adiadas), que o Paper trading não tem.
+
 Log (`motor.log` da Rodada, `backtest.persistencia`): uma linha DEBUG por pregão no fechamento (patrimônio, caixa,
 posições, pernas, execuções) e, no fim de `rodar`, o resumo da Rodada em INFO (período, pregões, patrimônio,
 execuções, Ordens recebidas/recusadas/não executadas, marcações por modelo); nenhuma das duas usa o relógio. Os tipos
@@ -81,6 +94,7 @@ from mercado.backtest import eventos as ev
 from mercado.backtest import ir
 from mercado.backtest.config import CfgBacktest
 from mercado.backtest.conta import ZERO, Conta, Posicao
+from mercado.backtest.estado import EstadoMotor, Plano, PregaoForaDeOrdem, hash_das_ordens, plano
 from mercado.backtest.estruturas import verificar_cobertura
 from mercado.backtest.eventos import AjusteCorporativo, Credito
 from mercado.backtest.execucao import (
@@ -129,51 +143,35 @@ _PRIORIDADE_NO_RECEBIMENTO = {"fechar": 0, "ajustar": 1, "abrir": 2}
 
 
 @dataclass
-class _Estado:
-    fila: list[NaFila] = field(default_factory=list)
-    saidas: dict[str, Saida] = field(default_factory=dict)
-    """A saída agendada de cada ativo para o próximo leilão de abertura (no máximo uma; fica até executar ou até a
-    posição sair: as sem posição são descartadas no fim do passo 3). Uma saída que só encontra ações cobertas por
-    venda coberta continua agendada (`saida_adiada` a cada pregão) até a cobertura acabar ou o exercício levar as
-    ações: uma saída não se perde."""
-    ultimo_negocio: dict[str, date] = field(default_factory=dict)
-    """Pregão do último negócio de cada ativo com posição (marcação), para a deslistagem."""
-    fechamentos: list[date] = field(default_factory=list)
-    quantidades: list[dict[str, int]] = field(default_factory=list)
-    """Quantidade de cada posição no fechamento de cada pregão (`fechamentos`), para a data-com dos proventos."""
-    caixa_fechamento_anterior: Decimal | None = None
-    execucoes_antes_do_pregao: int = 0
+class _Pregao:
+    """O que só vive dentro de um pregão (zerado no passo 1; fora do `EstadoMotor`, que o pregão seguinte lê)."""
+
+    execucoes_antes: int = 0
     """Índice, em `Motor.execucoes`, da primeira execução do pregão corrente (as do pregão vão para o IR)."""
-    fracoes_do_pregao: list[ir.OperacaoIR] = field(default_factory=list)
+    fracoes: list[ir.OperacaoIR] = field(default_factory=list)
     """Frações de ação liquidadas em eventos no pregão corrente (alienações para o IR)."""
-    pregoes_ir_do_mes: list[ir.PregaoIR] = field(default_factory=list)
-    """Os pregões já classificados do mês ainda não apurado."""
-    ultimo_fechamento: date | None = None
-    ultimo_recebimento: date | None = None
-    precos_fechamento: dict[str, Decimal] = field(default_factory=dict)
-    extremos_do_dia: dict[str, tuple[Decimal, Decimal]] = field(default_factory=dict)
+    extremos: dict[str, tuple[Decimal, Decimal]] = field(default_factory=dict)
     """(mínima, máxima) de t de cada ação com posição que negociou em t (marcação)."""
-    cdi_do_dia: Decimal | None = None
-    rendimento_do_dia: Decimal = ZERO
+    cdi: Decimal | None = None
+    rendimento: Decimal = ZERO
 
 
 class Motor:
-    """Simula a Conta sobre o `painel` com as Regras de `cfg` (Conta nova com o capital inicial, se não vier uma)."""
+    """Simula a Conta sobre o `painel` a partir de um `EstadoMotor` (a entrada canônica: o objeto que o motor muda
+    pregão a pregão; ver `backtest.estado`). `Motor.novo` parte das Regras (`EstadoMotor.inicial`); `Motor.retomar`,
+    de uma cópia de um estado gravado."""
 
     def __init__(
         self,
         painel: PainelPIT,
-        cfg: CfgBacktest,
-        conta: Conta | None = None,
+        estado: EstadoMotor,
         *,
-        capital_inicial: Decimal | None = None,
         ultimo_pregao_do_mes: Callable[[date], bool] | None = None,
     ):
+        """Assume `estado` como está (o mesmo objeto, não uma cópia)."""
         self.painel = painel
         self.ultimo_pregao_do_mes = ultimo_pregao_do_mes or self._ultimo_pregao_do_mes_no_calendario
-        self.cfg = cfg
-        self.conta = conta if conta is not None else Conta.nova(cfg.capital_inicial)
-        self.capital_inicial = _capital_inicial(conta, cfg, capital_inicial)
+        self._estado = estado
         self.patrimonio: list[PatrimonioDia] = []
         self.execucoes: list[Execucao] = []
         self.nao_executadas: list[NaoExecutada] = []
@@ -184,22 +182,37 @@ class Motor:
         self.apuracoes_ir: list[ir.ApuracaoMensal] = []
         self.pagamentos_ir: list[ir.PagamentoIR] = []
         self.posicoes: list[PosicaoDia] = []
-        self.ordens_recebidas = 0
         self.opcoes = OrquestradorOpcoes(
-            self.conta,
-            cfg,
+            estado,
             fato=self._fato,
             execucao=self._registrar_execucao,
             nao_executada=self._nao_executar,
             contar_pregoes=self._contar_pregoes_carregados,
         )
-        """Os passos das estruturas de opções (com o estado delas: encerramentos agendados, fatos, marcações)."""
-        self._estado = _Estado()
+        """Os passos das estruturas de opções (sobre o mesmo `estado`)."""
+        self._pregao = _Pregao()
         self._fim_da_rodada: date | None = None
         """Último pregão pedido a `rodar` (apura o mês dele no IR, sem vencer débitos); definido uma vez (um `rodar`
         por Motor)."""
-        self._quantidades_iniciais = {a: p.quantidade for a, p in self.conta.posicoes.items()}
         self._visao: VisaoPregao | None = None
+        if (fechado := estado.ultimo_fechamento) is not None and estado.fase == "no_fechamento":
+            self._visao = painel.em(fechado)  # retomado parado no fechamento: falta `receber_ordens` nele
+
+    @property
+    def cfg(self) -> CfgBacktest:
+        return self._estado.cfg
+
+    @property
+    def conta(self) -> Conta:
+        return self._estado.conta
+
+    @property
+    def capital_inicial(self) -> Decimal:
+        return self._estado.capital_inicial
+
+    @property
+    def ordens_recebidas(self) -> int:
+        return self._estado.ordens_recebidas
 
     # --- Rodada -------------------------------------------------------------------------------------------------
 
@@ -302,14 +315,16 @@ class Motor:
     # --- as duas fases do pregão (ADR 0011) ---------------------------------------------------------------------
 
     def processar_ate_fechamento(self, t: date) -> Conta:
-        """Passos 1–9 do pregão `t` e o registro do fechamento; devolve a Conta no fechamento de `t`."""
-        if self._estado.ultimo_fechamento is not None and t <= self._estado.ultimo_fechamento:
-            raise ValueError(f"o pregão {t} já foi processado (último: {self._estado.ultimo_fechamento})")
-        if (
-            self._estado.ultimo_fechamento is not None
-            and self._estado.ultimo_recebimento != self._estado.ultimo_fechamento
-        ):
-            raise ValueError(f"receba as Ordens de {self._estado.ultimo_fechamento} antes de processar {t}")
+        """Passos 1–9 do pregão `t` e o registro do fechamento; devolve a Conta no fechamento de `t`. `t` precisa ser
+        o pregão seguinte ao último processado no painel (`PregaoForaDeOrdem`: nenhum pregão é pulado)."""
+        # Invariantes das fases (quem avança passa antes por `estado.plano`, que recusa com a mesma razão).
+        anterior = self._estado.ultimo_fechamento
+        if anterior is not None and t <= anterior:
+            raise PregaoForaDeOrdem(f"o pregão {t} já foi processado (último: {anterior})")
+        if self._estado.fase == "no_fechamento":
+            raise PregaoForaDeOrdem(f"receba as Ordens de {anterior} antes de processar {t}")
+        if anterior is not None and self.painel.contar_pregoes(anterior, t) != 2:
+            raise PregaoForaDeOrdem(f"{t} não é o pregão seguinte a {anterior} no painel (nenhum pregão é pulado)")
         for passo in self.PASSOS_ATE_FECHAMENTO:
             passo(self, t)
         self._registrar_fechamento(t)
@@ -320,17 +335,71 @@ class Motor:
         """Passo 10 do pregão `t`: valida e dimensiona as Ordens decididas no fechamento de `t` (fila para t+1)."""
         if self._estado.ultimo_fechamento != t or self._estado.ultimo_recebimento == t:
             raise ValueError(f"receber_ordens({t}) só depois de processar_ate_fechamento({t}) e uma vez por pregão")
-        self._passo_ordens(t, list(ordens))
+        do_dia = list(ordens)
+        self._passo_ordens(t, do_dia)
         self._estado.ultimo_recebimento = t
+        self._estado.ordens_do_ultimo_recebimento = hash_das_ordens(do_dia)
+
+    def avancar(self, t: date, ordens: Iterable[Ordem]) -> Conta:
+        """Paper trading (RF-38): o pregão `t` inteiro — `processar_ate_fechamento(t)` e `receber_ordens(t, ordens)` —
+        ou só a fase que falta (o fechamento de `t` já processado espera as Ordens). Devolve a Conta no fim do pregão.
+
+        As fases são as de `estado.plano`: com `t` já completo e as mesmas Ordens, não muda nada (a mesma Conta,
+        nenhum fato novo); outras Ordens para um pregão já completo levantam `OrdensDivergentes`; um pregão anterior
+        ao último, adiante com as Ordens pendentes ou que pula um pregão do painel é `PregaoForaDeOrdem`. `rodar` é
+        este mesmo encadeamento por todos os pregões, mais o fechamento da Rodada no `fim` (ver o módulo)."""
+        do_dia = list(ordens)
+        return self.executar(plano(self._estado, do_dia, t), do_dia)
+
+    def executar(self, feito: Plano, ordens: Sequence[Ordem] | None) -> Conta:
+        """Executa o `estado.plano` de um avanço (com as mesmas `ordens`): as fases que ele pede, nenhuma em `nada`."""
+        if feito.feito in ("pregao", "fechamento"):
+            self.processar_ate_fechamento(feito.pregao)
+        if feito.feito in ("pregao", "ordens"):
+            self.receber_ordens(feito.pregao, () if ordens is None else ordens)
+        return self.conta
+
+    # --- estado entre pregões (Paper trading) -------------------------------------------------------------------
+
+    def estado(self) -> EstadoMotor:
+        """O que o próximo pregão lê deste motor (`backtest.estado`; cópia: não acompanha o motor depois)."""
+        return copy.deepcopy(self._estado)
+
+    @classmethod
+    def novo(
+        cls,
+        painel: PainelPIT,
+        cfg: CfgBacktest,
+        conta: Conta | None = None,
+        *,
+        capital_inicial: Decimal | None = None,
+        ultimo_pregao_do_mes: Callable[[date], bool] | None = None,
+    ) -> Motor:
+        """Um motor que parte das Regras de `cfg`: a `conta` recebida (padrão: nova, com o capital inicial de `cfg`) e
+        o `capital_inicial` (base do retorno; obrigatório se `conta` vem com posições, senão o caixa dela ou o de
+        `cfg`), nada processado (`EstadoMotor.inicial`)."""
+        estado = EstadoMotor.inicial(cfg, conta, _capital_inicial(conta, cfg, capital_inicial))
+        return cls(painel, estado, ultimo_pregao_do_mes=ultimo_pregao_do_mes)
+
+    @classmethod
+    def retomar(
+        cls,
+        painel: PainelPIT,
+        estado: EstadoMotor,
+        *,
+        ultimo_pregao_do_mes: Callable[[date], bool] | None = None,
+    ) -> Motor:
+        """Um motor que continua de (uma cópia de) `estado` sobre `painel` (que precisa ter o pregão seguinte e o
+        histórico que as posições usam: abertura, último negócio). Se o estado parou no fechamento de um pregão, a
+        visão volta para ele e falta `receber_ordens`. O histórico (`patrimonio`, `execucoes`, `eventos`...) e
+        `resultado()` cobrem só os pregões processados por este motor."""
+        return cls(painel, copy.deepcopy(estado), ultimo_pregao_do_mes=ultimo_pregao_do_mes)
 
     # --- passos -------------------------------------------------------------------------------------------------
 
     def _passo_painel(self, t: date) -> None:
         self._visao = self.painel.em(t)
-        self._estado.cdi_do_dia = None
-        self._estado.rendimento_do_dia = ZERO
-        self._estado.execucoes_antes_do_pregao = len(self.execucoes)
-        self._estado.fracoes_do_pregao = []
+        self._pregao = _Pregao(execucoes_antes=len(self.execucoes))
 
     def _passo_eventos_corporativos(self, t: date) -> None:
         visao = self._visao_de(t)
@@ -425,7 +494,7 @@ class Motor:
                 case ev.AjusteAplicado(ajuste=ajuste):
                     self.ajustes_corporativos.append(ajuste)
                     if (fracao := ir.operacao_da_fracao(ajuste)) is not None:
-                        self._estado.fracoes_do_pregao.append(fracao)
+                        self._pregao.fracoes.append(fracao)
                     self._fato(t, "evento_corporativo", ativo, id_tese, _detalhe_do_ajuste(ajuste) + tardio)
 
     def _quantidade_no_fechamento(self, ativo: str, d: date) -> int:
@@ -433,7 +502,7 @@ class Motor:
         Conta recebida)."""
         i = bisect.bisect_right(self._estado.fechamentos, d) - 1
         if i < 0:
-            return self._quantidades_iniciais.get(ativo, 0)
+            return self._estado.quantidades_iniciais.get(ativo, 0)
         return self._estado.quantidades[i].get(ativo, 0)
 
     def _deslistar(self, t: date) -> None:
@@ -577,8 +646,8 @@ class Motor:
             )
         rendimento = anterior * taxa / _CEM
         self.conta.creditar(rendimento)
-        self._estado.cdi_do_dia = taxa
-        self._estado.rendimento_do_dia = rendimento
+        self._pregao.cdi = taxa
+        self._pregao.rendimento = rendimento
 
     def _passo_vencimentos(self, t: date) -> None:
         self.opcoes.vencimentos(t, self._visao_de(t))
@@ -618,12 +687,12 @@ class Motor:
         self._estado.fechamentos.append(t)
         self._estado.quantidades.append({a: p.quantidade for a, p in self.conta.posicoes.items()})
         self._estado.precos_fechamento = precos
-        self._estado.extremos_do_dia = extremos
+        self._pregao.extremos = extremos
 
     def _passo_ir(self, t: date) -> None:
         estado = self._estado
-        do_pregao = self.execucoes[estado.execucoes_antes_do_pregao :]
-        estado.pregoes_ir_do_mes.append(ir.classificar_pregao(t, do_pregao, estado.fracoes_do_pregao))
+        do_pregao = self.execucoes[self._pregao.execucoes_antes :]
+        estado.pregoes_ir_do_mes.append(ir.classificar_pregao(t, do_pregao, self._pregao.fracoes))
         # Dois critérios: o último pregão do mês (calendário) apura o mês e vence os débitos do mês; o último pregão
         # da Rodada só apura (um `fim` no meio do mês não antecipa o vencimento de nada: RF-24).
         vence = self.ultimo_pregao_do_mes(t)
@@ -651,17 +720,15 @@ class Motor:
         self._estado.caixa_fechamento_anterior = caixa
         visao = self._visao_de(t)
         referencia = visao.ultima_barra(ATIVO_REFERENCIA)
-        self.posicoes += posicoes_do_fechamento(
-            t, self.conta, self._estado.precos_fechamento, self._estado.extremos_do_dia
-        )
+        self.posicoes += posicoes_do_fechamento(t, self.conta, self._estado.precos_fechamento, self._pregao.extremos)
         self.patrimonio.append(
             PatrimonioDia(
                 data=t,
                 caixa=caixa,
                 valor_posicoes=valor,
                 patrimonio=caixa + valor,
-                cdi=self._estado.cdi_do_dia,
-                rendimento_cdi=self._estado.rendimento_do_dia,
+                cdi=self._pregao.cdi,
+                rendimento_cdi=self._pregao.rendimento,
                 ibov=visao.ibov(),
                 bova11=None if referencia is None else referencia.fechamento,
             )
@@ -673,7 +740,7 @@ class Motor:
             _num(caixa),
             len(self.conta.posicoes),
             sum(len(e.pernas) for e in self.conta.estruturas.values()),
-            len(self.execucoes) - self._estado.execucoes_antes_do_pregao,
+            len(self.execucoes) - self._pregao.execucoes_antes,
         )
 
     def _ultimo_pregao_do_mes_no_calendario(self, t: date) -> bool:
@@ -770,7 +837,7 @@ class Motor:
     def _receber(self, ordem: Ordem) -> None:
         """Conta uma Ordem entregue ao motor (o único ponto da contagem: no passo 10 ou, fora dos pregões da Rodada,
         em `rodar`, que a recusa)."""
-        self.ordens_recebidas += 1
+        self._estado.ordens_recebidas += 1
 
     def _recusar(self, ordem: Ordem, motivo: str, t: date) -> None:
         self.recusadas.append(Recusada(ordem, motivo))

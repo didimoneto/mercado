@@ -1,5 +1,5 @@
 ---
-status: pending
+status: completed
 title: "Tarefa 9.0: Avanço pregão a pregão para o Paper trading"
 type: backtest
 complexity: medium
@@ -24,11 +24,11 @@ Permitir que o mesmo motor avance uma Conta simulada persistida um pregão por v
 
 ## Subtarefas
 
-- [ ] 9.1 Serialização do estado com testes (ida e volta)
-- [ ] 9.2 `avancar` com testes de idempotência
-- [ ] 9.3 Teste de equivalência: `avancar` pregão a pregão = `rodar` contínuo no brinquedo (artefatos idênticos)
-- [ ] 9.4 Comando CLI
-- [ ] 9.5 Rodar todos os testes
+- [x] 9.1 Serialização do estado com testes (ida e volta)
+- [x] 9.2 `avancar` com testes de idempotência
+- [x] 9.3 Teste de equivalência: `avancar` pregão a pregão = `rodar` contínuo no brinquedo (artefatos idênticos)
+- [x] 9.4 Comando CLI
+- [x] 9.5 Rodar todos os testes
 
 ## Detalhes de Implementação
 
@@ -41,8 +41,8 @@ Ver techspec: "Interfaces Principais" (`Motor.avancar`) e "Testes de Integraçã
 
 ## Testes da Tarefa
 
-- [ ] Testes de unidade: serialização, idempotência
-- [ ] Testes de integração: equivalência no brinquedo
+- [x] Testes de unidade: serialização, idempotência
+- [x] Testes de integração: equivalência no brinquedo
 
 <critical>SEMPRE CRIE E EXECUTE OS TESTES DA TAREFA ANTES DE CONSIDERÁ-LA FINALIZADA</critical>
 

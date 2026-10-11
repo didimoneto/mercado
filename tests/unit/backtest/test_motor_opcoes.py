@@ -25,7 +25,7 @@ CFG = cfg_backtest_padrao()
 
 def _rodar(ordens, quadros=None, fim=None):  # type: ignore[no-untyped-def]
     painel = b.painel(quadros) if fim is None else b.painel(quadros, fim=fim)
-    return Motor(painel, CFG).rodar(ordens)
+    return Motor.novo(painel, CFG).rodar(ordens)
 
 
 def _call(d: int, serie: str = "PETRC21", **campos):  # type: ignore[no-untyped-def]
@@ -132,7 +132,7 @@ def test_desdobramento_do_objeto_multiplica_as_pernas_e_mantem_a_cobertura():
         b.ordem("PETR4", P[2], stop=D("19.00"), id_tese="acoes"),  # 909 ações
         b.ordem("PETR4", P[4], instrumento="venda_coberta", series=["PETRC22"], stop=D("19.00"), id_tese="vc"),
     ]
-    motor = Motor(b.painel(quadros), CFG)
+    motor = Motor.novo(b.painel(quadros), CFG)
     for t in P[:32]:
         motor.processar_ate_fechamento(t)
         motor.receber_ordens(t, [o for o in ordens if o.data_decisao == t])
@@ -228,7 +228,7 @@ def test_gatilho_de_acoes_cobertas_agenda_a_saida_que_espera_a_cobertura_acabar(
     # (não some da trilha), adiada a cada pregão enquanto coberta; o `fechar` da venda coberta (decidido no 3,
     # recompra no leilão do 4, depois das saídas) libera as ações e o stop, ainda atingido no 4, vende as 900.
     fechar = b.ordem("PETR4", P[3], instrumento="venda_coberta", acao="fechar", id_tese="vc")
-    motor = Motor(b.painel(), CFG, _conta_coberta(D("25.00")), capital_inicial=D("100000"))
+    motor = Motor.novo(b.painel(), CFG, _conta_coberta(D("25.00")), capital_inicial=D("100000"))
     resultado = motor.rodar([fechar], inicio=P[1], fim=P[6])
     assert [i for i, _ in _eventos(resultado, "gatilho", "acoes")] == [1, 4]
     ((dia, detalhe),) = _eventos(resultado, "saida_agendada", "acoes")
@@ -243,7 +243,7 @@ def test_gatilho_de_acoes_cobertas_agenda_a_saida_que_espera_a_cobertura_acabar(
 def test_gatilho_de_posicao_parcialmente_coberta_vende_as_livres_e_agenda_as_cobertas():
     # 1800 PETR4, 900 cobertas; o stop 19,87 só é tocado no 1: as 900 livres saem pelo stop no pregão e as 900
     # cobertas ficam com a saída agendada (não se perdem), adiada a cada pregão enquanto cobertas.
-    motor = Motor(b.painel(), CFG, _conta_coberta(D("19.87"), acoes=1800), capital_inicial=D("100000"))
+    motor = Motor.novo(b.painel(), CFG, _conta_coberta(D("19.87"), acoes=1800), capital_inicial=D("100000"))
     resultado = motor.rodar([], inicio=P[1], fim=P[5])
     assert [i for i, _ in _eventos(resultado, "gatilho", "acoes")] == [1]
     (venda,) = [x for x in resultado.execucoes if x.ativo == "PETR4"]
@@ -259,7 +259,7 @@ def test_gatilho_de_posicao_parcialmente_coberta_vende_as_livres_e_agenda_as_cob
 def test_prazo_de_acoes_cobertas_agenda_a_saida_em_vez_de_se_calar():
     conta = _conta_coberta(D("15.00"))
     conta.ajustar_gatilhos("PETR4", Gatilhos(stop=D("15.00"), prazo_pregoes=2))
-    resultado = Motor(b.painel(), CFG, conta, capital_inicial=D("100000")).rodar([], inicio=P[1], fim=P[3])
+    resultado = Motor.novo(b.painel(), CFG, conta, capital_inicial=D("100000")).rodar([], inicio=P[1], fim=P[3])
     assert [i for i, _ in _eventos(resultado, "prazo_vencido", "acoes")] == [1]  # pregões 0 e 1
     assert [i for i, _ in _eventos(resultado, "saida_adiada", "acoes")] == [2, 3, 3]  # o último: fim da Rodada
     assert resultado.conta.posicoes["PETR4"].quantidade == 900

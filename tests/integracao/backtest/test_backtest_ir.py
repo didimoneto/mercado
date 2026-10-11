@@ -26,7 +26,7 @@ ZERO = D(0)
 
 @pytest.fixture(scope="module")
 def rodada() -> ResultadoRodada:
-    return Motor(b.painel(), cfg_backtest_padrao()).rodar(b.ordens_ir())
+    return Motor.novo(b.painel(), cfg_backtest_padrao()).rodar(b.ordens_ir())
 
 
 def _linha_esperada(

@@ -50,8 +50,8 @@ def test_com_custos_muda_a_versao_e_o_motor_cobra_mais():
     assert sensivel.versao == f"{BENCHMARK.versao}+custosx1.5"
     assert sensivel.execucao.multiplicador_custos == Decimal("1.5")
     assert CfgBacktest.model_validate(sensivel.model_dump(mode="json")) == sensivel
-    normal = Motor(b.painel(), BENCHMARK).rodar([b.ordem("BOVA11", b.INICIO)])
-    caro = Motor(b.painel(), sensivel).rodar([b.ordem("BOVA11", b.INICIO)])
+    normal = Motor.novo(b.painel(), BENCHMARK).rodar([b.ordem("BOVA11", b.INICIO)])
+    caro = Motor.novo(b.painel(), sensivel).rodar([b.ordem("BOVA11", b.INICIO)])
     assert normal.execucoes[0].custo == Decimal("34.48")  # LEIAME, buy & hold
     assert caro.execucoes[0].custo > normal.execucoes[0].custo
     assert caro.patrimonio_final < normal.patrimonio_final

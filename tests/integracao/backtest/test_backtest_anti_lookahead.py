@@ -31,7 +31,7 @@ ATIVOS = ("BOVA11", "PETR4", "VALE3", "BBDC4", "OGXP3", "ITUB4")  # ITUB4: fora 
 
 def _rodar_instrumentado(painel: PainelPIT, ordens: list[Ordem]) -> ResultadoRodada:
     """Roda pregão a pregão conferindo, depois de cada fase, que o painel nunca entregou nada depois do cursor."""
-    motor = Motor(painel, CFG)
+    motor = Motor.novo(painel, CFG)
     por_data: dict[date, list[Ordem]] = {}
     for ordem in ordens:
         por_data.setdefault(ordem.data_decisao, []).append(ordem)

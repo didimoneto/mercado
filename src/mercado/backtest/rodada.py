@@ -242,5 +242,5 @@ def _simular(
 
         except SemPregoes as erro:
             raise SemPregoes(f"a base não tem pregões no Split {split.nome} ({split.inicio} a {split.fim})") from erro
-    resultado = Motor(painel, cfg).rodar(recebidas, decisor=decisor)
+    resultado = Motor.novo(painel, cfg).rodar(recebidas, decisor=decisor)
     return _Simulacao(resultado, carga_id, split.nome, (*recebidas, *decididas), base_apta)

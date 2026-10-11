@@ -23,14 +23,14 @@ from collections.abc import Mapping
 from dataclasses import dataclass, field, replace
 from datetime import date
 from decimal import ROUND_FLOOR, ROUND_HALF_UP, Decimal
-from typing import TYPE_CHECKING, Literal
+from typing import Literal
 
+# Import de verdade (não só para o tipo): o `estado.json` do Paper trading resolve as anotações da Conta
+# (`backtest.estado`, pydantic). `estruturas` só importa `Conta` sob `TYPE_CHECKING`: não há ciclo.
+from mercado.backtest.estruturas import Estrutura
 from mercado.backtest.ordens import CONVICCOES, Gatilhos
 from mercado.regras.custos import CENTAVO
 from mercado.regras.tributacao import Categoria
-
-if TYPE_CHECKING:
-    from mercado.backtest.estruturas import Estrutura
 
 ZERO = Decimal(0)
 CASAS_QUANTIDADE = Decimal("0.000001")

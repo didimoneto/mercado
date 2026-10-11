@@ -125,16 +125,16 @@ def test_resultado_aprovado_so_sem_reprovadas():
 
 
 def test_benchmark_com_exposicao_zero_e_o_cdi_e_com_exposicao_total_segue_o_etf():
-    caixa = Motor(b.painel(), PADRAO).rodar([])
+    caixa = Motor.novo(b.painel(), PADRAO).rodar([])
     m = calcular_metricas(caixa, [], split="treino")
     assert sn.benchmark_com_exposicao(caixa) == pytest.approx(m.benchmarks.cdi_acumulado, abs=1e-12)
-    bh = Motor(b.painel(), BENCHMARK).rodar([b.ordem("BOVA11", b.INICIO)])
+    bh = Motor.novo(b.painel(), BENCHMARK).rodar([b.ordem("BOVA11", b.INICIO)])
     # ~100% em BOVA11 desde o pregão 1: o benchmark fica perto do retorno do ETF (65,90 / 60,00 − 1 = 9,833%).
     assert sn.benchmark_com_exposicao(bh) == pytest.approx(0.0983, abs=0.002)
 
 
 def test_amostra_aleatoria_soma_custos_e_ir_sobre_o_capital():
-    resultado = Motor(b.painel(), PADRAO).rodar(b.ordens_ir())
+    resultado = Motor.novo(b.painel(), PADRAO).rodar(b.ordens_ir())
     metricas = calcular_metricas(resultado, trades_da_rodada(resultado), split="treino")
     amostra = sn.amostra_aleatoria(3, resultado, metricas)
     c = metricas.custos_ir
@@ -171,7 +171,7 @@ def test_chave_sem_commit_nao_existe_e_com_commit_resume_o_codigo():
 
 
 def _rodada_gravada(runs: Path, nome: str, chave: sn.ChaveSanidade, *, revisor: bool = True) -> Path:
-    resultado = Motor(b.painel(), PADRAO).rodar([])
+    resultado = Motor.novo(b.painel(), PADRAO).rodar([])
     metricas = calcular_metricas(resultado, [], split="treino")
     diretorio = runs / nome
     (diretorio / "revisor").mkdir(parents=True)

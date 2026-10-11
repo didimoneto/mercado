@@ -23,7 +23,7 @@ CFG = cfg_backtest_padrao()
 
 @pytest.fixture(scope="module")
 def rodada() -> ResultadoRodada:
-    return Motor(b.painel(), CFG).rodar(b.ordens_eventos())
+    return Motor.novo(b.painel(), CFG).rodar(b.ordens_eventos())
 
 
 def _execucoes(resultado: ResultadoRodada, ativo: str) -> list[Execucao]:
@@ -159,7 +159,7 @@ def test_compra_decidida_na_data_com_do_desdobramento_e_cancelada():
     é cancelada no data-ex (40), sem compra a preço de antes, sem stop espúrio e sem day trade; o resto segue."""
     extra = b.ordem("BBDC4", P[39], stop=Decimal("30.00"))
     ordens = [o for o in b.ordens_eventos() if o.ativo != "BBDC4"] + [extra]
-    resultado = Motor(b.painel(), CFG).rodar(ordens)
+    resultado = Motor.novo(b.painel(), CFG).rodar(ordens)
     (nao,) = resultado.nao_executadas
     assert (nao.ordem, P.index(nao.data)) == (extra, 40)
     assert nao.motivo.startswith("evento corporativo no pregão de execução: desdobramento com data-ex")

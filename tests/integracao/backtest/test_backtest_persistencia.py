@@ -67,7 +67,7 @@ def test_rodada_gera_todos_os_artefatos(gravada: RodadaGravada):
     assert {a.name for a in d.iterdir()} == {*ARQUIVOS, "revisor"}
     assert {a.name for a in (d / "revisor").iterdir()} == {"metricas.json", "trades.parquet"}
     assert (d / "revisor" / "metricas.json").read_bytes() == (d / "metricas.json").read_bytes()
-    assert not list(d.parent.glob(".gravando-*"))  # o diretório temporário virou o da Rodada
+    assert not list(d.parent.glob(".*.gravando-*"))  # o diretório temporário virou o da Rodada
     assert not list(d.parent.glob(".antigo-*"))
 
 
@@ -252,7 +252,7 @@ def test_regravar_substitui_sem_perder_a_anterior_se_a_troca_falha(
     original = Path.rename
 
     def rename(self: Path, alvo: Path) -> Path:
-        if self.name.startswith(".gravando-"):
+        if ".gravando-" in self.name:
             raise OSError("falha simulada na troca")
         return original(self, alvo)
 

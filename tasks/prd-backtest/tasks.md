@@ -24,4 +24,4 @@
 - [x] 6.0 Métricas por Split, persistência e visão do revisor
 - [x] 7.0 Estratégias de referência e sanidade do motor
 - [x] 8.0 Dashboard HTML por Rodada e comparativo
-- [ ] 9.0 Avanço pregão a pregão para o Paper trading
+- [x] 9.0 Avanço pregão a pregão para o Paper trading

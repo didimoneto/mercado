@@ -36,7 +36,7 @@ from __future__ import annotations
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field, replace
 from decimal import ROUND_FLOOR, Decimal
-from typing import NamedTuple
+from typing import Literal, NamedTuple
 
 from mercado.backtest.config import CfgBacktest, CfgLote
 from mercado.backtest.conta import ZERO, Conta, Posicao
@@ -55,6 +55,8 @@ class Abertura:
     """Preço de referência do dimensionamento (fechamento de D)."""
     ajustes: tuple[str, ...] = ()
     """Reduções feitas pelos tetos, com o motivo."""
+    tipo: Literal["abertura"] = field(default="abertura", kw_only=True, repr=False)
+    """Etiqueta da fila no `estado.json` do Paper trading (`backtest.estado`)."""
 
 
 @dataclass(frozen=True)
@@ -63,6 +65,8 @@ class Fechamento:
 
     ordem: Ordem
     quantidade: int
+    tipo: Literal["fechamento"] = field(default="fechamento", kw_only=True, repr=False)
+    """Etiqueta da fila no `estado.json` do Paper trading (`backtest.estado`)."""
 
 
 @dataclass(frozen=True)
@@ -91,6 +95,8 @@ class AberturaEstrutura:
     """Prêmio de referência de cada perna (na ordem de `pernas`)."""
     reserva_unitaria: Decimal = ZERO
     ajustes: tuple[str, ...] = ()
+    tipo: Literal["abertura_estrutura"] = field(default="abertura_estrutura", kw_only=True, repr=False)
+    """Etiqueta da fila no `estado.json` do Paper trading (`backtest.estado`)."""
 
 
 @dataclass(frozen=True)
@@ -99,6 +105,8 @@ class FechamentoEstrutura:
 
     ordem: Ordem
     quantidade: int
+    tipo: Literal["fechamento_estrutura"] = field(default="fechamento_estrutura", kw_only=True, repr=False)
+    """Etiqueta da fila no `estado.json` do Paper trading (`backtest.estado`)."""
 
 
 @dataclass(frozen=True)

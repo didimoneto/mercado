@@ -18,10 +18,13 @@ Reprodutibilidade (techspec): nada nos artefatos vem do relógio do sistema nem 
 com chaves em ordem fixa, Decimal como texto e floats pelo `repr`; o nome da Rodada é o Split + um hash das entradas
 (Ordens, configuração, regras, `carga_id`, commit e o hash das mudanças locais do código), então a mesma
 entrada regrava os mesmos bytes no mesmo lugar.
-A gravação é atômica por diretório: tudo vai para um diretório temporário ao lado (`.gravando-*`); no fim, a
+A gravação é atômica por diretório (`gravacao_atomica`): tudo vai para um diretório temporário ao lado
+(`.<rodada>.gravando-*`); no fim, a
 gravação anterior da mesma Rodada (se houver) é afastada (`.antigo-<rodada>`), o temporário toma o lugar dela e só
 então a anterior é apagada. São dois `rename` seguidos, então entre eles há um instante sem `<rodada>/` (nunca uma
-gravação pela metade no lugar dela); se a troca falha, a anterior volta para o lugar e o temporário é apagado.
+gravação pela metade no lugar dela); se a troca falha, a anterior volta para o lugar e o temporário é apagado. A
+mesma gravação grava a Conta do Paper trading (`backtest.avanco`), que, na leitura seguinte, põe de
+volta no lugar uma `.antigo-<conta>` deixada por uma troca interrompida entre os dois `rename`.
 """
 
 from __future__ import annotations
@@ -45,7 +48,7 @@ import polars as pl
 from mercado.backtest import ir
 from mercado.backtest.execucao import Execucao
 from mercado.backtest.metricas import Metricas
-from mercado.backtest.ordens import Ordem, escrever_ordens
+from mercado.backtest.ordens import Ordem, linha_jsonl
 from mercado.backtest.relatorio.dashboard import ARQUIVO_DASHBOARD, gerar_dashboard
 from mercado.backtest.relatorio.revisor import gravar_visao_revisor
 from mercado.backtest.resultado import Evento, PatrimonioDia, PosicaoDia, ResultadoRodada
@@ -271,27 +274,30 @@ def _quadro_de(
     return _quadro(linhas, schema)
 
 
-def quadro_execucoes(resultado: ResultadoRodada) -> pl.DataFrame:
-    return _quadro_de(resultado.execucoes, SCHEMA_EXECUCOES, _EXTRAS_EXECUCOES)
+def quadro_execucoes(execucoes: Iterable[Execucao]) -> pl.DataFrame:
+    return _quadro_de(execucoes, SCHEMA_EXECUCOES, _EXTRAS_EXECUCOES)
 
 
-def quadro_posicoes(resultado: ResultadoRodada) -> pl.DataFrame:
-    return _quadro_de(resultado.posicoes, SCHEMA_POSICOES)
+def quadro_posicoes(posicoes: Iterable[PosicaoDia]) -> pl.DataFrame:
+    return _quadro_de(posicoes, SCHEMA_POSICOES)
 
 
 def quadro_trades(trades: Sequence[Trade]) -> pl.DataFrame:
     return _quadro_de(trades, SCHEMA_TRADES)
 
 
-def quadro_eventos(resultado: ResultadoRodada) -> pl.DataFrame:
-    return _quadro_de(resultado.eventos, SCHEMA_EVENTOS)
+def quadro_eventos(eventos: Iterable[Evento]) -> pl.DataFrame:
+    return _quadro_de(eventos, SCHEMA_EVENTOS)
 
 
-def quadro_patrimonio(resultado: ResultadoRodada) -> pl.DataFrame:
-    """Com o `retorno` do dia sobre o patrimônio do pregão anterior (None no primeiro)."""
-    dias = resultado.patrimonio
-    retornos = {d.data: float(d.patrimonio / a.patrimonio - 1) for a, d in zip(dias, dias[1:], strict=False)}
-    return _quadro_de(dias, SCHEMA_PATRIMONIO, {"retorno": lambda d: retornos.get(d.data)})
+def quadro_patrimonio(dias: Sequence[PatrimonioDia], *, anterior: Decimal | None = None) -> pl.DataFrame:
+    """Com o `retorno` do dia sobre o patrimônio do pregão anterior: o dia anterior da lista ou, no primeiro, o
+    patrimônio `anterior` (o do último fechamento já gravado, no Paper trading); None no primeiro sem `anterior`."""
+    anteriores = [anterior, *(d.patrimonio for d in dias)]
+    retornos = {
+        d.data: None if a is None else float(d.patrimonio / a - 1) for a, d in zip(anteriores, dias, strict=False)
+    }
+    return _quadro_de(dias, SCHEMA_PATRIMONIO, {"retorno": lambda d: retornos[d.data]})
 
 
 def _quadro(linhas: Sequence[Mapping[str, Any]], schema: Mapping[str, pl.DataType]) -> pl.DataFrame:
@@ -365,40 +371,54 @@ def gravar_rodada(
 ) -> Path:
     """Grava os artefatos da Rodada em `runs/backtest/<rodada>/` (substitui uma gravação anterior da mesma Rodada, ver o
     módulo) e devolve o diretório."""
-    runs.mkdir(parents=True, exist_ok=True)
-    temporario = Path(tempfile.mkdtemp(dir=runs, prefix=".gravando-"))
-    try:
-        escrever_ordens(temporario / "ordens.jsonl", ordens)
-        hash_ordens = _sha256((temporario / "ordens.jsonl").read_bytes())
-        config = montar_config(resultado, procedencia, hash_ordens=hash_ordens, quantidade_ordens=len(ordens))
+    texto_ordens = "".join(linha_jsonl(o) + "\n" for o in ordens)
+    hash_ordens = _sha256(texto_ordens.encode("utf-8"))
+    config = montar_config(resultado, procedencia, hash_ordens=hash_ordens, quantidade_ordens=len(ordens))
+    destino = runs / str(config["rodada"])
+    with gravacao_atomica(destino) as temporario:
+        (temporario / "ordens.jsonl").write_text(texto_ordens, encoding="utf-8")
         (temporario / "config.json").write_text(texto_json(config), encoding="utf-8")
-        quadro_execucoes(resultado).write_parquet(temporario / "execucoes.parquet")
-        quadro_posicoes(resultado).write_parquet(temporario / "posicoes.parquet")
+        quadro_execucoes(resultado.execucoes).write_parquet(temporario / "execucoes.parquet")
+        quadro_posicoes(resultado.posicoes).write_parquet(temporario / "posicoes.parquet")
         quadro_trades(trades).write_parquet(temporario / "trades.parquet")
-        quadro_eventos(resultado).write_parquet(temporario / "eventos.parquet")
+        quadro_eventos(resultado.eventos).write_parquet(temporario / "eventos.parquet")
         ir.gravar_ir(resultado.apuracoes_ir, temporario / "ir.parquet")
-        quadro_patrimonio(resultado).write_parquet(temporario / "patrimonio.parquet")
+        quadro_patrimonio(resultado.patrimonio).write_parquet(temporario / "patrimonio.parquet")
         (temporario / "metricas.json").write_text(texto_json(metricas.model_dump(mode="json")), encoding="utf-8")
         (temporario / "motor.log").write_text(log_motor, encoding="utf-8")
         gerar_dashboard(temporario)  # lê os artefatos acima: por último
         gravar_visao_revisor(temporario, procedencia.split)
-    except BaseException:
-        shutil.rmtree(temporario, ignore_errors=True)
-        raise
-    destino = runs / str(config["rodada"])
-    _trocar(temporario, destino)
     return destino
 
 
-def _trocar(temporario: Path, destino: Path) -> None:
+@contextmanager
+def gravacao_atomica(destino: Path, *, copiar_atual: bool = False) -> Iterator[Path]:
+    """Gravação atômica do diretório `destino`: dá um temporário ao lado dele (`.<nome>.gravando-*`; com
+    `copiar_atual`, começando pela cópia do `destino` atual) que, sem erro, toma o lugar de `destino`
+    (`trocar_diretorio`); com erro (qualquer um, inclusive interrupção), é apagado e `destino` fica como estava."""
+    destino.parent.mkdir(parents=True, exist_ok=True)
+    temporario = Path(tempfile.mkdtemp(dir=destino.parent, prefix=f".{destino.name}.gravando-"))
+    try:
+        if copiar_atual and destino.exists():
+            shutil.copytree(destino, temporario, dirs_exist_ok=True)
+        yield temporario
+    except BaseException:
+        shutil.rmtree(temporario, ignore_errors=True)
+        raise
+    trocar_diretorio(temporario, destino)
+
+
+def trocar_diretorio(temporario: Path, destino: Path) -> None:
     """Põe `temporario` no lugar de `destino` sem nunca deixar uma gravação pela metade em `destino`: a anterior é
     afastada, o temporário entra e só então a anterior é apagada. São dois `rename` seguidos: só no instante entre
     eles `destino` não existe. Se o temporário não entra, a anterior volta e o temporário é apagado."""
-    antigo = destino.with_name(f".antigo-{destino.name}")
+    antigo = diretorio_afastado(destino)
     if antigo.exists():
-        # Sobra de uma troca interrompida entre os dois `rename`. Apagá-la não perde nada: o nome da Rodada é o hash
-        # das entradas (Split, Ordens, configuração, regras, `carga_id`, commit e o hash das mudanças locais do
-        # código), então o `temporario` que vai entrar agora tem o mesmo conteúdo que ela.
+        # Sobra de uma troca interrompida entre os dois `rename` (o `destino` já está no lugar, ou será restaurado
+        # abaixo). Numa Rodada, apagá-la não perde nada: o nome da Rodada é o hash das entradas (Split, Ordens,
+        # configuração, regras, `carga_id`, commit e o hash das mudanças locais do código), então o `temporario` que
+        # vai entrar agora tem o mesmo conteúdo que ela. Na Conta do Paper trading (`backtest.avanco`), o `temporario`
+        # parte da cópia do `destino` atual.
         shutil.rmtree(antigo)
     try:
         if destino.exists():
@@ -412,10 +432,24 @@ def _trocar(temporario: Path, destino: Path) -> None:
     shutil.rmtree(antigo, ignore_errors=True)
 
 
+def diretorio_afastado(destino: Path) -> Path:
+    """Onde `trocar_diretorio` afasta o `destino` anterior durante a troca (`.antigo-<nome>`, ao lado)."""
+    return destino.with_name(f".antigo-{destino.name}")
+
+
+def recuperar_troca(destino: Path) -> None:
+    """Desfaz uma troca interrompida entre os dois `rename` de `trocar_diretorio`: sem `destino` e com o anterior
+    afastado (`diretorio_afastado`), o anterior volta. Renomeia: só com a gravação de `destino` excluída (quem chama
+    garante que nenhuma troca está em curso, como a trava da Conta do Paper trading)."""
+    antigo = diretorio_afastado(destino)
+    if not destino.exists() and antigo.is_dir():
+        antigo.rename(destino)
+
+
 def diretorios_de_rodadas(runs: Path, *, ignorar: Iterable[str] = ()) -> list[Path]:
     """Os diretórios de Rodada gravados em `runs` (os que têm `config.json`), em ordem de nome. Ficam de fora os nomes
-    iniciados por "." (sobras `.gravando-*` e `.antigo-*` de `gravar_rodada`, que podem estar pela metade) e os de
-    `ignorar` (subdiretórios que não são Rodada, como o da sanidade)."""
+    iniciados por "." (sobras `.<rodada>.gravando-*` e `.antigo-*` de `gravar_rodada`, que podem estar pela metade) e
+    os de `ignorar` (subdiretórios que não são Rodada, como o da sanidade)."""
     fora = set(ignorar)
     if not runs.is_dir():
         return []

@@ -1,9 +1,11 @@
 """Os passos do motor para as estruturas de opções (`backtest.estruturas`), um método por passo do pregão.
 
 O `Motor` chama cada método no passo dele (ver `backtest.motor`) e é dono da trilha: o `OrquestradorOpcoes` só
-decide e registra pelos callbacks recebidos (`fato`, `execucao`, `nao_executada`). Estado próprio: o encerramento
-agendado de cada estrutura (`saidas`, por Tese), os fatos de opções (`fatos`) e o contador de pernas marcadas sem
-negócio (`marcacoes_por_modelo`) — com `Conta.estruturas`, o que o Paper trading persiste das opções.
+decide e registra pelos callbacks recebidos (`fato`, `execucao`, `nao_executada`). O estado das opções que passa de um
+pregão ao outro — a Conta (`Conta.estruturas`), o encerramento agendado de cada estrutura
+(`estado.encerramentos_opcoes`, por Tese) e o contador de pernas marcadas sem negócio (`marcacoes_por_modelo`) — é o
+do motor (`backtest.estado.EstadoMotor`, recebido no construtor e mudado no lugar: o que o Paper trading persiste); só
+os fatos de opções (`fatos`, histórico) ficam aqui.
 
 - abertura e encerramento só no leilão de um pregão com negócio em todas as pernas
   (`execucao_opcoes.abrir_estrutura`, `execucao_opcoes.fechar_estrutura`); o que não executa fica agendado por Tese
@@ -39,6 +41,7 @@ from mercado.backtest.painel import Barra, VisaoPregao
 from mercado.backtest.risco import AberturaEstrutura, FechamentoEstrutura
 
 if TYPE_CHECKING:
+    from mercado.backtest.estado import EstadoMotor
     from mercado.backtest.resultado import TipoEvento
 
 RegistrarFato = Callable[[date, "TipoEvento", str, str | None, str], None]
@@ -66,19 +69,28 @@ class EncerramentoAgendado:
 class OrquestradorOpcoes:
     """Os passos das estruturas de opções da `conta` (ver o módulo)."""
 
-    conta: Conta
-    cfg: CfgBacktest
+    estado: EstadoMotor
+    """O estado do motor (o mesmo objeto: as mudanças daqui são as do motor)."""
     fato: RegistrarFato
     execucao: Callable[[Execucao], None]
     nao_executada: Callable[[NaoExecutada], None]
     contar_pregoes: Callable[[str, str], Callable[[date, date], int]]
     """`Motor._contar_pregoes_carregados` (para, ativo) → contagem de pregões do painel."""
-    saidas: dict[str, EncerramentoAgendado] = field(default_factory=dict)
-    """O encerramento agendado de cada estrutura (por Tese) para o próximo leilão com negócio em todas as pernas."""
     fatos: list[FatoOpcao] = field(default_factory=list)
     """Vencimentos, exercícios antecipados e liquidações."""
-    marcacoes_por_modelo: int = 0
-    """Marcações de pernas sem negócio no pregão (modelo, intrínseco no vencimento ou último negócio)."""
+
+    @property
+    def conta(self) -> Conta:
+        return self.estado.conta
+
+    @property
+    def cfg(self) -> CfgBacktest:
+        return self.estado.cfg
+
+    @property
+    def marcacoes_por_modelo(self) -> int:
+        """Marcações de pernas sem negócio no pregão (modelo, intrínseco no vencimento ou último negócio)."""
+        return self.estado.marcacoes_por_modelo
 
     def _estruturas(self) -> list[Estrutura]:
         return [e for _, e in sorted(self.conta.estruturas.items())]
@@ -127,17 +139,17 @@ class OrquestradorOpcoes:
         """Objeto deslistado: as estruturas dele são liquidadas pelo intrínseco a `preco` (antes das ações)."""
         for e in self._estruturas():
             if e.objeto == objeto:
-                self.saidas.pop(e.id_tese, None)
+                self.estado.encerramentos_opcoes.pop(e.id_tese, None)
                 self._registrar(t, exercicio.liquidar_estrutura(e, preco, t, self.conta, detalhe))
 
     # --- passo 3: leilão ------------------------------------------------------------------------------------------
 
     def executar_saidas(self, t: date, visao: VisaoPregao) -> None:
         """Os encerramentos agendados, antes da fila (os de estruturas que já saíram são descartados)."""
-        for id_tese, saida in list(self.saidas.items()):
+        for id_tese, saida in list(self.estado.encerramentos_opcoes.items()):
             estrutura = self.conta.estruturas.get(id_tese)
             if estrutura is None:
-                del self.saidas[id_tese]
+                del self.estado.encerramentos_opcoes[id_tese]
                 continue
             self._encerrar(t, estrutura, saida.motivo, visao, ordem=saida.ordem)
 
@@ -145,7 +157,7 @@ class OrquestradorOpcoes:
         estrutura = self.conta.estruturas.get(aceita.ordem.id_tese)
         if estrutura is None:
             self.nao_executada(NaoExecutada(t, aceita.ordem, aceita.quantidade, "a estrutura já saiu antes do leilão"))
-        elif (agendada := self.saidas.get(estrutura.id_tese)) is not None:
+        elif (agendada := self.estado.encerramentos_opcoes.get(estrutura.id_tese)) is not None:
             self.nao_executada(
                 NaoExecutada(
                     t,
@@ -178,8 +190,8 @@ class OrquestradorOpcoes:
                 self.execucao(x)
             espera = None if estrutura.id_tese not in self.conta.estruturas else "encerramento parcial"
         if espera is None:
-            self.saidas.pop(estrutura.id_tese, None)
-        elif estrutura.id_tese in self.saidas:
+            self.estado.encerramentos_opcoes.pop(estrutura.id_tese, None)
+        elif estrutura.id_tese in self.estado.encerramentos_opcoes:
             self.fato(
                 t,
                 "saida_adiada",
@@ -193,7 +205,9 @@ class OrquestradorOpcoes:
     def _agendar(
         self, t: date, estrutura: Estrutura, motivo: MotivoSaida, detalhe: str, *, ordem: Ordem | None = None
     ) -> None:
-        self.saidas[estrutura.id_tese] = EncerramentoAgendado(estrutura.objeto, estrutura.id_tese, motivo, t, ordem)
+        self.estado.encerramentos_opcoes[estrutura.id_tese] = EncerramentoAgendado(
+            estrutura.objeto, estrutura.id_tese, motivo, t, ordem
+        )
         self.fato(
             t,
             "saida_agendada",
@@ -206,7 +220,7 @@ class OrquestradorOpcoes:
 
     def gatilhos(self, t: date, visao: VisaoPregao) -> None:
         for e in self._estruturas():
-            if e.id_tese in self.saidas:
+            if e.id_tese in self.estado.encerramentos_opcoes:
                 continue
             referencia = barra_de_referencia(e, visao)
             if referencia is None:
@@ -231,7 +245,7 @@ class OrquestradorOpcoes:
     def vencimentos(self, t: date, visao: VisaoPregao) -> None:
         for e in self._estruturas():
             if e.vencimento <= t:
-                self.saidas.pop(e.id_tese, None)
+                self.estado.encerramentos_opcoes.pop(e.id_tese, None)
                 self._registrar(t, exercicio.vencer(e, visao, self.conta, self.cfg))
         for e in self._estruturas():
             if e.instrumento != "venda_coberta":
@@ -241,7 +255,7 @@ class OrquestradorOpcoes:
                 continue
             fato = exercicio.exercer_antecipado(e, visao, self.conta, self.cfg, provento)
             if fato is not None:
-                self.saidas.pop(e.id_tese, None)
+                self.estado.encerramentos_opcoes.pop(e.id_tese, None)
                 self._registrar(t, fato)
 
     def _registrar(self, t: date, fato: FatoOpcao) -> None:
@@ -263,7 +277,7 @@ class OrquestradorOpcoes:
 
     def prazos(self, t: date) -> None:
         for e in self._estruturas():
-            if e.gatilhos.prazo_pregoes is None or e.id_tese in self.saidas:
+            if e.gatilhos.prazo_pregoes is None or e.id_tese in self.estado.encerramentos_opcoes:
                 continue
             pregoes = self.contar_pregoes("prazo", e.objeto)(e.aberta_em, t)
             if prazo_vencido(e.gatilhos, pregoes):
@@ -292,7 +306,7 @@ class OrquestradorOpcoes:
                 marcacao = marcar(perna.serie, visao, self.cfg.opcoes)
                 precos[perna.chave] = marcacao.preco
                 if marcacao.origem != "negocio":
-                    self.marcacoes_por_modelo += 1
+                    self.estado.marcacoes_por_modelo += 1
                     iv = "" if marcacao.iv is None else f", iv {marcacao.iv:.4f}"
                     self.fato(
                         t,
@@ -306,7 +320,7 @@ class OrquestradorOpcoes:
 
     def pendentes_no_fim(self, fim: date) -> None:
         """Os encerramentos que ficaram agendados viram `saida_adiada` (a Rodada terminou antes do leilão)."""
-        for saida in self.saidas.values():
+        for saida in self.estado.encerramentos_opcoes.values():
             self.fato(
                 fim,
                 "saida_adiada",
@@ -314,7 +328,7 @@ class OrquestradorOpcoes:
                 saida.id_tese,
                 f"encerramento da estrutura por {saida.motivo}: a Rodada terminou antes do leilão de execução",
             )
-        self.saidas = {}
+        self.estado.encerramentos_opcoes.clear()
 
 
 def barra_de_referencia(estrutura: Estrutura, visao: VisaoPregao) -> Barra | None:

@@ -50,7 +50,9 @@ Todos os componentes são novos. Reusa do PRD #1: `BaseEm`, `regras/{calendario,
 | `backtest/estrategias/config.py` + `config/estrategias.yaml` | Parâmetros das estratégias (N, janela, stop, OTM, sorteio), a configuração do motor de cada uma e as tolerâncias da sanidade |
 | `backtest/sanidade.py` | Checagens das tolerâncias (funções puras), referências lidas direto da `BaseEm` (ETF ajustado, CDI, fechamento do objeto), registro do resultado em `runs/backtest/sanidade/<chave>.json` e a marca `suspeita` das Rodadas da mesma base e código |
 | `backtest/referencia.py` | Rodadas das estratégias (`referencia`, uma por semente na aleatória), sensibilidade a custos +50% (`execucao.multiplicador_custos`; o motor passa a tabela escalada, `CfgBacktest.custos()`, a todo cálculo de custo) e a orquestração da `sanidade` |
-| `backtest/persistencia.py` | Artefatos da Rodada, manifesto, estado persistente para o Paper trading |
+| `backtest/persistencia.py` | Artefatos da Rodada, manifesto, troca atômica de diretório (também usada pela Conta do Paper trading) |
+| `backtest/estado.py` | `EstadoMotor`: o que um pregão lê do anterior (Conta, fila, saídas agendadas, estado do IR, quantidades por fechamento, configuração congelada), o objeto que o motor muda pregão a pregão; `plano` (as fases do ADR 0011 num lugar só: o que um avanço faz ou a recusa); JSON por `pydantic.TypeAdapter` estrito (Decimal exato como texto, fila etiquetada por `tipo`) |
+| `backtest/avanco.py` | Conta simulada persistida do Paper trading (`<conta>/estado.json` + histórico em Parquet nos schemas da Rodada): `criar_conta`, `avancar_conta` (um pregão por processo, `BaseEm(t)`, painel com o histórico das posições; `criar=` cria e processa o primeiro pregão numa gravação), gravação atômica, um avanço por vez (`flock`) |
 | `backtest/relatorio/` | `dashboard.py` (Plotly autocontido, montado dos artefatos gravados; regravado pela sanidade quando a `suspeita` do `metricas.json` difere da que ele mostra; tabela de trades em `trades.js`, recurso estático), `comparativo.py` (`<runs>/comparativos/`), `artefatos.py` (leitura dos artefatos da Rodada), `figuras.py` (curvas sobre as séries de `metricas` e figuras de patrimônio/drawdown comuns aos dois), `pagina.py` (documento, aviso, métricas por Split e guarda de referências externas comuns aos dois), `revisor.py` (visão por Split) |
 | `cli.py` | Grupo `mercado backtest` |
 
@@ -84,11 +86,18 @@ class Ordem(BaseModel):                     # contrato v1 (schemas/ordem.v1.json
     conviccao: int = Field(ge=1, le=5); prazo_pregoes: int | None
 
 class Motor:
-    def __init__(self, painel: PainelPIT, cfg: CfgBacktest, conta: Conta | None = None): ...
+    def __init__(self, painel: PainelPIT, estado: EstadoMotor): ...  # o estado é a entrada canônica (o mesmo objeto)
+    @classmethod
+    def novo(cls, painel: PainelPIT, cfg: CfgBacktest, conta: Conta | None = None, *,
+             capital_inicial: Decimal | None = None) -> Motor: ...  # Motor(painel, EstadoMotor.inicial(...))
     def rodar(self, ordens: Iterable[Ordem], inicio: date, fim: date) -> ResultadoRodada: ...
-    def avancar(self, ordens_do_dia: list[Ordem]) -> Conta: ...   # Paper trading (RF-38)
-    def processar_ate_fechamento(self, t: date) -> ContaView: ...   # passos 1–9 (ADR 0011)
+    def avancar(self, t: date, ordens: list[Ordem]) -> Conta: ...   # Paper trading (RF-38): as duas fases, idempotente
+    def executar(self, feito: Plano, ordens: list[Ordem] | None) -> Conta: ...  # as fases de estado.plano(...)
+    def processar_ate_fechamento(self, t: date) -> Conta: ...   # passos 1–9 (ADR 0011)
     def receber_ordens(self, t: date, ordens: list[Ordem]) -> None: ...  # passo 10
+    def estado(self) -> EstadoMotor: ...                        # o que o pregão seguinte lê (JSON em backtest.estado)
+    @classmethod
+    def retomar(cls, painel: PainelPIT, estado: EstadoMotor) -> Motor: ...  # Motor(painel, cópia do estado)
 ```
 
 ```python
@@ -136,7 +145,7 @@ class PainelPIT:
 | `mercado backtest referencia <estrategia> --split S [--sementes 20] [--permitir-nao-apta]` | Gera as Ordens da estratégia pregão a pregão e roda (uma Rodada por semente na aleatória) |
 | `mercado backtest comparar <rodada> <rodada> …` | Dashboard comparativo |
 | `mercado backtest sanidade [--permitir-nao-apta]` | Roda benchmarks, venda coberta e aleatória (20 sementes) em Treino e Validação, mais custos +50%, e verifica as tolerâncias do PRD; saída 0 aprovada, 1 reprovada, 2 recusada (base não apta) |
-| `mercado backtest avancar --conta <dir> --ordens <jsonl>` | Avança a Conta persistida um pregão (Paper trading) |
+| `mercado backtest avancar --conta <dir> [--ordens <jsonl>] [--pregao D] [--criar [--config X]]` | Avança a Conta persistida um pregão (Paper trading): com `--ordens`, o pregão inteiro; sem elas, só até o fechamento (a Conta espera as Ordens do pregão, ADR 0011). Um `--ordens` sem nenhuma Ordem (sem data) é do último fechamento: repetido, nunca abre um pregão novo (o pregão seguinte inteiro sem Ordens pede `--pregao`). Idempotente no mesmo pregão com as mesmas Ordens; recusa (saída 2) base não apta, base sem o pregão seguinte, pregão fora de ordem, outras Ordens num pregão já feito, linhas inválidas no JSONL e Conta em uso por outro avanço; `--criar` só deixa a Conta criada se o primeiro pregão for processado |
 
 Sem agentes neste PRD. O PRD 4 grava as Ordens do analista; o PRD 5 lê `revisor/`.
 
@@ -179,7 +188,7 @@ TDD: cada componente começa pelos testes. Fixtures sintéticas pequenas (um "me
 - Mercado de brinquedo: Rodada completa com cada Estratégia de referência; patrimônio = caixa + posições em todo pregão; nenhuma posição de ação negativa; nenhuma opção vendida descoberta.
 - Propriedade anti-lookahead (hypothesis): dados futuros adulterados não mudam o passado.
 - Reprodutibilidade byte a byte.
-- `avancar` pregão a pregão produz o mesmo resultado que `rodar` no mesmo período.
+- `avancar` pregão a pregão produz o mesmo resultado que `rodar` no mesmo período (com o `fim` da Rodada no último pregão do mês e nada pendente nele: o fechamento da Rodada não tem equivalente no Paper trading); a Conta persistida, avançada pela `BaseEm(t)` de cada pregão, grava os mesmos bytes que a Rodada em `ordens.jsonl` e nos Parquets de execuções, posições, eventos, IR e patrimônio.
 - Dashboard gerado abre (HTML válido, plotly embutido, sem requisições externas: busca por `http` em `<script src>`).
 
 ### Testes de Sanidade / Regressão de Resultados (base real)

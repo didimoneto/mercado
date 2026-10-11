@@ -26,7 +26,7 @@ CFG = cfg_backtest_padrao()
 
 @pytest.fixture(scope="module")
 def rodada() -> ResultadoRodada:
-    return Motor(b.painel(), CFG).rodar(b.ordens_opcoes())
+    return Motor.novo(b.painel(), CFG).rodar(b.ordens_opcoes())
 
 
 def test_nenhuma_ordem_recusada_nem_perdida(rodada: ResultadoRodada):
@@ -70,7 +70,7 @@ def test_invariantes_em_todo_pregao():
     """Avançando pregão a pregão: cobertura (ações e caixa reservado), nenhuma perna vendida fora de estrutura
     coberta e nenhuma opção negociada em pregão sem negócio na série (só o vencimento resolve sem negócio)."""
     painel = b.painel()
-    motor = Motor(painel, CFG)
+    motor = Motor.novo(painel, CFG)
     ordens = b.ordens_opcoes()
     vistas = 0
     for t in P:
@@ -109,7 +109,7 @@ def test_rodada_pela_base_em_disco_da_o_mesmo_resultado(tmp_path: Path, rodada: 
 
 
 def test_reprodutivel(rodada: ResultadoRodada):
-    de_novo = Motor(b.painel(), CFG).rodar(b.ordens_opcoes())
+    de_novo = Motor.novo(b.painel(), CFG).rodar(b.ordens_opcoes())
     assert (de_novo.execucoes, de_novo.patrimonio, de_novo.eventos) == (
         rodada.execucoes,
         rodada.patrimonio,
@@ -120,6 +120,6 @@ def test_reprodutivel(rodada: ResultadoRodada):
 @pytest.mark.parametrize("corte", [12, 40, 53])
 def test_futuro_adulterado_nao_muda_o_passado(corte: int, rodada: ResultadoRodada):
     t = P[corte]
-    suja = Motor(b.painel(b.adulterar(b.quadros(), depois_de=t)), CFG).rodar(b.ordens_opcoes(), fim=t)
+    suja = Motor.novo(b.painel(b.adulterar(b.quadros(), depois_de=t)), CFG).rodar(b.ordens_opcoes(), fim=t)
     assert suja.patrimonio == rodada.patrimonio[: corte + 1]
     assert suja.execucoes == tuple(x for x in rodada.execucoes if x.data <= t)

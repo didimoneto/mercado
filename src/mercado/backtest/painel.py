@@ -763,6 +763,7 @@ def painel_da_base(
     calendario: Calendario | None = None,
     historico_dias: int = HISTORICO_DIAS,
     opcoes_de: Iterable[str] | None = None,
+    objetos_extras: Iterable[str] = (),
 ) -> PainelPIT:
     """O painel lido de uma `BaseEm` aberta, do primeiro ao último pregão da base entre `inicio` e `fim` (padrão:
     `base.d`; nunca depois dele). As datas não precisam ser pregões (um Split vai de 1/jan a 31/dez); `SemPregoes`
@@ -771,7 +772,9 @@ def painel_da_base(
 
     `historico_dias` (padrão `HISTORICO_DIAS`) é quanto histórico de preços vem antes do início (o motor usa o padrão;
     uma Estratégia de referência com janela longa, como o momentum, pede mais no painel dela). `opcoes_de` restringe as
-    cadeias de opções carregadas a esses objetos (padrão None: os objetos de opções do Universo; `()` = nenhuma)."""
+    cadeias de opções carregadas a esses objetos (padrão None: os objetos de opções do Universo; `()` = nenhuma).
+    `objetos_extras` acrescenta as cadeias de outros objetos (os das estruturas de uma Conta do Paper trading, que podem
+    ter saído do Universo de opções desde a abertura)."""
     fim = base.d if fim is None else fim
     if fim > base.d:
         raise AcessoFuturoError(f"painel até {fim} numa base aberta em {base.d}")
@@ -793,7 +796,7 @@ def painel_da_base(
         set(universo.filter(pl.col("acoes_etfs") | pl.col("objeto_opcoes"))["ticker"].to_list()) | set(extras)
     )
     parametros: dict[str, Any] = {"tickers": tickers}
-    objetos = sorted(set(universo.filter(pl.col("objeto_opcoes"))["ticker"].to_list()))
+    objetos = sorted(set(universo.filter(pl.col("objeto_opcoes"))["ticker"].to_list()) | set(objetos_extras))
     if opcoes_de is not None:
         objetos = sorted(set(objetos) & set(opcoes_de))
     opcoes = base.sql(

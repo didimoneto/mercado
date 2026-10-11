@@ -1,0 +1,26 @@
+# Log da Tarefa 9 - Avanço pregão a pregão para o Paper trading
+Data: 2026-10-11T21:18:33Z
+Status: completed
+
+## Resumo da Execucao
+- Motor.avancar(t, ordens) (duas fases ou só a que falta; idempotente; OrdensDivergentes), guarda PregaoForaDeOrdem em processar_ate_fechamento, Motor.estado()/Motor.retomar(painel, estado).
+- backtest/estado.py: EstadoMotor + JSON guiado pelos tipos (Decimal exato, uniões etiquetadas, leitura estrita).
+- backtest/avanco.py: Conta persistida (<conta>/estado.json + ordens.jsonl + 5 Parquets nos schemas da Rodada + motor.log), criar_conta/avancar_conta/ler_conta, painel da Conta com o histórico das posições, gravação atômica com recuperação de troca interrompida.
+- persistencia: quadro_* sobre sequências, quadro_patrimonio(anterior=), trocar_diretorio público; painel_da_base(objetos_extras=).
+- CLI: mercado backtest avancar --conta [--ordens] [--pregao] [--criar [--config]] (0/2/1).
+- Etapa 7 (review) pulada por instrução do orquestrador (outra etapa faz a review).
+
+## Arquivos Modificados
+- Criados: src/mercado/backtest/estado.py, src/mercado/backtest/avanco.py, tests/unit/backtest/test_estado_motor.py, tests/unit/backtest/test_motor_avancar.py, tests/integracao/backtest/test_backtest_avanco.py, tasks/prd-backtest/memory/task_9.md, tasks/prd-backtest/9_task_verification.md
+- Modificados: src/mercado/backtest/{motor,persistencia,painel,__init__}.py, src/mercado/cli.py, tasks/prd-backtest/{techspec.md,tasks.md,9_task.md,memory/MEMORY.md}, tasks/PENDENCIAS.md
+
+## Testes Executados
+- uv run pytest -q: 5 failed (Vault real, pré-existentes), 2529 passed, 36 deselected.
+- uv run pytest -q tests/unit/backtest tests/integracao/backtest: 694 passed.
+- ruff check / ruff format --check / mypy: limpos.
+- Smoke na base real (não apta): mercado backtest avancar --criar --pregao 2026-07-01 → saída 2 (base não apta).
+
+## Erros Encontrados
+- União de Literal no codec (Execucao.classe) → achatada num Literal.
+- quadro_patrimonio sem dias (fase só de Ordens) → zip não estrito com o patrimônio anterior.
+- Baseline com 2 falhas da sanidade por edição concorrente de src/ (hash do git diff na chave) → passam na execução final.

@@ -27,6 +27,11 @@ códigos (estratégia desconhecida também é 2). `sanidade` sai com 0 quando to
 alguma reprova (ou em erro) e 2 quando é recusada (base não apta, configuração inválida); as duas aceitam
 `--permitir-nao-apta` (só exploração: as Rodadas saem `suspeita`). `comparar` sai com 0 quando grava o dashboard
 comparativo e 2 quando a comparação é recusada (menos de duas Rodadas, Rodada repetida ou que não é Rodada gravada).
+`avancar` (Paper trading: a Conta simulada persistida avança um pregão) sai com 0 quando processa o pregão ou ele já
+estava processado com as mesmas Ordens (nada a fazer), 2 quando o avanço é recusado (base não apta ou ainda sem o
+pregão, pregão fora de ordem ou já processado com outras Ordens, Ordens de pregões diferentes ou com linhas inválidas,
+Conta inexistente, já existente com `--criar` ou em uso por outro avanço, configuração inválida) e 1 em erro (Ordens
+ou estado da Conta ilegíveis, calendário sem o pregão seguinte).
 """
 
 from __future__ import annotations
@@ -43,7 +48,16 @@ import polars as pl
 import typer
 
 from mercado import orquestrador
+from mercado.backtest.avanco import (
+    ContaEmUso,
+    ContaInexistente,
+    ContaJaExiste,
+    PregaoAusente,
+    ResultadoAvanco,
+    avancar_conta,
+)
 from mercado.backtest.config import ARQUIVO_CFG_BACKTEST, carregar_cfg_backtest
+from mercado.backtest.estado import EstadoInvalido, OrdensDeVariosPregoes, OrdensDivergentes, PregaoForaDeOrdem
 from mercado.backtest.estrategias import NOMES_ESTRATEGIAS, SEMENTE_PADRAO, EstrategiaDesconhecida, nome_estrategia
 from mercado.backtest.estrategias.config import ARQUIVO_ESTRATEGIAS, carregar_cfg_estrategias
 from mercado.backtest.ordens import ler_ordens
@@ -732,6 +746,115 @@ def backtest_sanidade(
     )
     if not resultado.aprovada:
         raise typer.Exit(code=SAIDA_ERRO)
+
+
+@backtest.command("avancar")
+def backtest_avancar(
+    conta: Annotated[Path, typer.Option(help="Diretório da Conta simulada do Paper trading.")],
+    ordens: Annotated[
+        Path | None,
+        typer.Option(
+            help="Ordens decididas no fechamento do pregão (JSONL, contrato v1; um arquivo vazio = nenhuma Ordem do "
+            "último fechamento). Sem elas, processa o pregão seguinte só até o fechamento e a Conta espera as Ordens "
+            "dele (o próximo avancar com --ordens)."
+        ),
+    ] = None,
+    pregao: Annotated[
+        datetime | None,
+        typer.Option(
+            formats=_FORMATO_DATA,
+            help="Pregão a processar (AAAA-MM-DD); padrão: o das Ordens (sem nenhuma, o último fechamento) ou, sem "
+            "--ordens, o seguinte da Conta. Para o pregão seguinte inteiro sem Ordens, informe-o. Com --criar, o "
+            "primeiro pregão da Conta.",
+        ),
+    ] = None,
+    criar: Annotated[
+        bool, typer.Option(help="Cria a Conta no diretório (com --pregao e --config) e processa o primeiro pregão.")
+    ] = False,
+    config: Annotated[Path, typer.Option(help="Regras de risco e execução (só na criação).")] = ARQUIVO_CFG_BACKTEST,
+) -> None:
+    """Avança a Conta simulada persistida um pregão (Paper trading), com o mesmo motor das Rodadas, e grava o estado
+    (`estado.json`) e o histórico (Parquet) no diretório. Repetir o mesmo avanço não muda nada. Com --criar, a Conta
+    só é criada se o primeiro pregão for processado.
+
+    Saída 0 = pregão processado (ou já processado: nada a fazer), 2 = recusado (base não apta ou ainda sem o
+    pregão, pregão fora de ordem ou já processado com outras Ordens, Ordens de pregões diferentes ou com linhas
+    inválidas, Conta inexistente, já existente com --criar ou em uso por outro avanço, --criar sem --pregao,
+    configuração inválida), 1 = erro (Ordens ou estado ilegíveis, calendário sem o pregão seguinte).
+    """
+    lidas = None
+    if ordens is not None:
+        try:
+            leitura = ler_ordens(ordens)
+        except (OSError, UnicodeDecodeError) as erro:
+            typer.echo(f"erro: Ordens ilegíveis: {erro}", err=True)
+            raise typer.Exit(code=SAIDA_ERRO) from erro
+        if leitura.invalidas:
+            # Processar sem elas fixaria o hash das Ordens do pregão: o arquivo corrigido seria recusado depois.
+            for invalida in leitura.invalidas:
+                typer.echo(f"Ordem inválida (linha {invalida.linha}): {invalida.motivo}", err=True)
+            typer.echo(f"Avanço recusado: {len(leitura.invalidas)} linhas inválidas em {ordens}; corrija-as", err=True)
+            raise typer.Exit(code=SAIDA_NAO_APTA)
+        lidas = leitura.ordens
+    dia = None if pregao is None else pregao.date()
+    cfg = None
+    if criar:
+        try:
+            if dia is None:
+                raise ValueError("--criar precisa do primeiro pregão da Conta (--pregao)")
+            cfg = carregar_cfg_backtest(config)
+        except (OSError, ValueError) as erro:
+            typer.echo(f"Avanço recusado: {erro}", err=True)
+            raise typer.Exit(code=SAIDA_NAO_APTA) from erro
+    try:
+        resultado = avancar_conta(conta, lidas, pregao=dia, criar=cfg)
+    except (
+        BaseNaoApta,
+        PregaoAusente,
+        PregaoForaDeOrdem,
+        OrdensDivergentes,
+        OrdensDeVariosPregoes,
+        ContaInexistente,
+        ContaJaExiste,
+        ContaEmUso,
+    ) as erro:
+        typer.echo(f"Avanço recusado: {erro}", err=True)
+        raise typer.Exit(code=SAIDA_NAO_APTA) from erro
+    except (EstadoInvalido, CalendarioIndisponivel, OSError) as erro:
+        typer.echo(f"erro: {erro}", err=True)
+        raise typer.Exit(code=SAIDA_ERRO) from erro
+    _resumo_avanco(conta, resultado)
+
+
+_FEITO = {
+    "pregao": "processado",
+    "fechamento": "processado até o fechamento; a Conta espera as Ordens dele",
+    "ordens": "Ordens recebidas no fechamento",
+    "nada": "já processado; nada a fazer",
+}
+
+
+def _resumo_avanco(conta: Path, resultado: ResultadoAvanco) -> None:
+    for recusada in resultado.recusadas:
+        o = recusada.ordem
+        typer.echo(
+            f"Ordem recusada ({o.data_decisao} {o.acao} {o.ativo}, tese {o.id_tese}): {recusada.motivo}", err=True
+        )
+    for nao in resultado.nao_executadas:
+        typer.echo(f"Ordem não executada ({nao.data} {nao.ordem.acao} {nao.ordem.ativo}): {nao.motivo}", err=True)
+    typer.echo(AVISO_SIMULACAO)
+    typer.echo(f"Conta {conta}: pregão {resultado.pregao} {_FEITO[resultado.feito]}")
+    patrimonio = "—" if resultado.patrimonio is None else f"{resultado.patrimonio:.2f}"
+    c = resultado.conta
+    typer.echo(
+        f"patrimônio no fechamento: {patrimonio}; caixa {c.caixa:.2f}; {len(c.posicoes)} posições, "
+        f"{len(c.estruturas)} estruturas de opções"
+    )
+    if resultado.feito != "nada":
+        typer.echo(
+            f"{len(resultado.execucoes)} execuções; Ordens: {resultado.ordens_recebidas} recebidas, "
+            f"{len(resultado.recusadas)} recusadas, {len(resultado.nao_executadas)} não executadas"
+        )
 
 
 @backtest.command("comparar")
