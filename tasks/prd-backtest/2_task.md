@@ -1,5 +1,5 @@
 ---
-status: pending
+status: completed
 title: "Tarefa 2.0: Motor mínimo — PainelPIT, Conta, Ordens, risco, execução de ações e benchmarks"
 type: backtest
 complexity: high
@@ -28,16 +28,16 @@ Construir o esqueleto funcional do motor, que já simula ações/ETFs compradas 
 
 ## Subtarefas
 
-- [ ] 2.1 Mercado de brinquedo com resultados esperados documentados
-- [ ] 2.2 `PainelPIT` com testes (erro no futuro; cursor monotônico)
-- [ ] 2.3 Ordens + schema com testes de validação
-- [ ] 2.4 Conta com testes de invariantes
-- [ ] 2.5 Risco com testes (convicção, tetos, lote, proibidos)
-- [ ] 2.6 Execução com testes (abertura D+1 ≠ fechamento D; sem negócio; slippage por faixa; participação)
-- [ ] 2.7 Motor mínimo + CDI + CLI
-- [ ] 2.8 Teste de propriedade: dados futuros adulterados após t não mudam nenhum resultado até t
-- [ ] 2.9 Integração: buy & hold e 100% CDI no mercado de brinquedo batem com o esperado
-- [ ] 2.10 Rodar todos os testes
+- [x] 2.1 Mercado de brinquedo com resultados esperados documentados
+- [x] 2.2 `PainelPIT` com testes (erro no futuro; cursor monotônico)
+- [x] 2.3 Ordens + schema com testes de validação
+- [x] 2.4 Conta com testes de invariantes
+- [x] 2.5 Risco com testes (convicção, tetos, lote, proibidos)
+- [x] 2.6 Execução com testes (abertura D+1 ≠ fechamento D; sem negócio; slippage por faixa; participação)
+- [x] 2.7 Motor mínimo + CDI + CLI
+- [x] 2.8 Teste de propriedade: dados futuros adulterados após t não mudam nenhum resultado até t
+- [x] 2.9 Integração: buy & hold e 100% CDI no mercado de brinquedo batem com o esperado
+- [x] 2.10 Rodar todos os testes
 
 ## Detalhes de Implementação
 
@@ -51,8 +51,8 @@ Ver techspec: "Interfaces Principais" (Ordem, Motor, PainelPIT e ordem dos passo
 
 ## Testes da Tarefa
 
-- [ ] Testes de unidade: painel, ordens, conta, risco, execução
-- [ ] Testes de integração: Rodadas de buy & hold e CDI; propriedade anti-lookahead
+- [x] Testes de unidade: painel, ordens, conta, risco, execução
+- [x] Testes de integração: Rodadas de buy & hold e CDI; propriedade anti-lookahead
 
 <critical>SEMPRE CRIE E EXECUTE OS TESTES DA TAREFA ANTES DE CONSIDERÁ-LA FINALIZADA</critical>
 

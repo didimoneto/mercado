@@ -1,0 +1,123 @@
+{
+  "title": "Ordem",
+  "additionalProperties": false,
+  "description": "Uma Ordem do contrato v1 (techspec, \"Interfaces Principais\").",
+  "properties": {
+    "versao": {
+      "const": 1,
+      "type": "integer"
+    },
+    "data_decisao": {
+      "format": "date",
+      "type": "string"
+    },
+    "id_tese": {
+      "minLength": 1,
+      "type": "string"
+    },
+    "tese": {
+      "minLength": 1,
+      "type": "string"
+    },
+    "acao": {
+      "enum": [
+        "abrir",
+        "fechar",
+        "ajustar"
+      ],
+      "type": "string"
+    },
+    "instrumento": {
+      "enum": [
+        "acao",
+        "call",
+        "put",
+        "trava_alta",
+        "trava_baixa",
+        "venda_coberta",
+        "put_coberta"
+      ],
+      "type": "string"
+    },
+    "ativo": {
+      "pattern": "^[A-Z0-9]{4,12}$",
+      "type": "string"
+    },
+    "series": {
+      "default": [],
+      "items": {
+        "type": "string"
+      },
+      "type": "array"
+    },
+    "stop": {
+      "anyOf": [
+        {
+          "exclusiveMinimum": 0.0,
+          "type": "number"
+        },
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "description": "Até 2 casas (tick de R$ 0,01). Em `ajustar`, nulo mantém o stop atual."
+    },
+    "alvo": {
+      "anyOf": [
+        {
+          "exclusiveMinimum": 0.0,
+          "type": "number"
+        },
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "description": "Até 2 casas (tick de R$ 0,01). Em `ajustar`, nulo mantém o alvo atual."
+    },
+    "referencia_gatilho": {
+      "default": "objeto",
+      "enum": [
+        "objeto",
+        "premio"
+      ],
+      "type": "string"
+    },
+    "conviccao": {
+      "maximum": 5,
+      "minimum": 1,
+      "type": "integer"
+    },
+    "prazo_pregoes": {
+      "anyOf": [
+        {
+          "minimum": 1,
+          "type": "integer"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "description": "Em `ajustar`, nulo mantém o prazo atual da posição."
+    }
+  },
+  "required": [
+    "versao",
+    "data_decisao",
+    "id_tese",
+    "tese",
+    "acao",
+    "instrumento",
+    "ativo",
+    "stop",
+    "alvo",
+    "conviccao",
+    "prazo_pregoes"
+  ],
+  "type": "object"
+}

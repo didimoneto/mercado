@@ -1,0 +1,11 @@
+"""Motor de backtest (PRD `backtest`): determinístico, sem LLM, lê Ordens do disco e dados só pelo `PainelPIT`.
+
+- `splits`: os Splits fixos (ADR 0002) e a trava do Teste;
+- `config`: Regras de risco, lote e execução de `config/backtest.yaml` (editáveis pelo revisor, ADR 0004);
+- `painel`: `PainelPIT`, a única fonte de dados do motor, com guarda anti-futuro (ADR 0010);
+- `ordens`: o contrato de Ordem v1 (`schemas/ordem.v1.json`) e a leitura de JSONL;
+- `conta`: a Conta simulada (caixa, posições, direitos, IR a pagar, prejuízos);
+- `risco`: validação e dimensionamento das Ordens pelas Regras de risco;
+- `execucao`: preenchimento no leilão de abertura do pregão seguinte, com slippage, participação e custo;
+- `motor`: o laço por pregão com a ordem fixa dos 10 passos da techspec.
+"""

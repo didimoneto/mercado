@@ -1,0 +1,36 @@
+# Log da Tarefa 2 - Motor mínimo: PainelPIT, Conta, Ordens, risco, execução de ações e benchmarks
+Data: 2026-10-11
+Status: completed
+
+## Resumo da Execucao
+- Etapa 0: nenhum conflito bloqueante PRD/TechSpec/ADRs; tensão RF-30 (mesmas Regras de risco) × fidelidade do
+  buy & hold resolvida com `config/backtest_benchmark.yaml` e registrada como pendência do usuário. Dependência
+  (tarefa 1) completed.
+- Mercado de brinquedo (3 ativos, 1 objeto com opções, CDI, 60 pregões) com resultados à mão (esperado.py, LEIAME.md).
+- PainelPIT com guarda anti-futuro, cursor monotônico e contador; Ordem v1 + schema; Conta; Regras de risco;
+  execução na abertura de D+1 com slippage, participação e taxa de leilão; motor com os 10 passos (no-ops
+  explícitos); CDI diário; `executar_rodada` e CLI `mercado backtest rodar`.
+- Teste de propriedade (hypothesis + base em disco): futuro adulterado não muda nada até t; nenhuma leitura passa
+  do cursor.
+- Smoke na base real (não apta): CLI recusa com código 2; com permitir_nao_apta, painel do Treino em ~2,8 s e buy &
+  hold BOVA11 2012–2019 +94,1%.
+- Etapa 7 (review) pulada por instrução do orquestrador (outra etapa faz).
+
+## Arquivos Modificados
+- Criados: src/mercado/backtest/{__init__,splits,config,painel,ordens,conta,risco,execucao,motor,rodada}.py,
+  config/backtest.yaml, config/backtest_benchmark.yaml, schemas/ordem.v1.json,
+  tests/fixtures/mercado_brinquedo/{__init__.py,esperado.py,LEIAME.md},
+  tests/unit/backtest/test_{painel,ordens,conta,cfg_backtest,risco,execucao,motor}.py,
+  tests/integracao/backtest/test_backtest_{benchmarks,anti_lookahead,cli}.py
+- Modificados: src/mercado/cli.py; tasks/PENDENCIAS.md (2 itens); memory/MEMORY.md; memory/task_2.md
+
+## Testes Executados
+- Baseline: 1827 testes, 1822 passed, 5 failed (Vault real, pré-existente).
+- Testes do backtest: 153 passed (tests/unit/backtest + tests/integracao/backtest).
+- Suíte completa final: 5 failed (pré-existentes do Vault real), 1973 passed.
+- ruff check/format e mypy strict limpos.
+
+## Erros Encontrados
+- fator_conviccao como mapa de chave int não recarregava do dump JSON → lista de 5.
+- Fechar + abrir no mesmo pregão não girava o caixa → Comprometido soma o valor liberado; fechamentos recebidos antes.
+- Pequenos erros de conta nos testes (100.000/60,30 = 1.658; teto de setor limitando PETR4) corrigidos nos testes.

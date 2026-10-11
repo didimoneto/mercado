@@ -1,0 +1,26 @@
+# Parâmetros do motor de backtest (PRD backtest; techspec "Modelos de Dados"). Regras de risco editáveis pelo
+# revisor (ADR 0004): troque `versao` ao editar, porque cada Rodada registra a configuração usada.
+# Números como texto (float do YAML é recusado); `*_pct` em % (viram fração na carga).
+versao: "padrao-1"
+capital_inicial: "100000"   # Conta simulada de R$ 100 mil (CONTEXT.md)
+risco:
+  risco_por_operacao_pct: "1"          # perda até o stop <= 1% do patrimônio (convicção 5)
+  fator_conviccao: ["0.2", "0.4", "0.6", "0.8", "1.0"]  # convicção 1 a 5
+  premio_opcao_max_pct: "2"            # prêmio de opção comprada <= 2% do patrimônio por operação
+  teto_ativo_pct: "20"                 # valor investido num ativo
+  teto_setor_pct: "35"                 # valor investido num setor (setor do FCA; ativo sem setor, como ETF, fica fora)
+  teto_premio_opcoes_pct: "10"         # soma dos prêmios de opções compradas
+  exposicao_bruta_max_pct: "100"       # soma do valor das posições (sem alavancagem)
+  exigir_stop: true                    # abrir sem stop é recusado (a perda até o stop é o que dimensiona)
+  instrumentos_permitidos: [acao, call, put, trava_alta, trava_baixa, venda_coberta, put_coberta]
+lote:
+  padrao: 100          # lote padrão de ações
+  fracionario: true    # o resto abaixo do lote padrão vai ao fracionário (lote mínimo 1)
+execucao:
+  janela_liquidez_pregoes: 21   # média do volume financeiro dos 21 pregões antes da execução
+  participacao_max_pct: "10"    # até 10% da quantidade negociada no pregão; o excedente não executa
+  slippage_acoes:               # bps sobre a abertura, contra a Ordem, por faixa de volume financeiro médio (R$)
+    - {volume_minimo: "100000000", bps: "5"}
+    - {volume_minimo: "20000000", bps: "10"}
+    - {volume_minimo: "5000000", bps: "25"}
+    - {volume_minimo: "0", bps: "50"}

@@ -17,7 +17,7 @@
 ## Tarefas
 
 - [x] 1.0 Regras de custos e tributação com vigência
-- [ ] 2.0 Motor mínimo: PainelPIT, Conta, Ordens, risco, execução de ações e benchmarks
+- [x] 2.0 Motor mínimo: PainelPIT, Conta, Ordens, risco, execução de ações e benchmarks
 - [ ] 3.0 Gatilhos, eventos corporativos, proventos e deslistagem
 - [ ] 4.0 IR mensal completo
 - [ ] 5.0 Opções: compra, marcação por modelo, exercício, estruturas e exercício antecipado

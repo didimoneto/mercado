@@ -18,6 +18,10 @@ inválido (nenhuma pergunta aprovada, área desconhecida, fração da amostra fo
 quando calcula a concordância (mesmo com perguntas sem marca) e 1 se a amostra ou o resultado não puderam ser lidos;
 `topicos` sai com 0 se as listas de tópicos não têm problema crítico e 1 se são inválidas, têm problema crítico ou o
 Vault não pôde ser lido.
+
+Grupo `backtest` (techspec `backtest`): `rodar` sai com 0 quando a Rodada é simulada (Ordens recusadas ou não
+executadas só aparecem no resumo), 2 quando é recusada (base não apta, Teste sem `--incluir-teste`, Split ou
+configuração inválidos) e 1 em erro (Ordens ilegíveis, base sem pregões no Split).
 """
 
 from __future__ import annotations
@@ -33,6 +37,12 @@ import polars as pl
 import typer
 
 from mercado import orquestrador
+from mercado.backtest.config import ARQUIVO_CFG_BACKTEST, carregar_cfg_backtest
+from mercado.backtest.motor import ResultadoRodada
+from mercado.backtest.ordens import ler_ordens
+from mercado.backtest.painel import SemPregoes
+from mercado.backtest.rodada import PedidoRodada, executar_rodada
+from mercado.backtest.splits import NOMES_SPLIT, SplitDesconhecido, SplitTravado
 from mercado.carga import log_da_carga, novo_carga_id
 from mercado.config import AVALIACAO_PADRAO, COPIAS_VAULT_PADRAO, RUNS_AVALIACAO, VAULT_PADRAO, carregar_config
 from mercado.fontes import yahoo_conferencia
@@ -78,6 +88,8 @@ dados = typer.Typer(help="Camada de dados ponto-no-tempo da B3.", no_args_is_hel
 app.add_typer(dados, name="dados")
 vault = typer.Typer(help="Vault de conhecimento (knowledge/).", no_args_is_help=True)
 app.add_typer(vault, name="vault")
+backtest = typer.Typer(help="Motor de backtest (simulação; não é recomendação de investimento).", no_args_is_help=True)
+app.add_typer(backtest, name="backtest")
 
 _FORMATO_DATA = ["%Y-%m-%d"]
 _INICIO = datetime.combine(orquestrador.INICIO, time())  # padrão de `carregar --desde`
@@ -519,3 +531,60 @@ def vault_calibrar(
         raise typer.Exit(code=1) from erro
     typer.echo(texto_calibracao(calibracao), nl=False)
     typer.echo(f"calibração: {caminho}")
+
+
+@backtest.command("rodar")
+def backtest_rodar(
+    ordens: Annotated[Path, typer.Option(help="Ordens da Rodada (JSONL, contrato v1: schemas/ordem.v1.json).")],
+    split: Annotated[str, typer.Option(help=f"Split da Rodada: {', '.join(NOMES_SPLIT)}.")],
+    config: Annotated[Path, typer.Option(help="Regras de risco e execução.")] = ARQUIVO_CFG_BACKTEST,
+    incluir_teste: Annotated[
+        bool, typer.Option(help="Pede explicitamente o Split Teste (travado sem esta opção, ADR 0002).")
+    ] = False,
+) -> None:
+    """Roda uma Rodada das Ordens no Split e mostra o resumo (patrimônio, Ordens recusadas e não executadas).
+
+    Saída 0 = Rodada simulada, 2 = recusada (base não apta, Teste sem --incluir-teste, Split ou configuração
+    inválidos), 1 = erro (Ordens ilegíveis, base sem pregões no Split).
+    """
+    try:
+        cfg = carregar_cfg_backtest(config)
+    except (OSError, ValueError) as erro:
+        typer.echo(f"erro: {erro}", err=True)
+        raise typer.Exit(code=SAIDA_NAO_APTA) from erro
+    try:
+        leitura = ler_ordens(ordens)
+    except (OSError, UnicodeDecodeError) as erro:
+        typer.echo(f"erro: Ordens ilegíveis: {erro}", err=True)
+        raise typer.Exit(code=SAIDA_ERRO) from erro
+    for invalida in leitura.invalidas:
+        typer.echo(f"Ordem recusada (linha {invalida.linha}): {invalida.motivo}", err=True)
+    try:
+        resultado = executar_rodada(leitura.ordens, PedidoRodada(split, incluir_teste=incluir_teste), cfg)
+    except (BaseNaoApta, SplitTravado, SplitDesconhecido) as erro:
+        typer.echo(f"Rodada recusada: {erro}", err=True)
+        raise typer.Exit(code=SAIDA_NAO_APTA) from erro
+    except SemPregoes as erro:
+        typer.echo(f"erro: {erro}", err=True)
+        raise typer.Exit(code=SAIDA_ERRO) from erro
+    _resumo_rodada(resultado, split, len(leitura.invalidas))
+
+
+def _resumo_rodada(resultado: ResultadoRodada, split: str, invalidas: int) -> None:
+    for recusada in resultado.recusadas:
+        o = recusada.ordem
+        typer.echo(
+            f"Ordem recusada ({o.data_decisao} {o.acao} {o.ativo}, tese {o.id_tese}): {recusada.motivo}", err=True
+        )
+    for nao in resultado.nao_executadas:
+        typer.echo(f"Ordem não executada ({nao.data} {nao.ordem.acao} {nao.ordem.ativo}): {nao.motivo}", err=True)
+    typer.echo("Simulação para estudo: resultado passado simulado não garante resultado futuro nem é recomendação.")
+    typer.echo(f"Rodada {split} de {resultado.inicio} a {resultado.fim} (config {resultado.cfg.versao})")
+    typer.echo(
+        f"patrimônio: {resultado.capital_inicial:.2f} -> {resultado.patrimonio_final:.2f} "
+        f"({resultado.retorno * 100:.2f}%)"
+    )
+    typer.echo(
+        f"Ordens: {len(resultado.execucoes)} execuções, {len(resultado.recusadas) + invalidas} recusadas, "
+        f"{len(resultado.nao_executadas)} não executadas; {resultado.acessos_painel} leituras do painel"
+    )
