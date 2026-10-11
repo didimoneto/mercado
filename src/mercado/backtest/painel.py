@@ -254,6 +254,8 @@ class PainelPIT:
         self._faixas_opcoes: dict[str, tuple[int, int]] = {}
         """Chave da série -> linhas [início, fim) no quadro `_opcoes` (ordenado por chave e data)."""
         self._chaves_por_ticker: dict[str, tuple[tuple[date, str], ...]] = {}
+        self._chaves_por_objeto: dict[str, tuple[tuple[date, str], ...]] = {}
+        """Objeto -> (vencimento, chave) das séries dele, em ordem (a cadeia que `series_negociadas` percorre)."""
         if self._opcoes.height:
             faixas = (
                 self._opcoes.with_row_index("_linha")
@@ -263,13 +265,17 @@ class PainelPIT:
                     pl.col("_linha").max().alias("ate"),
                     pl.col("ticker").first(),
                     pl.col("vencimento").first(),
+                    pl.col("objeto_ticker").first(),
                 )
             )
             por_ticker: dict[str, list[tuple[date, str]]] = defaultdict(list)
-            for chave, de, ate, ticker, vencimento in faixas.iter_rows():
+            por_objeto: dict[str, list[tuple[date, str]]] = defaultdict(list)
+            for chave, de, ate, ticker, vencimento, objeto in faixas.iter_rows():
                 self._faixas_opcoes[chave] = (de, ate + 1)
                 por_ticker[ticker].append((vencimento, chave))
+                por_objeto[objeto].append((vencimento, chave))
             self._chaves_por_ticker = {t: tuple(sorted(v)) for t, v in por_ticker.items()}
+            self._chaves_por_objeto = {o: tuple(sorted(v)) for o, v in por_objeto.items()}
         self._series_opcoes: dict[str, tuple[_Datado[Barra], tuple[_LinhaOpcao, ...]]] = {}
 
     # --- calendário ---------------------------------------------------------------------------------------------
@@ -440,6 +446,18 @@ class PainelPIT:
                 return linha.serie
         return None
 
+    def _series_negociadas(self, t: date, objeto: str) -> tuple[SerieOpcao, ...]:
+        """As séries de `objeto` com negócio em `t` (já liberado) e vencimento depois de `t`, em ordem de vencimento e
+        chave, com o strike da linha de `t`."""
+        saida: list[SerieOpcao] = []
+        for vencimento, chave in self._chaves_por_objeto.get(objeto, ()):
+            if vencimento <= t or self._barra(t, chave, t) is None:
+                continue
+            linha = self._linha_opcao(t, chave)
+            if linha is not None:
+                saida.append(linha.serie)
+        return tuple(saida)
+
     def _proventos_em_dinheiro(
         self, t: date, ticker: str, condicao: Callable[[Provento], bool]
     ) -> tuple[ProventoEmDinheiro, ...]:
@@ -602,6 +620,20 @@ class VisaoPregao:
         vencimento mais próximo), com o strike da linha mais recente; None se não há."""
         return self._painel._resolver_opcao(self.t, ticker)
 
+    def series_negociadas(self, objeto: str) -> tuple[SerieOpcao, ...]:
+        """A cadeia de opções de `objeto` negociada em `t`: as séries com negócio em `t` e vencimento depois de `t`
+        (em ordem de vencimento), com o strike de `t` (as Estratégias de referência escolhem a série por aqui)."""
+        return self._painel._series_negociadas(self.t, objeto)
+
+    def pregoes_anteriores(self, n: int) -> tuple[date, ...]:
+        """Os `n` pregões carregados imediatamente antes de `t` (menos, se o histórico do painel não alcança)."""
+        return self._painel.pregoes_antes(self.t, n)
+
+    @property
+    def calendario(self) -> Calendario:
+        """O calendário da B3 (a exceção declarada da guarda: datas de vencimento e pregões futuros são públicos)."""
+        return self._painel.calendario
+
     def opcao(self, chave: str) -> SerieOpcao | None:
         """A série de opção da `chave`, com o strike da linha mais recente até `t` (None sem linha até `t`)."""
         linha = self._painel._linha_opcao(self.t, chave)
@@ -729,15 +761,23 @@ def painel_da_base(
     fim: date | None = None,
     extras: Iterable[str] = (),
     calendario: Calendario | None = None,
+    historico_dias: int = HISTORICO_DIAS,
+    opcoes_de: Iterable[str] | None = None,
 ) -> PainelPIT:
     """O painel lido de uma `BaseEm` aberta, do primeiro ao último pregão da base entre `inicio` e `fim` (padrão:
     `base.d`; nunca depois dele). As datas não precisam ser pregões (um Split vai de 1/jan a 31/dez); `SemPregoes`
     se não há nenhum pregão no período. É o único ponto de entrada (em produção, `rodada.executar_rodada` abre a
-    `BaseEm` no fim do Split e chama esta função, com o `calendario` da base)."""
+    `BaseEm` no fim do Split e chama esta função, com o `calendario` da base).
+
+    `historico_dias` (padrão `HISTORICO_DIAS`) é quanto histórico de preços vem antes do início (o motor usa o padrão;
+    uma Estratégia de referência com janela longa, como o momentum, pede mais no painel dela). `opcoes_de` restringe as
+    cadeias de opções carregadas a esses objetos (padrão None: os objetos de opções do Universo; `()` = nenhuma)."""
     fim = base.d if fim is None else fim
     if fim > base.d:
         raise AcessoFuturoError(f"painel até {fim} numa base aberta em {base.d}")
-    desde_pedido = inicio - timedelta(days=HISTORICO_DIAS)
+    if historico_dias < 0:
+        raise ValueError(f"historico_dias negativo: {historico_dias}")
+    desde_pedido = inicio - timedelta(days=historico_dias)
     todos = base.sql("SELECT data FROM pregoes WHERE data >= ? AND data <= ? ORDER BY data", [desde_pedido, fim])[
         "data"
     ].to_list()
@@ -745,7 +785,7 @@ def painel_da_base(
     if not dentro:
         raise SemPregoes(f"a base não tem pregões de {inicio} a {fim}")
     inicio, fim = dentro[0], dentro[-1]
-    desde = inicio - timedelta(days=HISTORICO_DIAS)
+    desde = inicio - timedelta(days=historico_dias)
     pregoes = [d for d in todos if d >= desde]
     mes_inicio = date(inicio.year, inicio.month, 1)
     universo = base.sql("SELECT * FROM universo WHERE mes >= ? ORDER BY mes, ticker", [_mes_anterior(mes_inicio)])
@@ -754,6 +794,8 @@ def painel_da_base(
     )
     parametros: dict[str, Any] = {"tickers": tickers}
     objetos = sorted(set(universo.filter(pl.col("objeto_opcoes"))["ticker"].to_list()))
+    if opcoes_de is not None:
+        objetos = sorted(set(objetos) & set(opcoes_de))
     opcoes = base.sql(
         "SELECT o.data, o.ticker, o.tipo, o.estilo, o.strike, o.vencimento, o.objeto_ticker, o.abertura, o.maxima, "
         "o.minima, o.fechamento, o.negocios, o.quantidade, o.vol_financeiro, o.liberado_em, g.iv "

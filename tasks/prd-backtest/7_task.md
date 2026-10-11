@@ -1,5 +1,5 @@
 ---
-status: pending
+status: completed
 title: "Tarefa 7.0: Estratégias de referência e sanidade do motor"
 type: backtest
 complexity: medium

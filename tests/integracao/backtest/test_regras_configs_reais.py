@@ -3,7 +3,7 @@
 from datetime import date
 from decimal import Decimal
 
-from mercado.regras.custos import ARQUIVO_CUSTOS, carregar_custos, custo
+from mercado.regras.custos import ARQUIVO_CUSTOS, carregar_custos, custo, custos_vigentes
 from mercado.regras.tributacao import ARQUIVO_TRIBUTACAO, carregar_tributacao, regras_ir
 from mercado.regras.vigencia import INICIO_COBERTURA
 
@@ -14,14 +14,14 @@ def test_custos_reais_carregam_e_cobrem_de_2010_ate_hoje() -> None:
     assert tabela.vigencias[-1].fim is None
     # Critério de sucesso: 2013-03-31 e 2013-04-01 usam tabelas diferentes.
     assert tabela.em(date(2013, 3, 31)) != tabela.em(date(2013, 4, 1))
-    assert custo(date(2013, 3, 31), "vista", Decimal("10000")) == Decimal("3.45")
-    assert custo(date(2013, 4, 1), "vista", Decimal("10000")) == Decimal("3.25")
+    assert custo(date(2013, 3, 31), "vista", Decimal("10000"), tabela=custos_vigentes()) == Decimal("3.45")
+    assert custo(date(2013, 4, 1), "vista", Decimal("10000"), tabela=custos_vigentes()) == Decimal("3.25")
     # Leilão muda em 2013-12-02; tabela de 2021-02-02; marca "V" só na tabela oficial atual.
-    assert custo(date(2013, 12, 1), "leilao", Decimal("10000")) == Decimal("3.25")
-    assert custo(date(2013, 12, 2), "leilao", Decimal("10000")) == Decimal("3.45")
-    assert custo(date(2021, 2, 2), "vista", Decimal("10000")) == Decimal("3.00")
-    assert custo(date(2026, 10, 9), "opcao", Decimal("1000")) == Decimal("1.34")
-    assert custo(date(2026, 10, 9), "exercicio", Decimal("10000")) == Decimal("3.00")
+    assert custo(date(2013, 12, 1), "leilao", Decimal("10000"), tabela=custos_vigentes()) == Decimal("3.25")
+    assert custo(date(2013, 12, 2), "leilao", Decimal("10000"), tabela=custos_vigentes()) == Decimal("3.45")
+    assert custo(date(2021, 2, 2), "vista", Decimal("10000"), tabela=custos_vigentes()) == Decimal("3.00")
+    assert custo(date(2026, 10, 9), "opcao", Decimal("1000"), tabela=custos_vigentes()) == Decimal("1.34")
+    assert custo(date(2026, 10, 9), "exercicio", Decimal("10000"), tabela=custos_vigentes()) == Decimal("3.00")
     assert tabela.em(date(2025, 7, 31)).taxas["vista"].confianca == "?"
     assert tabela.em(date(2025, 8, 1)).taxas["vista"].confianca == "V"
 

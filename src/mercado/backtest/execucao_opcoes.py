@@ -38,7 +38,7 @@ from mercado.backtest.execucao import (
 from mercado.backtest.ordens import Ordem
 from mercado.backtest.painel import CLASSE_OPCAO, Barra, SerieOpcao, VisaoPregao
 from mercado.backtest.risco import AberturaEstrutura, arredondar_ao_lote_de_opcoes
-from mercado.regras.custos import CENTAVO, TipoCusto, custo
+from mercado.regras.custos import CENTAVO, Cobranca
 
 
 def k_slippage_opcao(volume_medio: Decimal, faixas: tuple[FaixaSlippageOpcao, ...]) -> Decimal:
@@ -68,7 +68,7 @@ def execucao_de_perna(
     quantidade: int,
     preco: Decimal,
     t: date,
-    tipo_custo: TipoCusto | None,
+    cobranca: Cobranca | None,
     *,
     id_tese: str,
     pedida: int,
@@ -80,11 +80,11 @@ def execucao_de_perna(
     day_trade: bool = False,
 ) -> Execucao:
     """A única fábrica de `Execucao` de perna de opção (a abertura e o encerramento no leilão, o exercício, o pó e a
-    liquidação pelo intrínseco): `quantidade` × `preco` com a taxa de `tipo_custo` (None, ou financeiro zero: sem
-    custo). O caixa da negociação é `Execucao.fluxo`; o `resultado` de um encerramento quem preenche é quem encerra
-    (`resultado_do_encerramento`)."""
+    liquidação pelo intrínseco): `quantidade` × `preco` com os emolumentos da `cobranca` (None, ou
+    financeiro zero: sem custo). O caixa da negociação é `Execucao.fluxo`;
+    o `resultado` de um encerramento quem preenche é quem encerra (`resultado_do_encerramento`)."""
     bruto = financeiro(quantidade, preco)
-    com_custo = tipo_custo is not None and bruto > 0
+    cobrada = cobranca if bruto > 0 else None
     return Execucao(
         data=t,
         ativo=ticker,
@@ -96,8 +96,8 @@ def execucao_de_perna(
         abertura=abertura,
         slippage_bps=slippage_bps,
         financeiro=bruto,
-        custo=custo(t, tipo_custo, bruto) if com_custo and tipo_custo is not None else ZERO,
-        tipo_custo=tipo_custo if com_custo else None,
+        custo=ZERO if cobrada is None else cobrada.custo(t, bruto),
+        tipo_custo=None if cobrada is None else cobrada.tipo,
         classe=CLASSE_OPCAO,
         ordem=ordem,
         motivo_parcial=parcial,
@@ -121,7 +121,7 @@ class _PernaNoLeilao:
         self,
         quantidade: int,
         t: date,
-        tipo: TipoCusto,
+        cobranca: Cobranca,
         *,
         id_tese: str,
         pedida: int,
@@ -137,7 +137,7 @@ class _PernaNoLeilao:
             quantidade,
             self.preco,
             t,
-            tipo,
+            cobranca,
             id_tese=id_tese,
             pedida=pedida,
             abertura=self.barra.abertura,
@@ -165,12 +165,12 @@ def _pernas_no_leilao(
     return saida
 
 
-def _fluxo(pernas: list[_PernaNoLeilao], quantidade: int, t: date, tipo: TipoCusto, id_tese: str) -> Decimal:
+def _fluxo(pernas: list[_PernaNoLeilao], quantidade: int, t: date, cobranca: Cobranca, id_tese: str) -> Decimal:
     """Caixa líquido das pernas a `quantidade` (negativo = débito), antes de executar (o teste do caixa): a soma do
     `Execucao.fluxo` das execuções que o leilão faria, montadas pela mesma fábrica."""
     return sum(
         (
-            perna.executar(quantidade, t, tipo, id_tese=id_tese, pedida=quantidade, ordem=None, parcial=None).fluxo
+            perna.executar(quantidade, t, cobranca, id_tese=id_tese, pedida=quantidade, ordem=None, parcial=None).fluxo
             for perna in pernas
         ),
         ZERO,
@@ -211,7 +211,7 @@ def abrir_estrutura(
     pernas = _pernas_no_leilao(aceita.pernas, visao, cfg, encerrando=False)
     if isinstance(pernas, str):
         return NaoExecutada(t, ordem, pedida, pernas)
-    lote = cfg.opcoes.lote
+    lote, cobranca = cfg.opcoes.lote, cfg.custos().cobranca(TIPO_CUSTO_OPCAO)
     quantidade, motivos = _participacao_das_pernas(pernas, pedida, cfg, "sem execução")
     if ordem.instrumento == "venda_coberta":
         livres = arredondar_ao_lote_de_opcoes(conta.acoes_livres(ordem.ativo), lote)
@@ -221,9 +221,7 @@ def abrir_estrutura(
     pelo_caixa = _maximo_pelo_caixa(
         quantidade,
         lote,
-        lambda q: (
-            conta.caixa_livre + _fluxo(pernas, q, t, TIPO_CUSTO_OPCAO, ordem.id_tese) >= aceita.reserva_unitaria * q
-        ),
+        lambda q: conta.caixa_livre + _fluxo(pernas, q, t, cobranca, ordem.id_tese) >= aceita.reserva_unitaria * q,
     )
     if pelo_caixa < quantidade:
         motivos.append(f"caixa livre insuficiente: {quantidade - pelo_caixa} sem execução")
@@ -233,7 +231,13 @@ def abrir_estrutura(
         return NaoExecutada(t, ordem, pedida, parcial or f"abaixo do lote de opções ({lote})")
     execucoes = tuple(
         perna.executar(
-            quantidade, t, TIPO_CUSTO_OPCAO, id_tese=ordem.id_tese, ordem=ordem, parcial=parcial, pedida=pedida
+            quantidade,
+            t,
+            cobranca,
+            id_tese=ordem.id_tese,
+            ordem=ordem,
+            parcial=parcial,
+            pedida=pedida,
         )
         for perna in pernas
     )
@@ -281,12 +285,12 @@ def fechar_estrutura(
     total = estrutura.quantidade
     quantidade, motivos = _participacao_das_pernas(pernas, total, cfg, "ficam agendadas")
     day_trade = estrutura.aberta_em == t
-    tipo = TIPO_CUSTO_OPCAO_DAY_TRADE if day_trade else TIPO_CUSTO_OPCAO
+    cobranca = cfg.custos().cobranca(TIPO_CUSTO_OPCAO_DAY_TRADE if day_trade else TIPO_CUSTO_OPCAO)
     pelo_caixa = _maximo_pelo_caixa(
         quantidade,
         lote,
         lambda q: (
-            conta.caixa_livre + estrutura.reserva_unitaria * q + _fluxo(pernas, q, t, tipo, estrutura.id_tese) >= 0
+            conta.caixa_livre + estrutura.reserva_unitaria * q + _fluxo(pernas, q, t, cobranca, estrutura.id_tese) >= 0
         ),
     )
     if pelo_caixa < quantidade:
@@ -300,7 +304,7 @@ def fechar_estrutura(
         x = perna.executar(
             quantidade,
             t,
-            tipo,
+            cobranca,
             id_tese=estrutura.id_tese,
             ordem=ordem,
             motivo=motivo,

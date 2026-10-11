@@ -232,7 +232,7 @@ class OrquestradorOpcoes:
         for e in self._estruturas():
             if e.vencimento <= t:
                 self.saidas.pop(e.id_tese, None)
-                self._registrar(t, exercicio.vencer(e, visao, self.conta))
+                self._registrar(t, exercicio.vencer(e, visao, self.conta, self.cfg))
         for e in self._estruturas():
             if e.instrumento != "venda_coberta":
                 continue

@@ -16,6 +16,7 @@ from mercado.regras.opcoes import (
     anos_uteis,
     dias_uteis_ate_vencimento,
     dividendo_ate_vencimento,
+    eh_vencimento_mensal,
     exercicio_antecipado_por_dividendo,
     exercicio_no_vencimento,
     expr_eh_opcao_de_acao,
@@ -199,6 +200,24 @@ def test_vencimento_nominal_por_epoca(ano: int, mes: int, esperado: date) -> Non
 )
 def test_vencimento_padrao_com_feriado(cal_historico: Calendario, ano: int, mes: int, esperado: date) -> None:
     assert vencimento_padrao(ano, mes, cal_historico) == esperado
+
+
+@pytest.mark.parametrize(
+    ("vencimento", "mensal"),
+    [
+        (date(2020, 6, 15), True),  # 3ª segunda sem feriado
+        (date(2014, 4, 22), True),  # 3ª segunda feriado: o pregão seguinte
+        (date(2014, 4, 21), False),  # a data nominal sem pregão não é o vencimento
+        (date(2022, 4, 14), True),  # 3ª sexta feriado: o pregão anterior
+        (date(2021, 2, 22), True),  # exceção de carnaval da B3
+        (date(2021, 2, 15), False),
+        (date(2023, 6, 16), True),  # 3ª sexta
+        (date(2023, 6, 9), False),  # semanal (2ª sexta)
+        (date(2023, 6, 23), False),  # semanal (4ª sexta)
+    ],
+)
+def test_eh_vencimento_mensal(cal_historico: Calendario, vencimento: date, mensal: bool) -> None:
+    assert eh_vencimento_mensal(vencimento, cal_historico) is mensal
 
 
 def test_excecao_de_carnaval_nao_contraria_o_calendario() -> None:

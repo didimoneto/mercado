@@ -6,7 +6,7 @@
   e vira pó caso contrário (encerrada a zero: o titular perde o prêmio, o lançador o ganha). A decisão de cada perna
   é tomada uma vez, com o strike no centavo (meio para cima: a base traz strikes ajustados com 10 casas), e a mesma
   decisão dá o desfecho, o motivo e o preço da perna. O exercício entrega o objeto ao strike com o custo de exercício
-  (`custo(t, "exercicio", strike × quantidade)`): a call comprada compra as ações (se o caixa livre pagar), a put
+  (a taxa `exercicio` sobre strike × quantidade): a call comprada compra as ações (se o caixa livre pagar), a put
   comprada vende ações livres (se houver), a venda coberta vende as ações cobertas e a put coberta compra com o
   caixa reservado. O prêmio vai para o custo ou o preço do objeto (IN 1.585, art. 60, como `ir.valor_com_premio`):
   a perna sai com resultado zero e o resultado da venda do objeto (ou o custo médio da compra) leva o prêmio. Quando
@@ -50,7 +50,7 @@ from mercado.backtest.execucao_opcoes import execucao_de_perna, lado_da_perna, r
 from mercado.backtest.marcacao import marcar
 from mercado.backtest.ordens import Gatilhos
 from mercado.backtest.painel import ProventoEmDinheiro, VisaoPregao
-from mercado.regras.custos import CENTAVO, TipoCusto, custo
+from mercado.regras.custos import CENTAVO, Cobranca, TabelaCustos
 from mercado.regras.opcoes import (
     DecisaoExercicio,
     exercicio_antecipado_por_dividendo,
@@ -96,7 +96,7 @@ def _encerrar_perna(
     t: date,
     *,
     motivo: MotivoSaida,
-    tipo_custo: TipoCusto | None,
+    cobranca: Cobranca | None,
     resultado: Decimal | None = None,
 ) -> Execucao:
     """A execução que tira a perna inteira a `preco` por unidade (venda da comprada, compra da vendida); `resultado`
@@ -108,7 +108,7 @@ def _encerrar_perna(
         q,
         preco,
         t,
-        tipo_custo,
+        cobranca,
         id_tese=estrutura.id_tese,
         pedida=q,
         motivo=motivo,
@@ -124,7 +124,7 @@ def _liquidar_pernas(
     t: date,
     conta: Conta,
     *,
-    tipo_custo: TipoCusto | None,
+    cobranca: Cobranca | None,
     motivo_itm: MotivoSaida,
 ) -> list[Execucao]:
     """Encerra todas as pernas pelo intrínseco das `decisoes` (pó, a zero, nas que não exercem) e tira a estrutura da
@@ -136,7 +136,7 @@ def _liquidar_pernas(
             decisao.intrinseco.quantize(CENTAVO, rounding=ROUND_HALF_UP) if decisao.exerce else ZERO,
             t,
             motivo=motivo_itm if decisao.exerce else "po",
-            tipo_custo=tipo_custo,
+            cobranca=cobranca,
         )
         for perna, decisao in zip(estrutura.pernas, decisoes, strict=True)
     ]
@@ -149,7 +149,7 @@ def liquidar_estrutura(
 ) -> FatoOpcao:
     """Liquida a estrutura pelo intrínseco ao último preço do objeto, sem custo (objeto deslistado)."""
     execucoes = _liquidar_pernas(
-        estrutura, _decisoes(estrutura, fechamento_objeto), t, conta, tipo_custo=None, motivo_itm="deslistagem"
+        estrutura, _decisoes(estrutura, fechamento_objeto), t, conta, cobranca=None, motivo_itm="deslistagem"
     )
     return FatoOpcao(estrutura, "liquidacao_opcoes", fechamento_objeto, (), tuple(execucoes), detalhe)
 
@@ -170,6 +170,7 @@ def _entregar_objeto(
     fechamento_objeto: Decimal,
     *,
     motivo: MotivoSaida,
+    custos: TabelaCustos,
 ) -> list[Execucao]:
     """Exercício físico da única perna, numa operação só: tira a estrutura da Conta (liberando a reserva e as ações
     cobertas), encerra a perna a zero com resultado zero e compra ou vende o objeto ao strike com o custo de
@@ -178,7 +179,7 @@ def _entregar_objeto(
     q, strike, objeto = estrutura.quantidade, _strike(perna), estrutura.objeto
     entregue = EntregaExercicio(estrutura.id_tese, fechamento_objeto)
     conta.reduzir_estrutura(estrutura.id_tese, q, ZERO)
-    zerada = _encerrar_perna(estrutura, perna, ZERO, t, motivo=motivo, tipo_custo=None, resultado=ZERO)
+    zerada = _encerrar_perna(estrutura, perna, ZERO, t, motivo=motivo, cobranca=None, resultado=ZERO)
     premio = q * perna.premio_medio * perna.sinal  # pago (+, titular) ou recebido (−, lançador)
     compra = (perna.serie.tipo == "call") == perna.comprada  # titular de call e lançador de put compram
     if compra:
@@ -195,13 +196,15 @@ def _entregar_objeto(
             conviccao=estrutura.conviccao if atual is None else atual.conviccao,
             gatilhos=Gatilhos() if atual is None else atual.gatilhos,
             abertura=None,
-            tipo_custo=TIPO_CUSTO_EXERCICIO,
+            cobranca=custos.cobranca(TIPO_CUSTO_EXERCICIO),
             ajuste_custo=premio,  # valor_com_premio("compra", ...): o prêmio pago soma, o recebido abate
         )
         # A posição continua da Tese que já a tinha; a execução é da estrutura exercida (como na venda abaixo).
         return [zerada, replace(entrega, id_tese=estrutura.id_tese, entrega_exercicio=entregue)]
     posicao = conta.posicoes[objeto]
-    venda = vender_posicao(posicao, q, strike, t, conta, motivo=motivo, abertura=None, tipo_custo=TIPO_CUSTO_EXERCICIO)
+    venda = vender_posicao(
+        posicao, q, strike, t, conta, motivo=motivo, abertura=None, cobranca=custos.cobranca(TIPO_CUSTO_EXERCICIO)
+    )
     if venda.resultado is None:
         raise RuntimeError(f"entrega de {q} {objeto} no exercício da Tese {estrutura.id_tese} sem resultado da venda")
     # valor_com_premio("venda", ...): o prêmio recebido (lançador de call) soma ao preço, o pago (titular de put) sai.
@@ -216,8 +219,10 @@ def _com_series_atuais(estrutura: Estrutura, visao: VisaoPregao) -> Estrutura:
     return replace(estrutura, pernas=tuple(replace(p, serie=visao.opcao(p.chave) or p.serie) for p in estrutura.pernas))
 
 
-def vencer(estrutura: Estrutura, visao: VisaoPregao, conta: Conta) -> FatoOpcao:
-    """Vencimento da `estrutura` (ver o módulo), no pregão `visao.t` (o do vencimento, ou o primeiro depois dele)."""
+def vencer(estrutura: Estrutura, visao: VisaoPregao, conta: Conta, cfg: CfgBacktest) -> FatoOpcao:
+    """Vencimento da `estrutura` (ver o módulo), no pregão `visao.t` (o do vencimento, ou o primeiro depois dele), com
+    os custos da configuração da Rodada (`cfg.custos()`, como `exercer_antecipado` e as execuções)."""
+    custos = cfg.custos()
     t, vencimento = visao.t, estrutura.vencimento
     if vencimento > t:
         raise ValueError(f"estrutura {estrutura.id_tese} vence em {vencimento}, não em {t}")
@@ -225,7 +230,9 @@ def vencer(estrutura: Estrutura, visao: VisaoPregao, conta: Conta) -> FatoOpcao:
     estrutura = _com_series_atuais(estrutura, visao)
     decisoes = _decisoes(estrutura, fechamento)
     if estrutura.instrumento in ("trava_alta", "trava_baixa"):
-        execucoes = _liquidar_pernas(estrutura, decisoes, t, conta, tipo_custo=TIPO_CUSTO_OPCAO, motivo_itm="exercicio")
+        execucoes = _liquidar_pernas(
+            estrutura, decisoes, t, conta, cobranca=custos.cobranca(TIPO_CUSTO_OPCAO), motivo_itm="exercicio"
+        )
         desfechos: tuple[tuple[Perna, DecisaoExercicio, DesfechoPerna], ...] = tuple(
             (perna, decisao, "liquidada" if decisao.exerce else "po")
             for perna, decisao in zip(estrutura.pernas, decisoes, strict=True)
@@ -233,20 +240,27 @@ def vencer(estrutura: Estrutura, visao: VisaoPregao, conta: Conta) -> FatoOpcao:
         return FatoOpcao(estrutura, "vencimento", fechamento, desfechos, tuple(execucoes))
     (perna,), (decisao,) = estrutura.pernas, decisoes
     if not decisao.exerce:
-        execucoes = _liquidar_pernas(estrutura, decisoes, t, conta, tipo_custo=None, motivo_itm="exercicio")
+        execucoes = _liquidar_pernas(estrutura, decisoes, t, conta, cobranca=None, motivo_itm="exercicio")
         return FatoOpcao(estrutura, "vencimento", fechamento, ((perna, decisao, "po"),), tuple(execucoes))
-    falta = _falta_para_o_exercicio(estrutura, _strike(perna), t, conta)
+    falta = _falta_para_o_exercicio(estrutura, _strike(perna), t, conta, custos)
     if falta is not None:
-        execucoes = _liquidar_pernas(estrutura, decisoes, t, conta, tipo_custo=TIPO_CUSTO_OPCAO, motivo_itm="exercicio")
+        execucoes = _liquidar_pernas(
+            estrutura, decisoes, t, conta, cobranca=custos.cobranca(TIPO_CUSTO_OPCAO), motivo_itm="exercicio"
+        )
         return FatoOpcao(estrutura, "vencimento", fechamento, ((perna, decisao, "liquidada"),), tuple(execucoes), falta)
-    execucoes = _entregar_objeto(estrutura, perna, t, conta, classe_objeto, fechamento, motivo="exercicio")
+    execucoes = _entregar_objeto(
+        estrutura, perna, t, conta, classe_objeto, fechamento, motivo="exercicio", custos=custos
+    )
     return FatoOpcao(estrutura, "vencimento", fechamento, ((perna, decisao, "exercicio"),), tuple(execucoes))
 
 
-def _falta_para_o_exercicio(estrutura: Estrutura, strike: Decimal, t: date, conta: Conta) -> str | None:
+def _falta_para_o_exercicio(
+    estrutura: Estrutura, strike: Decimal, t: date, conta: Conta, custos: TabelaCustos
+) -> str | None:
     """O que a Conta não tem para o exercício físico da perna única (None se tem tudo; ver o módulo)."""
     q = estrutura.quantidade
-    total = financeiro(q, strike) + custo(t, TIPO_CUSTO_EXERCICIO, financeiro(q, strike))
+    bruto = financeiro(q, strike)
+    total = bruto + custos.cobranca(TIPO_CUSTO_EXERCICIO).custo(t, bruto)
     match estrutura.instrumento:
         case "call" if conta.caixa_livre < total:
             return f"caixa livre {conta.caixa_livre} não paga o exercício ({total})"
@@ -282,7 +296,9 @@ def exercer_antecipado(
         return None
     intrinseco = valor_intrinseco("call", strike, fechamento)
     decisao = DecisaoExercicio(exerce=True, intrinseco=intrinseco, automatico=False)
-    execucoes = _entregar_objeto(estrutura, perna, t, conta, classe_objeto, fechamento, motivo="exercicio_antecipado")
+    execucoes = _entregar_objeto(
+        estrutura, perna, t, conta, classe_objeto, fechamento, motivo="exercicio_antecipado", custos=cfg.custos()
+    )
     detalhe = f"provento {provento_por_acao} por ação > extrínseco {max(preco - intrinseco, ZERO)} (call a {preco})"
     return FatoOpcao(
         estrutura, "exercicio_antecipado", fechamento, ((perna, decisao, "exercicio"),), tuple(execucoes), detalhe

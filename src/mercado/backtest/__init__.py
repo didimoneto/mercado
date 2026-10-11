@@ -20,5 +20,10 @@
   `Metricas` (`metricas.json`);
 - `persistencia`: os artefatos da Rodada em `runs/backtest/<rodada>/`, reprodutíveis byte a byte;
 - `relatorio`: a visão do revisor por Split (`relatorio.revisor`, ADR 0002);
-- `rodada`: a Rodada de um Split a partir da base (`executar_rodada`) e com os artefatos gravados (`rodar_e_gravar`).
+- `rodada`: a Rodada de um Split a partir da base (`executar_rodada`) e com os artefatos gravados (`rodar_e_gravar`,
+  `rodar_estrategia_e_gravar`);
+- `estrategias`: as Estratégias de referência (buy & hold, 100% CDI, momentum, venda coberta, aleatória), que decidem
+  Ordens pregão a pregão pelo `PainelPIT` (`config/estrategias.yaml`);
+- `sanidade`: as tolerâncias do PRD sobre as estratégias, o registro do resultado e a marca `suspeita` das Rodadas;
+- `referencia`: as Rodadas das estratégias e a orquestração da sanidade (com a sensibilidade a custos +50%).
 """

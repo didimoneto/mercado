@@ -22,7 +22,10 @@ Vault não pôde ser lido.
 Grupo `backtest` (techspec `backtest`): `rodar` sai com 0 quando a Rodada é simulada e gravada em
 `runs/backtest/<rodada>/` (Ordens recusadas ou não executadas só aparecem no resumo e nos artefatos), 2 quando é
 recusada (base não apta, Teste sem `--incluir-teste`, Split ou configuração inválidos) e 1 em erro (Ordens
-ilegíveis, base sem pregões no Split).
+ilegíveis, base sem pregões no Split). `referencia` (Rodadas de uma Estratégia de referência) segue os mesmos
+códigos (estratégia desconhecida também é 2). `sanidade` sai com 0 quando todas as tolerâncias passam, 1 quando
+alguma reprova (ou em erro) e 2 quando é recusada (base não apta, configuração inválida); as duas aceitam
+`--permitir-nao-apta` (só exploração: as Rodadas saem `suspeita`).
 """
 
 from __future__ import annotations
@@ -40,9 +43,12 @@ import typer
 
 from mercado import orquestrador
 from mercado.backtest.config import ARQUIVO_CFG_BACKTEST, carregar_cfg_backtest
+from mercado.backtest.estrategias import NOMES_ESTRATEGIAS, SEMENTE_PADRAO, EstrategiaDesconhecida, nome_estrategia
+from mercado.backtest.estrategias.config import ARQUIVO_ESTRATEGIAS, carregar_cfg_estrategias
 from mercado.backtest.ordens import ler_ordens
 from mercado.backtest.painel import SemPregoes
 from mercado.backtest.persistencia import RUNS_BACKTEST
+from mercado.backtest.referencia import SementesInvalidas, rodar_referencia, rodar_sanidade
 from mercado.backtest.resultado import ResultadoRodada
 from mercado.backtest.rodada import PedidoRodada, RodadaGravada, rodar_e_gravar
 from mercado.backtest.splits import NOMES_SPLIT, SplitDesconhecido, SplitTravado
@@ -613,3 +619,112 @@ def _resumo_rodada(resultado: ResultadoRodada, split: str, invalidas: int) -> No
         f"Ordens: {len(resultado.execucoes)} execuções, {len(resultado.recusadas) + invalidas} recusadas, "
         f"{len(resultado.nao_executadas)} não executadas; {resultado.acessos_painel} leituras do painel"
     )
+
+
+@backtest.command("referencia")
+def backtest_referencia(
+    estrategia: Annotated[str, typer.Argument(help=f"Estratégia de referência: {', '.join(NOMES_ESTRATEGIAS)}.")],
+    split: Annotated[str, typer.Option(help=f"Split da Rodada: {', '.join(NOMES_SPLIT)}.")],
+    sementes: Annotated[
+        int | None, typer.Option(help="Só na aleatória: Rodadas, uma por semente (padrão: as da sanidade, 20).")
+    ] = None,
+    semente_inicial: Annotated[int, typer.Option(help="Só na aleatória: a primeira semente.")] = SEMENTE_PADRAO,
+    incluir_teste: Annotated[
+        bool, typer.Option(help="Pede explicitamente o Split Teste (travado sem esta opção, ADR 0002).")
+    ] = False,
+    estrategias: Annotated[Path, typer.Option(help="Parâmetros das estratégias.")] = ARQUIVO_ESTRATEGIAS,
+    runs: Annotated[Path, typer.Option(help="Onde gravar os artefatos (um diretório por Rodada).")] = RUNS_BACKTEST,
+    permitir_nao_apta: Annotated[
+        bool, typer.Option(help="Roda numa base não apta, só para exploração (as Rodadas saem suspeitas).")
+    ] = False,
+) -> None:
+    """Gera as Ordens de uma Estratégia de referência pregão a pregão, roda e grava a Rodada (uma por semente na
+    aleatória) e mostra o resumo de cada uma.
+
+    Saída 0 = Rodadas gravadas, 2 = recusada (base não apta, Teste sem --incluir-teste, Split, estratégia,
+    sementes ou configuração inválidos), 1 = erro (base sem pregões no Split; qualquer outro erro sai com 1 e o
+    traceback).
+    """
+    try:
+        cfg = carregar_cfg_estrategias(estrategias)
+    except (OSError, ValueError) as erro:
+        typer.echo(f"erro: {erro}", err=True)
+        raise typer.Exit(code=SAIDA_NAO_APTA) from erro
+    try:
+        rodadas = rodar_referencia(
+            nome_estrategia(estrategia),
+            split,
+            cfg_estrategias=cfg,
+            sementes=sementes,
+            semente_inicial=semente_inicial,
+            incluir_teste=incluir_teste,
+            runs=runs,
+            permitir_nao_apta=permitir_nao_apta,
+        )
+    except (BaseNaoApta, SplitTravado, SplitDesconhecido, EstrategiaDesconhecida, SementesInvalidas) as erro:
+        typer.echo(f"Rodada recusada: {erro}", err=True)
+        raise typer.Exit(code=SAIDA_NAO_APTA) from erro
+    except SemPregoes as erro:
+        typer.echo(f"erro: {erro}", err=True)
+        raise typer.Exit(code=SAIDA_ERRO) from erro
+    typer.echo("Simulação para estudo: resultado passado simulado não garante resultado futuro nem é recomendação.")
+    for r in rodadas:
+        m = r.gravada.metricas
+        semente = "" if r.semente is None else f" (semente {r.semente})"
+        sharpe = "—" if m.metrica_alvo.valor is None else f"{m.metrica_alvo.valor:.2f}"
+        typer.echo(
+            f"{r.estrategia}{semente} {r.split} {m.inicio} a {m.fim}: retorno {m.carteira.retorno_total:.2%}, "
+            f"Sharpe sobre o CDI {sharpe}, drawdown {m.metrica_alvo.drawdown_maximo:.2%}, "
+            f"{m.ordens.recebidas} Ordens ({m.ordens.recusadas} recusadas, {m.ordens.nao_executadas} não executadas)"
+        )
+        if m.suspeita is not None:
+            typer.echo(f"  SUSPEITA: {m.suspeita}")
+        typer.echo(f"  artefatos: {r.gravada.diretorio} (tempo de execução {r.segundos:.1f} s)")
+
+
+@backtest.command("sanidade")
+def backtest_sanidade(
+    estrategias: Annotated[Path, typer.Option(help="Parâmetros das estratégias e tolerâncias.")] = ARQUIVO_ESTRATEGIAS,
+    runs: Annotated[Path, typer.Option(help="Onde gravar as Rodadas e o resultado.")] = RUNS_BACKTEST,
+    permitir_nao_apta: Annotated[
+        bool, typer.Option(help="Roda numa base não apta, só para exploração (as Rodadas saem suspeitas).")
+    ] = False,
+) -> None:
+    """Roda buy & hold, 100% CDI, venda coberta e a aleatória (com as sementes da configuração) em Treino e Validação,
+    mais a sensibilidade a custos +50%, e confere as tolerâncias do PRD. Grava o resultado em
+    `runs/backtest/sanidade/` e marca como `suspeita` as Rodadas da mesma base e código quando algo reprova.
+
+    Saída 0 = tudo dentro da tolerância, 1 = alguma checagem reprovada (ou erro), 2 = recusada (base não apta,
+    configuração inválida).
+    """
+    try:
+        cfg = carregar_cfg_estrategias(estrategias)
+    except (OSError, ValueError) as erro:
+        typer.echo(f"erro: {erro}", err=True)
+        raise typer.Exit(code=SAIDA_NAO_APTA) from erro
+    typer.echo("Simulação para estudo: resultado passado simulado não garante resultado futuro nem é recomendação.")
+    inicio = time_mod.perf_counter()
+    try:
+        resultado = rodar_sanidade(
+            cfg_estrategias=cfg, runs=runs, permitir_nao_apta=permitir_nao_apta, progresso=typer.echo
+        )
+    except BaseNaoApta as erro:
+        typer.echo(f"Sanidade recusada: {erro}", err=True)
+        raise typer.Exit(code=SAIDA_NAO_APTA) from erro
+    except SemPregoes as erro:
+        typer.echo(f"erro: {erro}", err=True)
+        raise typer.Exit(code=SAIDA_ERRO) from erro
+    for c in resultado.checagens:
+        estado = "não aplicável" if c.ok is None else ("ok" if c.ok else "FORA DA TOLERÂNCIA")
+        valor = "" if c.valor is None else f" valor {c.valor:.4f}"
+        limite = "" if c.limite is None else f" limite {c.limite:.4f}"
+        typer.echo(f"[{estado}] {c.nome} ({c.split}){valor}{limite}: {c.detalhe}")
+    if not resultado.base_apta:
+        typer.echo("AVISO: base não apta; resultado só para exploração.")
+    veredito = "aprovada" if resultado.aprovada else "REPROVADA"
+    typer.echo(
+        f"sanidade {veredito}: {resultado.chave} ({len(resultado.rodadas)} Rodadas, "
+        f"{time_mod.perf_counter() - inicio:.0f} s)"
+    )
+    if not resultado.aprovada:
+        raise typer.Exit(code=SAIDA_ERRO)

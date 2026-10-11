@@ -20,7 +20,8 @@ Vencimento e exercício por época (`regra_vencimento`, pela data do vencimento;
 - Desde mai/2021: 3ª sexta-feira; exercício automático se ≥ R$ 0,01 dentro do dinheiro pelo fechamento do
   objeto no vencimento ([V]).
 - Data real de cada série: o DATVEN do COTAHIST (fonte de verdade). `vencimento_padrao` reproduz a regra
-  para quem precisa do vencimento de um mês sem ter a série (ex.: escolher "o vencimento seguinte"):
+  para quem precisa do vencimento de um mês sem ter a série (ex.: escolher "o vencimento seguinte"; e
+  `eh_vencimento_mensal` separa as séries do vencimento mensal das semanais):
   3ª segunda sem pregão → pregão seguinte; 3ª sexta sem pregão → pregão anterior; carnaval na 3ª segunda
   foi decidido caso a caso pela B3 (`_VENCIMENTOS_EXCEPCIONAIS`). Conferido em 2026-10-11 contra o DATVEN do
   vencimento principal (o de mais séries) de cada mês de jan/2010 a dez/2027 na base: 216 meses, nenhuma
@@ -192,6 +193,12 @@ def vencimento_padrao(ano: int, mes: int, cal: Calendario) -> date:
     if _epoca(nominal) == "segunda":
         return cal.proximo_pregao(nominal)
     return cal.pregao_anterior(nominal)
+
+
+def eh_vencimento_mensal(vencimento: date, cal: Calendario) -> bool:
+    """Se `vencimento` é o vencimento mensal (padrão) do mês dele, com o ajuste de feriado e as exceções da B3
+    (`vencimento_padrao`); False para as séries semanais e qualquer outra data."""
+    return vencimento == vencimento_padrao(vencimento.year, vencimento.month, cal)
 
 
 def ultimo_pregao_negociacao(vencimento: date, cal: Calendario) -> date:

@@ -46,7 +46,10 @@ Todos os componentes são novos. Reusa do PRD #1: `BaseEm`, `regras/{calendario,
 | `backtest/motor_opcoes.py` | Os passos do motor para as estruturas de opções (`OrquestradorOpcoes`): encerramentos agendados, gatilhos, prazos, vencimentos, eventos do objeto, marcação, ajuste de gatilhos |
 | `backtest/metricas.py` | Métricas por Split no contrato `Metricas` (pydantic, `metricas.json`) |
 | `backtest/trades.py` | Trades da Rodada (vida de cada posição, a partir das execuções e das posições diárias) com a qualidade da Tese (MFE/MAE, alvo antes do stop, motivo de saída) |
-| `backtest/estrategias/` | `bh_bova11`, `cdi`, `momentum`, `venda_coberta`, `aleatoria` → Ordens JSONL |
+| `backtest/estrategias/` | `bh_bova11`, `cdi`, `momentum`, `venda_coberta`, `aleatoria` → Ordens JSONL: cada uma decide no fechamento de cada pregão com a `VisaoPregao` do painel dela e a Conta (`Motor.rodar(decisor=)`); as Ordens decididas são o `ordens.jsonl` da Rodada, que reproduz a Rodada byte a byte com `rodar` |
+| `backtest/estrategias/config.py` + `config/estrategias.yaml` | Parâmetros das estratégias (N, janela, stop, OTM, sorteio), a configuração do motor de cada uma e as tolerâncias da sanidade |
+| `backtest/sanidade.py` | Checagens das tolerâncias (funções puras), referências lidas direto da `BaseEm` (ETF ajustado, CDI, fechamento do objeto), registro do resultado em `runs/backtest/sanidade/<chave>.json` e a marca `suspeita` das Rodadas da mesma base e código |
+| `backtest/referencia.py` | Rodadas das estratégias (`referencia`, uma por semente na aleatória), sensibilidade a custos +50% (`execucao.multiplicador_custos`; o motor passa a tabela escalada, `CfgBacktest.custos()`, a todo cálculo de custo) e a orquestração da `sanidade` |
 | `backtest/persistencia.py` | Artefatos da Rodada, manifesto, estado persistente para o Paper trading |
 | `backtest/relatorio/` | `dashboard.py` (Plotly autocontido), `comparativo.py`, `revisor.py` (visão por Split) |
 | `cli.py` | Grupo `mercado backtest` |
@@ -130,9 +133,9 @@ class PainelPIT:
 | Comando | Comportamento |
 |---|---|
 | `mercado backtest rodar --ordens <jsonl> --split treino [--config X] [--incluir-teste]` | Roda uma Rodada; sem `--incluir-teste`, o Split Teste é recusado |
-| `mercado backtest referencia <estrategia> --split S [--sementes 20]` | Gera as Ordens da estratégia e roda |
+| `mercado backtest referencia <estrategia> --split S [--sementes 20] [--permitir-nao-apta]` | Gera as Ordens da estratégia pregão a pregão e roda (uma Rodada por semente na aleatória) |
 | `mercado backtest comparar <rodada> <rodada> …` | Dashboard comparativo |
-| `mercado backtest sanidade` | Roda benchmarks + aleatória em Treino e Validação e verifica as tolerâncias do PRD |
+| `mercado backtest sanidade [--permitir-nao-apta]` | Roda benchmarks, venda coberta e aleatória (20 sementes) em Treino e Validação, mais custos +50%, e verifica as tolerâncias do PRD; saída 0 aprovada, 1 reprovada, 2 recusada (base não apta) |
 | `mercado backtest avancar --conta <dir> --ordens <jsonl>` | Avança a Conta persistida um pregão (Paper trading) |
 
 Sem agentes neste PRD. O PRD 4 grava as Ordens do analista; o PRD 5 lê `revisor/`.
@@ -150,7 +153,7 @@ Sem agentes neste PRD. O PRD 4 grava as Ordens do analista; o PRD 5 lê `revisor
 - **Ordem de D nunca usa preço de D**: a execução ocorre no passo 3 do pregão seguinte, testado com fixture em que o preço de abertura de D+1 difere do fechamento de D.
 - **Splits**: cada Rodada cobre um Split com capital inicial de R$ 100 mil. O Teste exige `--incluir-teste` e registra isso no `config.json`. `relatorio/revisor.py` exporta trades só do Treino, `metricas.json` agregado da Validação e nada do Teste.
 - **Sobrevivência e eventos**: deslistados e eventos vêm da base. Posição em deslistado é liquidada no último pregão negociado.
-- **Reprodutibilidade**: sem relógio do sistema, sem aleatoriedade fora das sementes declaradas. O `config.json` guarda o hash das Ordens, o `carga_id` da base, as versões de config e regras e o commit do código. Teste: duas execuções produzem Parquets e métricas idênticos byte a byte.
+- **Reprodutibilidade**: sem relógio do sistema, sem aleatoriedade fora das sementes declaradas. O `config.json` guarda o hash das Ordens, o `carga_id` da base, as versões de config e regras e o commit do código. Teste: duas execuções produzem Parquets e métricas idênticos byte a byte. A reprodução byte a byte vale com o mesmo estado da sanidade: `metricas.json["suspeita"]` é o único campo que lê estado de fora das entradas da Rodada (o `runs/backtest/sanidade/<chave>.json` da mesma base e código, ver "Rodada suspeita"), e uma sanidade reprovada (ou aprovada depois) muda esse campo nas Rodadas da chave.
 - **Rodada suspeita**: se `sanidade` estiver fora da tolerância no mesmo `carga_id` e commit, a Rodada é marcada como `suspeita` em `metricas.json`.
 
 ## Abordagem de Testes

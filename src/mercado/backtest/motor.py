@@ -71,7 +71,7 @@ import bisect
 import copy
 import logging
 from collections import defaultdict
-from collections.abc import Callable, Iterable
+from collections.abc import Callable, Iterable, Sequence
 from dataclasses import dataclass, field
 from datetime import date, timedelta
 from decimal import Decimal
@@ -123,6 +123,8 @@ from mercado.regras.calendario import CalendarioIndisponivel
 log = logging.getLogger(__name__)
 
 _CEM = Decimal(100)
+Decisor = Callable[[date, Conta], Sequence[Ordem]]
+"""Quem decide Ordens no fechamento de cada pregão com a Conta de lá (`Motor.rodar(decisor=...)`)."""
 _PRIORIDADE_NO_RECEBIMENTO = {"fechar": 0, "ajustar": 1, "abrir": 2}
 
 
@@ -201,9 +203,20 @@ class Motor:
 
     # --- Rodada -------------------------------------------------------------------------------------------------
 
-    def rodar(self, ordens: Iterable[Ordem], inicio: date | None = None, fim: date | None = None) -> ResultadoRodada:
+    def rodar(
+        self,
+        ordens: Iterable[Ordem],
+        inicio: date | None = None,
+        fim: date | None = None,
+        *,
+        decisor: Decisor | None = None,
+    ) -> ResultadoRodada:
         """Simula de `inicio` a `fim` (padrão: o período do painel) com as Ordens dadas (de qualquer data). Uma vez por
-        Motor, num Motor sem pregões processados."""
+        Motor, num Motor sem pregões processados.
+
+        `decisor(t, conta)`, se vier, é chamado no fechamento de cada pregão `t` (depois dos passos 1–9, com a Conta
+        de `t`) e devolve as Ordens decididas em `t`, recebidas no passo 10 junto com as do arquivo (as Estratégias de
+        referência decidem assim, como o analista no Paper trading). Ele não pode mudar a Conta."""
         if self._fim_da_rodada is not None or self._estado.ultimo_fechamento is not None:
             raise ValueError("rodar só uma vez, num Motor sem pregões processados (crie um Motor por Rodada)")
         inicio = inicio or self.painel.inicio
@@ -222,8 +235,11 @@ class Motor:
                 self._receber(ordem)
                 self._recusar(ordem, f"data de decisão {ordem.data_decisao} fora dos pregões da Rodada", inicio)
         for t in pregoes:
-            self.processar_ate_fechamento(t)
-            self.receber_ordens(t, por_data.get(t, []))
+            conta = self.processar_ate_fechamento(t)
+            do_dia = por_data.get(t, [])
+            if decisor is not None:
+                do_dia = [*do_dia, *decisor(t, conta)]
+            self.receber_ordens(t, do_dia)
         for pendente in self._estado.fila:
             self._nao_executar(
                 NaoExecutada(fim, pendente.ordem, pendente.quantidade, "a Rodada terminou antes do pregão de execução")

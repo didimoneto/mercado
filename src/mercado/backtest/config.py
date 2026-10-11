@@ -21,6 +21,7 @@ from pydantic import Field, ValidationError, field_validator
 
 from mercado.backtest.ordens import CONVICCOES, Instrumento
 from mercado.config import RAIZ_PROJETO
+from mercado.regras.custos import TabelaCustos, custos_vigentes
 from mercado.regras.vigencia import DecimalTexto, ModeloRegra, Percentual
 
 ARQUIVO_CFG_BACKTEST = RAIZ_PROJETO / "config" / "backtest.yaml"
@@ -91,6 +92,10 @@ class CfgExecucao(ModeloRegra):
     """Fração máxima da quantidade negociada no pregão que a Ordem pode tomar; o excedente não executa."""
     slippage_acoes: tuple[FaixaSlippage, ...] = Field(min_length=1)
     """Faixas em ordem decrescente de `volume_minimo`; a última começa em 0 (cobre qualquer volume)."""
+    multiplicador_custos: DecimalTexto = Field(default=Decimal(1), gt=0)
+    """Fator sobre as taxas de `config/regras/custos.yaml` (1 = as taxas vigentes). Só a análise de sensibilidade da
+    sanidade usa outro valor (custos +50% = 1.5); como faz parte da configuração, entra no `config.json` e no nome
+    da Rodada. O motor calcula todo custo com `CfgBacktest.custos()` (`regras.custos.TabelaCustos`)."""
 
     @field_validator("slippage_acoes")
     @classmethod
@@ -151,6 +156,10 @@ class CfgBacktest(ModeloRegra):
     execucao: CfgExecucao
     eventos: CfgEventos
     opcoes: CfgOpcoes
+
+    def custos(self) -> TabelaCustos:
+        """A tabela de custos da Rodada: as taxas vigentes × `execucao.multiplicador_custos`."""
+        return custos_vigentes().escalada(self.execucao.multiplicador_custos)
 
 
 def carregar_cfg_backtest(arquivo: Path | None = None) -> CfgBacktest:

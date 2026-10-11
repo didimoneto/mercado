@@ -57,7 +57,7 @@ from mercado.backtest.gatilhos import Disparo
 from mercado.backtest.ordens import Gatilhos, Ordem
 from mercado.backtest.painel import Barra, VisaoPregao
 from mercado.backtest.risco import Abertura, Fechamento, arredondar_ao_lote
-from mercado.regras.custos import CENTAVO, TipoCusto, custo
+from mercado.regras.custos import CENTAVO, Cobranca, TabelaCustos, TipoCusto
 from mercado.regras.tributacao import ClasseIR, classe_ir
 
 Lado = Literal["compra", "venda"]
@@ -183,14 +183,15 @@ def limite_participacao(quantidade_negociada: int, cfg: CfgBacktest) -> int:
 def maximo_pelo_caixa(caixa: Decimal, preco: Decimal, t: date, cfg: CfgBacktest) -> int:
     """Maior quantidade (no lote) cuja compra a `preco`, com o custo de leilão de `t`, cabe no `caixa`."""
     quantidade = arredondar_ao_lote(caixa / preco, cfg.lote)
-    while quantidade > 0 and _total_compra(quantidade, preco, t) > caixa:
+    custos = cfg.custos()
+    while quantidade > 0 and _total_compra(quantidade, preco, t, custos) > caixa:
         quantidade = arredondar_ao_lote(quantidade - 1, cfg.lote)
     return quantidade
 
 
-def _total_compra(quantidade: int, preco: Decimal, t: date) -> Decimal:
+def _total_compra(quantidade: int, preco: Decimal, t: date, custos: TabelaCustos) -> Decimal:
     bruto = financeiro(quantidade, preco)
-    return bruto + custo(t, TIPO_CUSTO_ABERTURA, bruto)
+    return bruto + custos.cobranca(TIPO_CUSTO_ABERTURA).custo(t, bruto)
 
 
 def executar(aceita: Abertura | Fechamento, visao: VisaoPregao, conta: Conta, cfg: CfgBacktest) -> ResultadoExecucao:
@@ -237,7 +238,7 @@ def _comprar_no_leilao(aceita: Abertura, visao: VisaoPregao, conta: Conta, cfg: 
         gatilhos=ordem.gatilhos,
         abertura=barra.abertura,
         bps=bps,
-        tipo_custo=TIPO_CUSTO_ABERTURA,
+        cobranca=cfg.custos().cobranca(TIPO_CUSTO_ABERTURA),
         pedida=pedida,
         ordem=ordem,
         parcial=parcial,
@@ -257,7 +258,7 @@ def comprar_posicao(
     conviccao: int,
     gatilhos: Gatilhos,
     abertura: Decimal | None,
-    tipo_custo: TipoCusto,
+    cobranca: Cobranca,
     bps: Decimal = ZERO,
     pedida: int | None = None,
     ordem: Ordem | None = None,
@@ -265,11 +266,12 @@ def comprar_posicao(
     ajuste_custo: Decimal = ZERO,
 ) -> Execucao:
     """A única fábrica de `Execucao` de compra de ação: compra `quantidade` de `ativo` a `preco` no pregão `t` com os
-    emolumentos de `tipo_custo` (`Conta.comprar`, com a Tese, a abertura, a convicção e os gatilhos que a posição
-    passa a ter e o `ajuste_custo` que entra só no custo médio, como o prêmio da opção exercida). Também a entrega do
-    objeto no exercício (`backtest.exercicio`, `abertura=None`). `pedida` é a quantidade pedida (padrão: a comprada)."""
+    emolumentos da `cobranca` (`Conta.comprar`, com a Tese, a abertura, a convicção e os
+    gatilhos que a posição passa a ter e o `ajuste_custo` que entra só no custo médio, como o prêmio da opção
+    exercida). Também a entrega do objeto no exercício (`backtest.exercicio`, `abertura=None`). `pedida` é a
+    quantidade pedida (padrão: a comprada)."""
     bruto = financeiro(quantidade, preco)
-    taxa = custo(t, tipo_custo, bruto)
+    taxa = cobranca.custo(t, bruto)
     validada = classe_ir(classe)  # antes de mexer na Conta: classe desconhecida falha sem compra pela metade
     conta.comprar(
         ativo,
@@ -295,7 +297,7 @@ def comprar_posicao(
         slippage_bps=bps,
         financeiro=bruto,
         custo=taxa,
-        tipo_custo=tipo_custo,
+        tipo_custo=cobranca.tipo,
         classe=validada,
         ordem=ordem,
         motivo_parcial=parcial,
@@ -343,16 +345,16 @@ def vender_posicao(
     motivo: MotivoSaida,
     abertura: Decimal | None,
     bps: Decimal = ZERO,
-    tipo_custo: TipoCusto | None,
+    cobranca: Cobranca | None,
     ordem: Ordem | None = None,
     day_trade: bool = False,
     parcial: str | None = None,
 ) -> Execucao:
     """A única fábrica de `Execucao` de venda de ação: vende `quantidade` da `posicao` a `preco` no pregão `t`, com os
-    emolumentos de `tipo_custo` (None: sem custo, como na deslistagem). Também a entrega do objeto no exercício
-    (`backtest.exercicio`)."""
+    emolumentos da `cobranca` (None: sem custo, como na deslistagem). Também a entrega
+    do objeto no exercício (`backtest.exercicio`)."""
     bruto = financeiro(quantidade, preco)
-    taxa = ZERO if tipo_custo is None else custo(t, tipo_custo, bruto)
+    taxa = ZERO if cobranca is None else cobranca.custo(t, bruto)
     classe = classe_ir(posicao.classe)  # antes de mexer na Conta (Posicao.classe ainda é `str`)
     venda = conta.vender(posicao.ativo, quantidade, preco, taxa)
     return Execucao(
@@ -367,7 +369,7 @@ def vender_posicao(
         slippage_bps=bps,
         financeiro=venda.financeiro,
         custo=taxa,
-        tipo_custo=tipo_custo,
+        tipo_custo=None if cobranca is None else cobranca.tipo,
         classe=classe,
         ordem=ordem,
         resultado=venda.resultado,
@@ -408,7 +410,7 @@ def _vender_no_leilao(
         motivo=motivo,
         abertura=barra.abertura,
         bps=bps,
-        tipo_custo=TIPO_CUSTO_ABERTURA,
+        cobranca=cfg.custos().cobranca(TIPO_CUSTO_ABERTURA),
         ordem=ordem,
         parcial=parcial,
     )
@@ -454,7 +456,7 @@ def executar_gatilho(
         motivo=disparo.motivo,
         abertura=barra.abertura,
         bps=bps,
-        tipo_custo=tipo,
+        cobranca=cfg.custos().cobranca(tipo),
         day_trade=day_trade,
         parcial=parcial,
     )
@@ -485,5 +487,5 @@ def liquidar_deslistado(posicao: Posicao, preco: Decimal, t: date, conta: Conta)
         conta,
         motivo="deslistagem",
         abertura=None,
-        tipo_custo=None,
+        cobranca=None,
     )

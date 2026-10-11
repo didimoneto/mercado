@@ -5,7 +5,7 @@ from typing import get_args
 
 import pytest
 
-from mercado.regras.custos import TipoCusto, VigenciaCustos, carregar_custos, custo
+from mercado.regras.custos import TabelaCustos, TipoCusto, VigenciaCustos, carregar_custos, custo
 from mercado.regras.vigencia import TabelaVigencias
 
 YAML_BASE = """\
@@ -43,8 +43,8 @@ def tabela_teste(tmp_path: Path) -> TabelaVigencias[VigenciaCustos]:
 
 
 def test_fronteira_de_vigencia_usa_tabelas_diferentes(tabela_teste: TabelaVigencias[VigenciaCustos]) -> None:
-    assert custo(date(2013, 3, 31), "vista", Decimal("10000"), tabela=tabela_teste) == Decimal("3.45")
-    assert custo(date(2013, 4, 1), "vista", Decimal("10000"), tabela=tabela_teste) == Decimal("3.25")
+    assert custo(date(2013, 3, 31), "vista", Decimal("10000"), tabela=TabelaCustos(tabela_teste)) == Decimal("3.45")
+    assert custo(date(2013, 4, 1), "vista", Decimal("10000"), tabela=TabelaCustos(tabela_teste)) == Decimal("3.25")
 
 
 CUSTO_POR_TIPO: list[tuple[TipoCusto, Decimal]] = [
@@ -59,7 +59,7 @@ CUSTO_POR_TIPO: list[tuple[TipoCusto, Decimal]] = [
 
 @pytest.mark.parametrize(("tipo", "esperado"), CUSTO_POR_TIPO)
 def test_cada_tipo(tabela_teste: TabelaVigencias[VigenciaCustos], tipo: TipoCusto, esperado: Decimal) -> None:
-    assert custo(date(2020, 6, 1), tipo, Decimal("10000"), tabela=tabela_teste) == esperado
+    assert custo(date(2020, 6, 1), tipo, Decimal("10000"), tabela=TabelaCustos(tabela_teste)) == esperado
 
 
 def test_cada_tipo_cobre_todos_os_tipos_de_custo() -> None:
@@ -68,27 +68,27 @@ def test_cada_tipo_cobre_todos_os_tipos_de_custo() -> None:
 
 def test_arredonda_ao_centavo_meio_para_cima(tabela_teste: TabelaVigencias[VigenciaCustos]) -> None:
     # 1.000 × 0,0325% = 0,325 → 0,33; 100 × 0,0325% = 0,0325 → 0,03
-    assert custo(date(2020, 6, 1), "vista", Decimal("1000"), tabela=tabela_teste) == Decimal("0.33")
-    assert custo(date(2020, 6, 1), "vista", Decimal("100"), tabela=tabela_teste) == Decimal("0.03")
-    assert custo(date(2020, 6, 1), "vista", 0, tabela=tabela_teste) == Decimal("0.00")
+    assert custo(date(2020, 6, 1), "vista", Decimal("1000"), tabela=TabelaCustos(tabela_teste)) == Decimal("0.33")
+    assert custo(date(2020, 6, 1), "vista", Decimal("100"), tabela=TabelaCustos(tabela_teste)) == Decimal("0.03")
+    assert custo(date(2020, 6, 1), "vista", 0, tabela=TabelaCustos(tabela_teste)) == Decimal("0.00")
 
 
 def test_aceita_inteiro_e_recusa_float_e_negativo(tabela_teste: TabelaVigencias[VigenciaCustos]) -> None:
-    assert custo(date(2020, 6, 1), "vista", 10000, tabela=tabela_teste) == Decimal("3.25")
+    assert custo(date(2020, 6, 1), "vista", 10000, tabela=TabelaCustos(tabela_teste)) == Decimal("3.25")
     with pytest.raises(TypeError):
-        custo(date(2020, 6, 1), "vista", 10000.0, tabela=tabela_teste)  # type: ignore[arg-type]
+        custo(date(2020, 6, 1), "vista", 10000.0, tabela=TabelaCustos(tabela_teste))  # type: ignore[arg-type]
     with pytest.raises(ValueError, match="negativo"):
-        custo(date(2020, 6, 1), "vista", Decimal("-1"), tabela=tabela_teste)
+        custo(date(2020, 6, 1), "vista", Decimal("-1"), tabela=TabelaCustos(tabela_teste))
 
 
 def test_tipo_desconhecido(tabela_teste: TabelaVigencias[VigenciaCustos]) -> None:
     with pytest.raises(KeyError, match="corretagem"):
-        custo(date(2020, 6, 1), "corretagem", Decimal("1"), tabela=tabela_teste)  # type: ignore[arg-type]
+        custo(date(2020, 6, 1), "corretagem", Decimal("1"), tabela=TabelaCustos(tabela_teste))  # type: ignore[arg-type]
 
 
 def test_data_antes_da_cobertura(tabela_teste: TabelaVigencias[VigenciaCustos]) -> None:
     with pytest.raises(LookupError, match="2009-12-31"):
-        custo(date(2009, 12, 31), "vista", Decimal("1"), tabela=tabela_teste)
+        custo(date(2009, 12, 31), "vista", Decimal("1"), tabela=TabelaCustos(tabela_teste))
 
 
 def test_taxa_expoe_confianca_e_fonte(tabela_teste: TabelaVigencias[VigenciaCustos]) -> None:

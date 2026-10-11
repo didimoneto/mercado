@@ -22,6 +22,6 @@
 - [x] 4.0 IR mensal completo
 - [x] 5.0 Opções: compra, marcação por modelo, exercício, estruturas e exercício antecipado
 - [x] 6.0 Métricas por Split, persistência e visão do revisor
-- [ ] 7.0 Estratégias de referência e sanidade do motor
+- [x] 7.0 Estratégias de referência e sanidade do motor
 - [ ] 8.0 Dashboard HTML por Rodada e comparativo
 - [ ] 9.0 Avanço pregão a pregão para o Paper trading

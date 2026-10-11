@@ -407,6 +407,20 @@ def _trocar(temporario: Path, destino: Path) -> None:
     shutil.rmtree(antigo, ignore_errors=True)
 
 
+def diretorios_de_rodadas(runs: Path, *, ignorar: Iterable[str] = ()) -> list[Path]:
+    """Os diretórios de Rodada gravados em `runs` (os que têm `config.json`), em ordem de nome. Ficam de fora os nomes
+    iniciados por "." (sobras `.gravando-*` e `.antigo-*` de `gravar_rodada`, que podem estar pela metade) e os de
+    `ignorar` (subdiretórios que não são Rodada, como o da sanidade)."""
+    fora = set(ignorar)
+    if not runs.is_dir():
+        return []
+    return sorted(
+        d
+        for d in runs.iterdir()
+        if d.is_dir() and not d.name.startswith(".") and d.name not in fora and (d / "config.json").is_file()
+    )
+
+
 def hashes_dos_artefatos(diretorio: Path) -> dict[str, str]:
     """sha256 de cada arquivo da Rodada (caminho relativo → hash), para conferir a reprodutibilidade."""
     return {str(a.relative_to(diretorio)): _sha256(a.read_bytes()) for a in sorted(diretorio.rglob("*")) if a.is_file()}

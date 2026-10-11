@@ -11,6 +11,8 @@ Manter apenas contexto duravel e cross-task. Nao duplicar fatos obvios do reposi
   do motor, `ResultadoRodada.apuracoes_ir/pagamentos_ir`, Rodada `b.ordens_ir()` no brinquedo.
 - Tarefa 5.0 concluída (2026-10-11): `backtest/{estruturas,marcacao}.py`, opções no painel/conta/risco/execução/
   eventos/IR/motor, `config/backtest.yaml` seção `opcoes` (`padrao-3`), `b.ordens_opcoes()` no brinquedo.
+- Tarefa 7.0 concluída (2026-10-11): `backtest/estrategias/` (decidem pregão a pregão via `Motor.rodar(decisor=)` e
+  PainelPIT próprio), `backtest/{sanidade,referencia}.py`, `config/estrategias.yaml`, CLI `referencia`/`sanidade`.
 
 ## Decisoes Compartilhadas
 - Dinheiro das regras em `Decimal`; números dos YAML de regras como texto (float recusado). `custo(...)` arredonda ao centavo (ROUND_HALF_UP) por operação.
@@ -50,6 +52,13 @@ Manter apenas contexto duravel e cross-task. Nao duplicar fatos obvios do reposi
   negociar no 25); `ITUB4` fica de fora de propósito (os testes a usam como "fora do Universo"); `b.ordens_eventos()`
   + `esperado.py` têm a Rodada de eventos; `adulterar` também estraga proventos liberados depois de t.
 
+## Sanidade na base real (Tarefa 7, exploratória: base NÃO apta, carga 20261011T012826Z, código 068a71f+diff)
+- Treino: bh 94,14% (8,83% a.a. x ETF ajustado 8,90%: erro 0,064 p.p.); CDI 105,27% (erro 0); aleatória 20 sementes
+  média 89,5% x benchmark−custos 100,8% (σ 25,2%; t do excesso −1,70); venda coberta não aplicável; Rodada ≤ 11,7 s.
+- Validação: bh −5,95% (erro 0,462 p.p./ano, perto do limite 0,5); CDI 20,35% (erro 0); aleatória 13,0% x 15,5%
+  (σ 7,2%; t −2,02); venda coberta −15,31%, 31 vencimentos coerentes (13 exercícios, 18 pós); Rodada ≤ 9,1 s.
+- Sensibilidade custos +50%: bh −0,035 p.p. (Treino), aleatória −1,4 p.p. (Treino). Aprovada; refazer com base apta.
+
 ## Riscos Abertos
 - Emolumentos antes de 2025-08-01 têm confiança "?" (inclui 2010–2011 repetindo 2012 e leilão = comum até 2013-12-01); pendência do usuário registrada.
 
@@ -61,3 +70,9 @@ Manter apenas contexto duravel e cross-task. Nao duplicar fatos obvios do reposi
   `trades.trades_da_rodada(resultado)` (usa `ResultadoRodada.posicoes`, as posições no fechamento de cada pregão);
   o exercício é transferido entre o trade da estrutura e o da ação ao fechamento do objeto (soma = caixa).
   Visão do revisor: `relatorio.revisor.VISIBILIDADE` (treino: métricas + trades; validação: métricas; teste: nada).
+- Tarefa 7 → 8/9: `runs/backtest/sanidade/` NÃO é Rodada (pular ao listar `runs/backtest/*`); `metricas.json["suspeita"]`
+  = texto (base não apta e/ou checagens reprovadas da sanidade com a mesma chave carga+commit+diff) ou null. Custos
+  (inclusive os +50% da sensibilidade, `cfg.execucao.multiplicador_custos`): toda fábrica de execução recebe a tabela
+  `cfg.custos()` explicitamente (`comprar_posicao`/`vender_posicao`/`execucao_de_perna` como
+  `regras.custos.Cobranca(tipo, tabela)`, `exercicio.vencer(..., cfg)`, que chama `cfg.custos()`) e `custo()` exige a tabela; o `avancar`
+  passa a mesma tabela, sem estado ambiente.

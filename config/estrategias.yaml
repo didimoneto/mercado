@@ -1,0 +1,49 @@
+# Estratégias de referência (PRD backtest F7, RF-26 a RF-30) e tolerâncias da sanidade do motor (PRD "Objetivos";
+# techspec "Testes de Sanidade"). Lido por `mercado.backtest.estrategias.config`.
+# Números como texto (float do YAML é recusado); `*_pct` em % (viram fração na carga). Troque `versao` ao editar.
+# `config` = a configuração do motor (Regras de risco) da estratégia, relativa a esta pasta: as de benchmark usam
+# `backtest_benchmark.yaml` (teto por ativo 100%, sem stop obrigatório; exceção ao RF-30 pendente do usuário); as
+# demais, as Regras de risco do analista (`backtest.yaml`).
+versao: "estrategias-1"
+
+bh_bova11:                    # RF-26: compra o ETF no primeiro pregão e segura
+  config: backtest_benchmark.yaml
+  ativo: BOVA11
+
+cdi:                          # RF-26: nenhuma Ordem; o caixa rende 100% do CDI
+  config: backtest_benchmark.yaml
+
+momentum:                     # RF-27: top-N do Universo pelo retorno da janela, rebalanceado no 1º pregão do mês
+  config: backtest.yaml
+  n: 10                       # ações na carteira
+  janela_pregoes: 252         # retorno de 12 meses (o PRD pede 6–12 meses: 126 a 252 pregões)
+  historico_dias: 400         # histórico do painel da estratégia (dias corridos antes do início do Split)
+  stop_pct: "10"              # stop abaixo do fechamento de D; com convicção 5 a posição fica em ~10% do patrimônio
+  conviccao: 5
+
+venda_coberta:                # RF-28: o objeto + venda de call fora do dinheiro do vencimento mensal seguinte
+  config: backtest_benchmark.yaml
+  objeto: BOVA11              # BOVA11 só é objeto de opções do Universo a partir de 2020-04 (antes, só segura o ETF)
+  otm_min_pct: "2"            # strike > fechamento do objeto × (1 + 2%): o menor strike acima disso
+  pregoes_minimos: 10         # o vencimento escolhido fica a pelo menos 10 pregões da decisão
+
+aleatoria:                    # RF-29: Ordens válidas sorteadas (semente fixa por Rodada)
+  config: backtest.yaml
+  abrir_pct: "20"             # chance de abrir uma posição em cada pregão
+  max_posicoes: 8
+  stop_min_pct: "5"           # stop a 5%–15% abaixo do fechamento de D
+  stop_max_pct: "15"
+  alvo_min_pct: "5"           # alvo a 5%–30% acima
+  alvo_max_pct: "30"
+  prazo_min_pregoes: 5        # prazo máximo da posição
+  prazo_max_pregoes: 60
+
+sanidade:
+  splits: [treino, validacao]
+  sementes: 20                # sementes da aleatória por Split (o PRD pede >= 20)
+  bh_erro_anual_pp: "0.5"     # |anualizado do buy & hold − anualizado do ETF ajustado| <= 0,5 p.p.
+  cdi_erro_pct: "0.01"        # |retorno do 100% CDI − CDI acumulado da base| <= 0,01% (absoluto, no período)
+  aleatoria_desvios: "2"      # média das sementes dentro de média(benchmark − custos) ± 2 desvios das sementes
+  desempenho_max_segundos: 300
+  custos_sensibilidade_pct: "50"   # custos +50% (multiplicador 1,5) no buy & hold, na venda coberta e na aleatória
+  sementes_sensibilidade: 5        # quantas sementes da aleatória entram na sensibilidade

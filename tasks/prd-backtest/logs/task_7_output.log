@@ -1,0 +1,24 @@
+# Log da Tarefa 7 - Estratégias de referência e sanidade do motor
+Data: 2026-10-11T14:04:07-03:00
+Status: completed
+
+## Resumo da Execucao
+- Estratégias bh_bova11, cdi, momentum, venda_coberta, aleatoria (`src/mercado/backtest/estrategias/`), decidindo no fechamento de cada pregão com PainelPIT próprio e a Conta (`Motor.rodar(decisor=)`); `ordens.jsonl` reproduz a Rodada byte a byte.
+- `mercado backtest referencia` e `mercado backtest sanidade` (+ `--permitir-nao-apta`); sanidade grava `runs/backtest/sanidade/<chave>.json` e marca `suspeita`.
+- Sensibilidade custos +50% (`execucao.multiplicador_custos` + `regras.custos.multiplicador_de_custos`).
+- Sanidade na base real (exploratória, base não apta): aprovada; números em memory/MEMORY.md e 7_task_verification.md.
+
+## Arquivos Modificados
+- Novos: src/mercado/backtest/estrategias/*, src/mercado/backtest/{sanidade,referencia}.py, config/estrategias.yaml, tests/unit/backtest/{test_estrategias,test_sanidade,test_painel_estrategias,test_custos_sensibilidade,test_cfg_estrategias}.py, tests/integracao/backtest/test_backtest_referencia.py, tests/sanidade/backtest/test_sanidade_base_real.py
+- Alterados: src/mercado/backtest/{motor,painel,rodada,config,__init__}.py, src/mercado/regras/custos.py, src/mercado/cli.py, tasks/prd-backtest/techspec.md, tasks/PENDENCIAS.md
+
+## Testes Executados
+- uv run pytest -q: 2430 passed, 5 failed (Vault real, pré-existentes), 36 deselected
+- -m lento tests/sanidade: 1 skipped (base não apta)
+- ruff e mypy limpos
+- Real: `mercado backtest sanidade --permitir-nao-apta` (log data/logs/backtest_task7_sanidade.out), 60 Rodadas em 514 s, aprovada
+
+## Erros Encontrados
+- Momentum aplicava o fator da subscrição como razão → só desdobramento/grupamento/bonificação.
+- Venda coberta propunha calls com BOVA11 fora de objeto de opções (90 recusas) → checa o Universo de t.
+- Review (Etapa 7) não executada aqui: outra etapa faz.

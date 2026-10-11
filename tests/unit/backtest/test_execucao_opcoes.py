@@ -15,7 +15,7 @@ from mercado.backtest.execucao import NaoExecutada
 from mercado.backtest.execucao_opcoes import abrir_estrutura, fechar_estrutura, k_slippage_opcao, preco_opcao
 from mercado.backtest.ordens import Gatilhos
 from mercado.backtest.risco import AberturaEstrutura
-from mercado.regras.custos import custo
+from mercado.regras.custos import custo, custos_vigentes
 
 D = Decimal
 P = b.PREGOES
@@ -70,7 +70,11 @@ def test_compra_de_call_na_abertura_com_slippage_e_taxa_de_opcoes():
     (x,) = execucoes
     abertura = b.SERIE["PETRC21"].premio(6)  # 0,86; volume da série < R$ 100 mil: k = 10%
     assert (x.lado, x.ativo, x.quantidade, x.abertura, x.preco) == ("compra", "PETRC21", 800, abertura, D("0.95"))
-    assert (x.classe, x.tipo_custo, x.custo) == ("opcao", "opcao", custo(P[6], "opcao", D("760.00")))
+    assert (x.classe, x.tipo_custo, x.custo) == (
+        "opcao",
+        "opcao",
+        custo(P[6], "opcao", D("760.00"), tabela=custos_vigentes()),
+    )
     assert x.resultado is None
     estrutura = conta.estruturas["t-call"]
     assert estrutura.quantidade == 800 and estrutura.pernas[0].premio_medio == (D("760.00") + x.custo) / 800

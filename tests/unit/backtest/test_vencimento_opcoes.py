@@ -19,6 +19,8 @@ from mercado.backtest.ordens import Gatilhos
 from mercado.backtest.painel import Barra, SerieOpcao
 from mercado.regras.custos import custo
 
+CFG = cfg_backtest_padrao()
+CUSTOS = CFG.custos()
 D = Decimal
 P = b.PREGOES
 V = b.PREGAO_VENCIMENTO  # 53: PETR4 fecha a 22,65
@@ -71,7 +73,7 @@ def _conta(caixa: str = "100000", acoes: int = 0) -> Conta:
 
 def _vencer(conta: Conta, e: Estrutura, t: int = V) -> ex.FatoOpcao:
     conta.abrir_estrutura(e, D(0))
-    return ex.vencer(e, b.painel().em(P[t]), conta)
+    return ex.vencer(e, b.painel().em(P[t]), conta, CFG)
 
 
 def test_call_comprada_itm_compra_o_objeto_ao_strike_com_o_premio_no_custo():
@@ -85,7 +87,7 @@ def test_call_comprada_itm_compra_o_objeto_ao_strike_com_o_premio_no_custo():
         0,
         "exercicio",
     )
-    taxa = custo(P[V], "exercicio", D("6300.00"))
+    taxa = custo(P[V], "exercicio", D("6300.00"), tabela=CUSTOS)
     assert (entrega.ativo, entrega.lado, entrega.preco, entrega.tipo_custo, entrega.custo) == (
         "PETR4",
         "compra",
@@ -98,6 +100,18 @@ def test_call_comprada_itm_compra_o_objeto_ao_strike_com_o_premio_no_custo():
     assert posicao.custo_medio == (D("6300.00") + taxa + 300 * PM) / 300  # prêmio pago soma ao custo
     assert conta.caixa == D("100000") - D("6300.00") - taxa
     assert fato.desfechos[0][2] == "exercicio" and fato.desfechos[0][1].automatico is False  # 2012: manual
+
+
+def test_exercicio_cobra_pela_tabela_de_custos_da_configuracao():
+    """O custo do exercício vem da configuração da Rodada (custos +50% da sensibilidade), não de estado ambiente."""
+    conta = _conta()
+    conta.abrir_estrutura(e := _estrutura("call", ["PETRC21"]), D(0))
+    execucao = CFG.execucao.model_copy(update={"multiplicador_custos": D("1.5")})
+    cfg_caro = CFG.model_copy(update={"execucao": execucao})
+    caro = cfg_caro.custos()
+    _, entrega = ex.vencer(e, b.painel().em(P[V]), conta, cfg_caro).execucoes
+    assert entrega.custo == custo(P[V], "exercicio", D("6300.00"), tabela=caro)
+    assert entrega.custo > custo(P[V], "exercicio", D("6300.00"), tabela=CUSTOS)
 
 
 def test_call_comprada_sem_caixa_e_liquidada_pelo_intrinseco():
@@ -122,7 +136,7 @@ def test_put_comprada_itm_com_acoes_vende_ao_strike_e_sem_acoes_liquida():
     conta = _conta(acoes=300)
     fato = _vencer(conta, _estrutura("put", ["PETRO23"]))
     perna, venda = fato.execucoes
-    taxa = custo(P[V], "exercicio", D("6900.00"))
+    taxa = custo(P[V], "exercicio", D("6900.00"), tabela=CUSTOS)
     assert (venda.lado, venda.preco, venda.motivo_saida, venda.custo) == ("venda", D("23.00"), "exercicio", taxa)
     assert venda.resultado == D("6900.00") - taxa - 300 * D("20.00") - 300 * PM  # prêmio pago sai do preço
     assert "PETR4" not in conta.posicoes
@@ -137,7 +151,7 @@ def test_venda_coberta_exercida_entrega_as_acoes_cobertas_com_o_premio_no_preco(
     fato = _vencer(conta, _estrutura("venda_coberta", ["PETRC22"]))
     perna, venda = fato.execucoes
     assert (perna.lado, perna.resultado, perna.motivo_saida) == ("compra", 0, "exercicio")
-    taxa = custo(P[V], "exercicio", D("6600.00"))
+    taxa = custo(P[V], "exercicio", D("6600.00"), tabela=CUSTOS)
     assert venda.resultado == D("6600.00") - taxa - 300 * D("20.00") + 300 * PM  # prêmio recebido soma ao preço
     assert venda.id_tese == "t-venda_coberta" and "PETR4" not in conta.posicoes
     assert conta.acoes_cobertas("PETR4") == 0
@@ -157,7 +171,7 @@ def test_put_coberta_exercida_compra_com_o_caixa_reservado():
     conta = _conta("10000")
     fato = _vencer(conta, _estrutura("put_coberta", ["PETRO23"]))
     _, compra = fato.execucoes
-    taxa = custo(P[V], "exercicio", D("6900.00"))
+    taxa = custo(P[V], "exercicio", D("6900.00"), tabela=CUSTOS)
     assert (compra.lado, compra.preco, compra.custo) == ("compra", D("23.00"), taxa)
     assert conta.posicoes["PETR4"].custo_medio == (D("6900.00") + taxa - 300 * PM) / 300  # prêmio recebido abate
     assert conta.caixa == D("10000") - D("6900.00") - taxa and conta.caixa_reservado == 0
@@ -168,7 +182,7 @@ def test_put_coberta_sem_caixa_para_o_exercicio_e_liquidada_e_registrada():
     e = _estrutura("put_coberta", ["PETRO23"])
     conta.abrir_estrutura(e, D(0))
     conta.caixa = D("2000")  # invariante quebrada por fora: o motor nunca deixa
-    fato = ex.vencer(e, b.painel().em(P[V]), conta)
+    fato = ex.vencer(e, b.painel().em(P[V]), conta, CFG)
     (x,) = fato.execucoes
     assert (x.lado, x.preco, fato.desfechos[0][2]) == ("compra", D("0.35"), "liquidada")
     assert "caixa livre com a reserva" in fato.detalhe and "PETR4" not in conta.posicoes
@@ -177,7 +191,7 @@ def test_put_coberta_sem_caixa_para_o_exercicio_e_liquidada_e_registrada():
     sem_nada.abrir_estrutura(conta_e, D(0))
     sem_nada.caixa = D("50")
     with pytest.raises(CaixaInsuficiente):
-        ex.vencer(conta_e, b.painel().em(P[V]), sem_nada)
+        ex.vencer(conta_e, b.painel().em(P[V]), sem_nada, CFG)
     assert "t-put_coberta" in sem_nada.estruturas  # nada pela metade
 
 
@@ -227,7 +241,7 @@ def test_exercicio_pela_regra_da_epoca(vencimento: date, automatico: bool, fecha
     e = Estrutura("t", "call", "PETR4", (Perna(serie, 1, PM),), 100, date(2021, 3, 1), 3)
     conta = _conta()
     conta.abrir_estrutura(e, D(0))
-    fato = ex.vencer(e, _VisaoFalsa(vencimento, D(fechamento)), conta)  # type: ignore[arg-type]
+    fato = ex.vencer(e, _VisaoFalsa(vencimento, D(fechamento)), conta, CFG)  # type: ignore[arg-type]
     (_, decisao, obtido) = fato.desfechos[0]
     assert obtido == desfecho and decisao.automatico is automatico
 
@@ -274,7 +288,7 @@ def test_strike_com_10_casas_no_limiar_decide_uma_vez_desfecho_motivo_e_preco():
     e = Estrutura("t", "trava_alta", "PETR4", (Perna(baixa, 1, PM), Perna(alta, -1, PM)), 100, date(2021, 3, 1), 3)
     conta = _conta()
     conta.abrir_estrutura(e, D(0))
-    fato = ex.vencer(e, _VisaoFalsa(vencimento, D("21.01")), conta)  # type: ignore[arg-type]
+    fato = ex.vencer(e, _VisaoFalsa(vencimento, D("21.01")), conta, CFG)  # type: ignore[arg-type]
     assert [(d, decisao.intrinseco) for _, decisao, d in fato.desfechos] == [("liquidada", D("0.01")), ("po", 0)]
     longa, curta = fato.execucoes
     assert (longa.preco, longa.motivo_saida, curta.preco, curta.motivo_saida) == (D("0.01"), "exercicio", 0, "po")
@@ -284,6 +298,6 @@ def test_exercicio_tira_a_estrutura_da_conta_na_mesma_operacao():
     conta = _conta()
     e = _estrutura("call", ["PETRC21"])
     conta.abrir_estrutura(e, D(0))
-    fato = ex.vencer(e, b.painel().em(P[V]), conta)
+    fato = ex.vencer(e, b.painel().em(P[V]), conta, CFG)
     assert [d for _, _, d in fato.desfechos] == ["exercicio"]
     assert conta.estruturas == {} and conta.posicoes["PETR4"].quantidade == 300
