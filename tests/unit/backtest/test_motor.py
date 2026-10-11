@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import copy
 from datetime import date
 from decimal import Decimal
 
@@ -132,15 +133,16 @@ def test_ajustar_muda_os_gatilhos_da_posicao():
 
 def test_ajuste_que_afrouxa_o_stop_alem_do_risco_e_recusado_e_mantem_os_gatilhos():
     ordens = [
-        b.ordem("PETR4", P[0], stop=D("19.90"), alvo=D("25"), conviccao=1),
+        # Stop abaixo da mínima dos pregões 1 a 5 (19,85 no pregão 1): o gatilho não dispara antes dos ajustes.
+        b.ordem("PETR4", P[0], stop=D("19.60"), alvo=D("25"), conviccao=1),
         b.ordem("PETR4", P[3], acao="ajustar", stop=D("0.01"), conviccao=1),
         b.ordem("PETR4", P[4], acao="ajustar", prazo_pregoes=7),
     ]
     resultado = Motor(b.painel(fim=P[5]), CFG).rodar(ordens)
     (recusada,) = resultado.recusadas
-    assert recusada.ordem == ordens[1] and recusada.motivo.startswith("stop afrouxado de 19.90 para 0.01")
+    assert recusada.ordem == ordens[1] and recusada.motivo.startswith("stop afrouxado de 19.60 para 0.01")
     posicao = resultado.conta.posicoes["PETR4"]
-    assert posicao.gatilhos == Gatilhos(D("19.90"), D("25"), 7)
+    assert posicao.gatilhos == Gatilhos(D("19.60"), D("25"), 7)
 
 
 def test_conta_recebida_define_o_capital_inicial():
@@ -195,3 +197,199 @@ def test_resultado_registra_contrato_e_config():
     assert resultado.contrato_ordem == 1 and resultado.cfg is CFG
     assert resultado.capital_inicial == D("100000")
     assert resultado.acessos_painel > 0
+
+
+# --- gatilhos, prazos, proventos, eventos e deslistagem (Tarefa 3.0) ------------------------------------------------
+
+
+def _tipos(resultado, tipo: str, ativo: str):  # type: ignore[no-untyped-def]
+    return [P.index(e.data) for e in resultado.eventos if e.tipo == tipo and e.ativo == ativo]
+
+
+def test_compra_no_data_ex_nao_tem_direito_ao_provento():
+    """Decidida na data-com (pregão 14), a compra executa no data-ex (15): não tinha a posição no fechamento da
+    data-com."""
+    resultado = Motor(b.painel(fim=P[30]), CFG).rodar([b.ordem("BBDC4", P[14], stop=D("25"))])
+    assert resultado.execucoes[0].data == P[15]
+    assert not resultado.creditos and not resultado.conta.direitos
+    assert not _tipos(resultado, "provento_direito", "BBDC4")
+
+
+def test_quem_vende_no_data_ex_recebe_o_provento_da_data_com():
+    ordens = [b.ordem("BBDC4", P[13], stop=D("25")), b.ordem("BBDC4", P[14], acao="fechar")]
+    resultado = Motor(b.painel(fim=P[30]), CFG).rodar(ordens)
+    compra, venda = resultado.execucoes
+    assert (compra.data, venda.data) == (P[14], P[15])
+    assert [(P.index(c.data), c.tipo, c.quantidade) for c in resultado.creditos] == [
+        (15, "jcp", compra.quantidade),
+        (25, "dividendo", compra.quantidade),  # pago sem a posição: o direito era da data-com
+    ]
+
+
+def test_provento_tardio_sem_posicao_na_data_com_e_registrado_sem_direito():
+    """Comprada no data-ex do dividendo tardio (pregão 43); o evento só é liberado no 45: sem direito."""
+    resultado = Motor(b.painel(fim=P[55]), CFG).rodar([b.ordem("BBDC4", P[42], stop=D("12"))])
+    assert _tipos(resultado, "provento_sem_direito", "BBDC4") == [45]
+    assert not resultado.creditos
+
+
+def test_conta_recebida_tem_direito_pela_posicao_inicial_e_eventos_antigos_nao_se_repetem():
+    conta = Conta.nova(D("1000"))
+    conta.posicoes["BBDC4"] = Posicao("BBDC4", 100, D("30"), "acao", "t", P[3], 5, Gatilhos(stop=D("20")))
+    no_data_ex = Motor(b.painel(inicio=P[15], fim=P[20]), CFG, copy.deepcopy(conta), capital_inicial=D("4000"))
+    assert [(c.tipo, c.quantidade) for c in no_data_ex.rodar([]).creditos] == [("jcp", 100)]
+    depois = Motor(b.painel(inicio=P[16], fim=P[30]), CFG, copy.deepcopy(conta), capital_inicial=D("4000"))
+    assert not depois.rodar([]).creditos
+
+
+def test_stop_no_pregao_seguinte_a_entrada_nao_e_day_trade():
+    resultado = Motor(b.painel(fim=P[22]), CFG).rodar([b.ordem("VALE3", P[2], stop=D("39"))])
+    compra, venda = resultado.execucoes
+    assert (P.index(venda.data), venda.motivo_saida, venda.day_trade, venda.tipo_custo) == (20, "stop", False, "vista")
+    assert venda.preco == D("39.00")  # 39,00 × 0,995 = 38,805, limitado à mínima do pregão (39,00)
+    assert _tipos(resultado, "gatilho", "VALE3") == [20]
+    assert "VALE3" not in resultado.conta.posicoes
+
+
+def test_prazo_de_um_pregao_sai_na_abertura_seguinte():
+    resultado = Motor(b.painel(fim=P[6]), CFG).rodar([b.ordem("PETR4", P[2], stop=D("19"), prazo_pregoes=1)])
+    compra, venda = resultado.execucoes
+    assert (P.index(compra.data), P.index(venda.data), venda.motivo_saida) == (3, 4, "prazo")
+    assert _tipos(resultado, "prazo_vencido", "PETR4") == [3]
+
+
+def test_deslistagem_depois_do_limite_configurado():
+    cfg = CFG.model_copy(update={"eventos": CFG.eventos.model_copy(update={"deslistagem_pregoes_sem_negocio": 3})})
+    resultado = Motor(b.painel(fim=P[35]), cfg).rodar([b.ordem("OGXP3", P[3], stop=D("4"))])
+    compra, liquidacao = resultado.execucoes
+    # Último negócio no 25; 26, 27 e 28 sem negócio: liquidada no passo 2 do 29.
+    assert (P.index(liquidacao.data), liquidacao.preco, liquidacao.motivo_saida) == (29, D("4.50"), "deslistagem")
+    assert liquidacao.quantidade == compra.quantidade
+    assert resultado.patrimonio[29].valor_posicoes == 0
+
+
+def test_ativo_sem_negocio_nao_dispara_gatilho():
+    """VALE3 não negocia no pregão 10: o stop acima de todos os preços só dispara quando ela volta (gap no 11)."""
+    conta = Conta.nova(D("1000"))
+    conta.posicoes["VALE3"] = Posicao("VALE3", 100, D("40"), "acao", "t", P[2], 5, Gatilhos(stop=D("45")))
+    resultado = Motor(b.painel(inicio=P[10], fim=P[12]), CFG, conta, capital_inicial=D("5000")).rodar([])
+    (venda,) = resultado.execucoes
+    assert (P.index(venda.data), venda.tipo_custo) == (11, "leilao")
+    assert "gap" in resultado.eventos[0].detalhe
+
+
+def test_compra_decidida_na_data_com_do_desdobramento_e_cancelada_no_data_ex():
+    """Decidida no pregão 39 (data-com do 1:2) com quantidade e stop na escala de antes: no data-ex (40) a oferta é
+    cancelada, em vez de comprar o dobro do preço por ação e sair num stop espúrio como day trade."""
+    resultado = Motor(b.painel(fim=P[45]), CFG).rodar([b.ordem("BBDC4", P[39], stop=D("30.00"))])
+    assert not resultado.execucoes and not resultado.conta.posicoes
+    (nao,) = resultado.nao_executadas
+    assert P.index(nao.data) == 40
+    assert nao.motivo.startswith("evento corporativo no pregão de execução: desdobramento com data-ex")
+    assert _tipos(resultado, "nao_executada", "BBDC4") == [40]
+    assert not _tipos(resultado, "gatilho", "BBDC4")
+
+
+def test_compra_decidida_no_data_ex_do_desdobramento_executa():
+    resultado = Motor(b.painel(fim=P[45]), CFG).rodar([b.ordem("BBDC4", P[40], stop=D("15.00"))])
+    (compra,) = resultado.execucoes
+    assert P.index(compra.data) == 41 and not resultado.nao_executadas
+
+
+def test_fracao_do_evento_tardio_sem_negocio_na_data_com_usa_o_ultimo_fechamento_ate_ela():
+    """Bonificação de 50% em VALE3 com data-com no pregão 10 (sem negócio), liberada no 12 (tardia, data-ex no 11), no
+    1º pregão de uma Conta recebida: a fração sai do fechamento do pregão 9 (o último até a data-com) ÷ 1,5."""
+    tabelas = b.quadros()
+    bonificacao = b.EventoBrinquedo("bonificacao", aprovacao=11, data_com=10, fator=D("1.5"))
+    tabelas["proventos"] = pl.concat(
+        [tabelas["proventos"], b._quadro("proventos", [b._linha_provento("VALE3", bonificacao)])]
+    )
+    conta = Conta.nova(D("1000"))
+    conta.posicoes["VALE3"] = Posicao("VALE3", 101, D("40"), "acao", "t", P[2], 5, Gatilhos(stop=D("20")))
+    motor = Motor(b.painel(tabelas, inicio=P[12], fim=P[14]), CFG, conta, capital_inicial=D("5000"))
+    (ajuste,) = motor.rodar([]).ajustes_corporativos
+    frac = ajuste.fracionamento
+    assert (P.index(ajuste.data), frac.quantidade_antes, frac.quantidade_depois) == (12, 101, 151)
+    assert frac.fracao == D("0.5")
+    assert frac.valor_fracao == (D("0.5") * (b.fechamento("VALE3", 9) / D("1.5"))).quantize(D("0.01"))
+    detalhe = next(e.detalhe for e in motor.eventos if e.tipo == "evento_corporativo")
+    assert "stop 20 → 13.33, alvo — → —" in detalhe and f"liberado em {P[12]}" in detalhe
+
+
+def test_prazo_de_posicao_aberta_antes_do_historico_carregado_falha():
+    """A contagem de pregões sairia menor (o prazo venceria tarde): falha explícita, em vez de esconder."""
+    conta = Conta.nova(D("1000"))
+    conta.posicoes["PETR4"] = Posicao(
+        "PETR4", 100, D("20"), "acao", "t", date(2011, 11, 1), 5, Gatilhos(prazo_pregoes=5)
+    )
+    with pytest.raises(RuntimeError, match="antes do primeiro pregão carregado"):
+        Motor(b.painel(fim=P[3]), CFG, conta, capital_inicial=D("3000")).rodar([])
+
+
+def test_trilha_sem_a_escala_crua_da_base():
+    resultado = Motor(b.painel(fim=P[22]), CFG).rodar([b.ordem("VALE3", P[2], stop=D("39.00"))])
+    (gatilho,) = [e.detalhe for e in resultado.eventos if e.tipo == "gatilho"]
+    assert gatilho == "stop atingido no pregão a 39"
+
+
+def test_saida_agendada_de_posicao_que_saiu_nao_vende_a_reentrada():
+    """VALE3 com prazo vencido no 19: no 20 a saída vende 500 (teto de participação) e o stop vende os outros 300 no
+    mesmo pregão. A saída agendada fica sem posição; a recompra decidida no 20 (entra no 21) não pode ser vendida por
+    ela no 22."""
+    conta = Conta.nova(D("50000"))
+    conta.posicoes["VALE3"] = Posicao(
+        "VALE3", 800, D("40"), "acao", "t", P[13], 5, Gatilhos(stop=D("39.02"), prazo_pregoes=7)
+    )
+    motor = Motor(b.painel(inicio=P[19], fim=P[24]), CFG, conta, capital_inicial=D("82000"))
+    resultado = motor.rodar([b.ordem("VALE3", P[20], stop=D("38.00"))])
+    vendas = [(P.index(x.data), x.quantidade, x.motivo_saida) for x in resultado.execucoes if x.lado == "venda"]
+    assert vendas == [(20, 500, "prazo"), (20, 300, "stop")]
+    (recompra,) = [x for x in resultado.execucoes if x.lado == "compra"]
+    assert P.index(recompra.data) == 21
+    assert resultado.conta.posicoes["VALE3"].quantidade == recompra.quantidade
+
+
+def test_razao_tardia_nao_ajusta_a_posicao_reaberta_entre_o_data_ex_e_a_liberacao():
+    """Desdobramento 1:2 de PETR4 com data-com no pregão 10 (data-ex no 11), liberado só no 20. A posição da data-com
+    é vendida no 13 e outra é aberta no 15 (já na escala de depois do evento): na liberação, nada é ajustado."""
+    tabelas = b.quadros()
+    desdobramento = b.EventoBrinquedo("desdobramento", aprovacao=19, data_com=10, fator=D("2"))
+    tabelas["proventos"] = pl.concat(
+        [tabelas["proventos"], b._quadro("proventos", [b._linha_provento("PETR4", desdobramento)])]
+    )
+    conta = Conta.nova(D("50000"))
+    conta.posicoes["PETR4"] = Posicao("PETR4", 200, D("20"), "acao", "t", P[2], 5, Gatilhos(stop=D("18")))
+    ordens = [b.ordem("PETR4", P[12], acao="fechar"), b.ordem("PETR4", P[14], stop=D("20.00"))]
+    motor = Motor(b.painel(tabelas, inicio=P[5], fim=P[22]), CFG, conta, capital_inicial=D("54000"))
+    resultado = motor.rodar(ordens)
+    lados = [(P.index(x.data), x.lado) for x in resultado.execucoes]
+    assert lados == [(13, "venda"), (15, "compra")]
+    recompra = resultado.execucoes[1]
+    posicao = resultado.conta.posicoes["PETR4"]
+    assert (posicao.quantidade, posicao.gatilhos.stop, posicao.aberta_em) == (recompra.quantidade, D("20.00"), P[15])
+    assert not resultado.ajustes_corporativos
+    (sem_efeito,) = [e for e in resultado.eventos if e.tipo == "evento_sem_efeito"]
+    assert P.index(sem_efeito.data) == 20
+    assert "posição aberta depois da data-com" in sem_efeito.detalhe and f"liberado em {P[20]}" in sem_efeito.detalhe
+
+
+def test_deslistagem_com_ultimo_negocio_antes_do_historico_carregado_falha():
+    """OGXP3 negocia só até o pregão 25; com o calendário carregado a partir do 27, a contagem dos pregões sem negócio
+    sairia menor: falha explícita."""
+    tabelas = b.quadros()
+    tabelas["pregoes"] = tabelas["pregoes"].filter(pl.col("data") >= P[27])
+    conta = Conta.nova(D("1000"))
+    conta.posicoes["OGXP3"] = Posicao("OGXP3", 100, D("5"), "acao", "t", P[3], 5, Gatilhos(stop=D("3")))
+    motor = Motor(b.painel(tabelas, inicio=P[27], fim=P[35]), CFG, conta, capital_inicial=D("1500"))
+    with pytest.raises(RuntimeError, match="deslistagem de OGXP3: .* antes do primeiro pregão carregado"):
+        motor.rodar([])
+
+
+def test_saida_agendada_no_ultimo_pregao_fica_na_trilha():
+    """Prazo de 1 pregão vencido no 3, último pregão da Rodada: a saída agendada para o 4 não some da trilha."""
+    resultado = Motor(b.painel(fim=P[3]), CFG).rodar([b.ordem("PETR4", P[2], stop=D("19"), prazo_pregoes=1)])
+    assert [x.lado for x in resultado.execucoes] == ["compra"]
+    (adiada,) = [e for e in resultado.eventos if e.tipo == "saida_adiada"]
+    assert (adiada.data, adiada.ativo) == (P[3], "PETR4")
+    assert adiada.detalhe == "saída por prazo: a Rodada terminou antes do leilão de execução"
+    assert [e.tipo for e in resultado.eventos][-2:] == ["saida_agendada", "saida_adiada"]

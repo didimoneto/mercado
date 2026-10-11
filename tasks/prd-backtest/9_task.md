@@ -48,3 +48,13 @@ Ver techspec: "Interfaces Principais" (`Motor.avancar`) e "Testes de Integraçã
 
 ## Arquivos relevantes
 - `src/mercado/backtest/{motor,conta,persistencia}.py`, `src/mercado/cli.py`
+
+## Notas herdadas da Tarefa 3 (review thermo-nuclear)
+
+- O painel carrega `HISTORICO_DIAS` (60 dias corridos) de pregões antes do início. A contagem de pregões do prazo
+  (desde `aberta_em`) e da deslistagem (desde o último negócio) agora **falha** (`RuntimeError` "antes do primeiro
+  pregão carregado") quando o início da contagem cai antes desse histórico, em vez de subcontar em silêncio. No Paper
+  trading, a Conta recebida pode ter posições abertas há mais tempo: a carga do painel precisa cobrir o
+  `min(aberta_em)` das posições com prazo e o último negócio de cada posição (mais o limite de deslistagem).
+- Estado do motor a persistir: `_Estado.saidas` é `dict[str, Saida]` (uma por ativo), `ultimo_negocio`,
+  `fechamentos`/`quantidades` e a fila; `Conta.direitos`.

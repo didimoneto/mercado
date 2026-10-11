@@ -1,7 +1,7 @@
 # Parâmetros do motor de backtest (PRD backtest; techspec "Modelos de Dados"). Regras de risco editáveis pelo
 # revisor (ADR 0004): troque `versao` ao editar, porque cada Rodada registra a configuração usada.
 # Números como texto (float do YAML é recusado); `*_pct` em % (viram fração na carga).
-versao: "padrao-1"
+versao: "padrao-2"
 capital_inicial: "100000"   # Conta simulada de R$ 100 mil (CONTEXT.md)
 risco:
   risco_por_operacao_pct: "1"          # perda até o stop <= 1% do patrimônio (convicção 5)
@@ -24,3 +24,5 @@ execucao:
     - {volume_minimo: "20000000", bps: "10"}
     - {volume_minimo: "5000000", bps: "25"}
     - {volume_minimo: "0", bps: "50"}
+eventos:
+  deslistagem_pregoes_sem_negocio: 21   # 21 pregões seguidos sem negócio: posição liquidada pelo último preço negociado

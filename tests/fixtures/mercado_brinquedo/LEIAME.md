@@ -16,6 +16,8 @@ Treino. `i` é o índice do pregão (0 a 59).
 | BOVA11 | ETF | 60,00 + 0,10·i | fechamento − 0,05 | R$ 120 mi | 2.000.000 | 5 bps |
 | PETR4 | ação (objeto de opções) | 20,00 + 0,05·i | fechamento + 0,03 | R$ 30 mi | 1.500.000 | 10 bps |
 | VALE3 | ação | 40,00 − 0,04·i | fechamento + 0,02 | R$ 3 mi | 5.000 | 50 bps |
+| BBDC4 | ação (eventos) | 30,00 + 0,10·i; desde o pregão 40: 15,00 + 0,05·i | fechamento + 0,02 (+ 0,01 desde o 40) | R$ 50 mi | 1.000.000 | 10 bps |
+| OGXP3 | ação (deslistada) | 5,00 − 0,02·i, só até o pregão 25 | fechamento + 0,01 | R$ 10 mi | 2.000.000 | 25 bps |
 
 Máxima = max(abertura, fechamento) + 0,20; mínima = min(abertura, fechamento) − 0,20. A abertura de um pregão nunca é
 igual ao fechamento do anterior (BOVA11: abertura_i = fechamento_{i−1} + 0,05), o que prova que a Ordem de D não
@@ -23,14 +25,25 @@ executa com preço de D.
 
 - VALE3 não negocia no pregão 10 (2012-01-16): sem negócio → Ordem não executa.
 - VALE3 negocia só 5.000 ações por pregão: com participação de 10%, uma Ordem executa no máximo 500.
-- Universo: jan e fev = {BOVA11, PETR4, VALE3}; mar = {BOVA11, PETR4} (VALE3 sai; abrir VALE3 em março é recusado).
+- OGXP3 negocia só até o pregão 25 (2012-02-06) e depois some (deslistada; a base não diz quando).
+- Universo: jan e fev = {BOVA11, PETR4, VALE3, BBDC4, OGXP3}; mar = {BOVA11, PETR4, BBDC4} (VALE3 e OGXP3 saem;
+  abrir VALE3 em março é recusado). ITUB4 nunca está no brinquedo (os testes a usam como "fora do Universo").
   Cada mês é liberado no 1º pregão do mês. PETR4 é o objeto de opções.
 - Setor (FCA): PETR4 "Petróleo, Gás e Biocombustíveis", VALE3 "Extração Mineral"; BOVA11 sem setor.
 - Opções sobre PETR4 (vencimento 2012-03-19): call americana PETRC21 (strike 21, prêmio 0,80 + 0,01·i, só nos pregões
   pares) e put europeia PETRO19 (strike 19, prêmio 0,60 − 0,005·i, todos os pregões até o vencimento).
 - IBOV: 57.000 + 50·i.
 - CDI (% ao dia): jan 0,039270; fev 0,037430; mar 0,036680. O CDI do pregão i é liberado no pregão i+1.
-- Proventos: nenhum (as tarefas de eventos acrescentam os seus).
+- Proventos (só BBDC4, `PROVENTOS_BBDC4` no gerador); data-ex = pregão
+  seguinte à data-com; liberação = pregão seguinte à aprovação:
+
+| Tipo | Aprovação | Data-com | Data-ex | Pagamento | Valor / razão | Liberado |
+|---|---|---|---|---|---|---|
+| dividendo | 5 | 14 | 15 | 25 | 0,50 | 6 |
+| JCP | 5 | 14 | 15 | — (sem data na base) | 0,40 bruto | 6 |
+| subscrição | 10 | 20 | 21 | — | 25,00 (razão 0,1) | 11 |
+| desdobramento | 30 | 39 | 40 | — | razão 2 | 31 |
+| dividendo (tardio) | 44 | 42 | 43 | 50 | 0,20 | 45 (depois do data-ex) |
 
 ## Convenções do motor usadas nas contas
 
@@ -62,3 +75,37 @@ Ordem `abrir acao BOVA11`, sem stop, convicção 5, Data de decisão 2012-01-02 
 O retorno do ETF no período é 65,90/60,00 − 1 = 9,833%; o buy & hold rende 9,668%: a diferença é o custo de
 entrada (slippage de 1.663 × (60,09 − 60,00) = 149,67 contra o fechamento de D + emolumentos de 34,48) e os
 R$ 35,85 que ficaram em caixa.
+
+## Gatilhos, eventos e proventos (configuração padrão, `ordens_eventos()`)
+
+Cinco Ordens (Regras de risco padrão: stop obrigatório, 1% de risco, teto de 20% por ativo):
+
+1. **BBDC4**, Data de decisão no pregão 2, stop 25,00, convicção 5. Patrimônio no fechamento do pregão 2:
+   100.000 × 1,00039270² = 100.078,55; risco 1.000,79 / (30,20 − 25,00) = 192,46 → **192** (teto por ativo 662).
+   Execução no pregão 3: abertura 30,32 × 1,001 = 30,35032 → **30,36**; 192 × 30,36 = 5.829,12; custo 0,0345% =
+   **2,01**.
+   - Pregão 15 (data-ex do dividendo e do JCP; a data-com, 14, tinha 192 ações): dois direitos. O JCP não tem data
+     de pagamento na base → crédito no próprio data-ex: 192 × 0,40 = **76,80** bruto, IR retido de 15% (2012) =
+     **11,52**, líquido **65,28**. O dividendo é creditado no pagamento informado (pregão 25): 192 × 0,50 = **96,00**.
+   - Pregão 21: subscrição só registrada (o motor não exerce o direito).
+   - Pregão 40 (data-ex do desdobramento 1:2): 192 → **384** ações; custo total igual (custo médio ÷ 2); stop 25,00
+     → **12,50** (sem o ajuste, a abertura de 17,01 dispararia o stop em gap). Valor no fechamento da data-com:
+     192 × 33,90 = 384 × 16,95 = 6.508,80 (sem fração).
+   - Pregão 45: o dividendo de 0,20 (data-com 42, data-ex 43) só é liberado agora; a posição da data-com (384) tem
+     direito, registrado como tardio; crédito no pagamento (pregão 50): 384 × 0,20 = **76,80**.
+2. **VALE3**, pregão 2, stop 39,00, prazo 7. Risco 1.000,79 / (39,92 − 39,00) = 1.087; teto por ativo
+   20.015,71 / 39,92 = 501,4 → **501**; no pregão 3 a participação (10% de 5.000) deixa **500**. O prazo conta o
+   pregão da entrada: pregões 3 a 9 = 7 → vence no fechamento do 9; saída agendada para o 10, em que VALE3 não
+   negocia (adiada); executa no 11: abertura 39,58 × 0,995 = 39,3821 → **39,38**, taxa de leilão.
+3. **OGXP3**, pregão 3, stop 4,00. Último negócio no pregão 25 (fechamento 5,00 − 0,50 = **4,50**). Pregões 26 a 46
+   sem negócio = 21 = limite da configuração → liquidada no passo 2 do pregão **47** a 4,50, sem custo.
+4. **PETR4**, pregão 5, stop 19,00, alvo 21,00. Entra no pregão 6; no 16 a abertura (20,83) fica abaixo do alvo e a
+   máxima (21,03) o alcança → venda a **21,00** (ordem limitada, sem slippage), taxa à vista.
+5. **PETR4**, pregão 20, stop 20,90 (fechamento 21,00). Entra no pregão 21: abertura 21,08 × 1,001 = 21,10108 →
+   **21,11**; a mínima do mesmo pregão (21,05 − 0,20 = 20,85) toca o stop → venda a 20,90 × 0,999 = 20,8791 →
+   **20,87**, **day trade**, taxa de day trade (0,025% em 2012).
+
+Variação (`test_compra_decidida_na_data_com_do_desdobramento_e_cancelada`): a compra de BBDC4 decidida no pregão 39
+(data-com do 1:2), com stop 30,00, em vez do pregão 2. No data-ex (40) a oferta é cancelada (`NaoExecutada`,
+"evento corporativo no pregão de execução"), como a B3 faz com as ofertas em aberto: sem o cancelamento, ela compraria
+260 a 17,03 (quantidade e stop na escala de antes) e sairia no stop no mesmo pregão, como day trade.

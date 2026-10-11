@@ -73,6 +73,30 @@ class Barra:
 
 
 @dataclass(frozen=True)
+class Provento:
+    """Um provento em dinheiro ou evento societário de um ativo (linha da tabela `proventos`).
+
+    `fator` é a razão do evento (ações depois ÷ ações antes; nulo no dinheiro) e `valor` o dinheiro bruto por ação
+    (nulo nos eventos). `efetivo_em` = max(data-ex, liberação): o pregão a partir do qual o motor pode aplicá-lo."""
+
+    ticker: str
+    isin: str
+    tipo: str
+    data_aprovacao: date
+    data_com: date
+    data_ex: date
+    data_pagamento: date | None
+    valor: Decimal | None
+    fator: Decimal | None
+    parcela: int
+    liberado_em: date
+
+    @property
+    def efetivo_em(self) -> date:
+        return max(self.data_ex, self.liberado_em)
+
+
+@dataclass(frozen=True)
 class _Datado[T]:
     """Valores com a data a que se referem e a data em que foram liberados, em ordem de data."""
 
@@ -143,6 +167,8 @@ class PainelPIT:
             )
         )
         self._proventos = proventos
+        self._proventos_por_efetivo = _proventos_por_efetivo(proventos)
+        self._efetivos = tuple(p.efetivo_em for p in self._proventos_por_efetivo)
 
     # --- calendário ---------------------------------------------------------------------------------------------
 
@@ -151,6 +177,15 @@ class PainelPIT:
         """Os pregões da Rodada, de `inicio` a `fim` (o calendário: exceção declarada da guarda)."""
         de = self._indice_pregao[self.inicio]
         return self._todos_pregoes[de : self._indice_pregao[self.fim] + 1]
+
+    @property
+    def primeiro_pregao(self) -> date:
+        """O pregão mais antigo carregado (o histórico vai `HISTORICO_DIAS` antes do início da Rodada)."""
+        return self._todos_pregoes[0]
+
+    def contar_pregoes(self, de: date, ate: date) -> int:
+        """Quantos pregões carregados há de `de` a `ate`, os dois inclusive (0 se `ate < de`)."""
+        return max(0, bisect.bisect_right(self._todos_pregoes, ate) - bisect.bisect_left(self._todos_pregoes, de))
 
     def pregoes_antes(self, t: date, n: int) -> tuple[date, ...]:
         """Os `n` pregões carregados imediatamente antes de `t` (menos, se o histórico não alcança)."""
@@ -202,13 +237,13 @@ class PainelPIT:
         self._entregue(t, d, serie.liberados[i])
         return serie.valores[i]
 
-    def _ultima_barra(self, t: date, ticker: str) -> Barra | None:
-        self._exigir_ate(t, t)
+    def _ultima_barra(self, t: date, ticker: str, ate: date) -> Barra | None:
+        self._exigir_ate(t, ate)
         self.acessos += 1
         serie = self._series.get(ticker)
         if serie is None:
             return None
-        i = bisect.bisect_right(serie.datas, t) - 1
+        i = bisect.bisect_right(serie.datas, ate) - 1
         while i >= 0 and serie.liberados[i] > t:
             i -= 1
         if i < 0:
@@ -267,6 +302,15 @@ class PainelPIT:
             self._entregue(t, liberado, liberado)
         return visiveis
 
+    def _proventos_efetivos(self, t: date, depois_de: date | None) -> tuple[Provento, ...]:
+        self._exigir_ate(t, t)
+        self.acessos += 1
+        de = 0 if depois_de is None else bisect.bisect_right(self._efetivos, depois_de)
+        saida = self._proventos_por_efetivo[de : bisect.bisect_right(self._efetivos, t)]
+        for provento in saida:
+            self._entregue(t, provento.data_ex, provento.liberado_em)
+        return saida
+
 
 class VisaoPregao:
     """O que o motor enxerga no pregão `t`: nada com data ou `liberado_em` depois de `t` (ver `PainelPIT`)."""
@@ -279,9 +323,10 @@ class VisaoPregao:
         """A negociação de `ticker` no pregão `d` (padrão: `t`); None se ele não negociou (sem negócio)."""
         return self._painel._barra(self.t, ticker, self.t if d is None else d)
 
-    def ultima_barra(self, ticker: str) -> Barra | None:
-        """A última negociação de `ticker` até `t` (o último preço conhecido, para marcar a mercado)."""
-        return self._painel._ultima_barra(self.t, ticker)
+    def ultima_barra(self, ticker: str, ate: date | None = None) -> Barra | None:
+        """A última negociação de `ticker` até `ate` (padrão: `t`): o último preço conhecido, para marcar a mercado,
+        ou o último fechamento até a data-com de um evento."""
+        return self._painel._ultima_barra(self.t, ticker, self.t if ate is None else ate)
 
     def volume_medio(self, ticker: str, pregoes: int) -> Decimal:
         """Volume financeiro médio de `ticker` nos `pregoes` pregões antes de `t` (sem negócio conta 0; com menos
@@ -327,6 +372,13 @@ class VisaoPregao:
         """Proventos e eventos liberados até `t` dos ativos carregados."""
         return self._painel._proventos_visiveis(self.t)
 
+    def proventos_efetivos(self, depois_de: date | None) -> tuple[Provento, ...]:
+        """Proventos e eventos com data-ex e liberação até `t` que ficaram aplicáveis (`efetivo_em`) depois de
+        `depois_de` (None: todos até `t`), em ordem de `efetivo_em`, data-ex, ticker e tipo. Pedido a cada pregão com
+        o pregão anterior, entrega cada evento uma única vez: no seu data-ex ou, se foi liberado depois, no pregão
+        da liberação. Linhas sem data-ex (calendário ainda desconhecido) não entram."""
+        return self._painel._proventos_efetivos(self.t, depois_de)
+
 
 def _series_de_precos(precos: pl.DataFrame) -> dict[str, _Datado[Barra]]:
     if "tpmerc" in precos.columns:
@@ -351,6 +403,34 @@ def _series_de_precos(precos: pl.DataFrame) -> dict[str, _Datado[Barra]]:
         if len(set(serie.datas)) != len(serie.datas):
             raise ValueError(f"preços de {ticker} com pregão repetido no lote padrão")
     return series
+
+
+def _proventos_por_efetivo(proventos: pl.DataFrame | None) -> tuple[Provento, ...]:
+    if proventos is None or proventos.is_empty():
+        return ()
+    linhas = [
+        Provento(
+            ticker=r["ticker"],
+            isin=r["isin"],
+            tipo=r["tipo"],
+            data_aprovacao=r["data_aprovacao"],
+            data_com=r["data_com"],
+            data_ex=r["data_ex"],
+            data_pagamento=r["data_pagamento"],
+            valor=r["valor"],
+            fator=r["fator"],
+            parcela=r["parcela"],
+            liberado_em=r["liberado_em"],
+        )
+        for r in proventos.filter(pl.col("data_ex").is_not_null() & pl.col("ticker").is_not_null()).iter_rows(
+            named=True
+        )
+    ]
+    return tuple(
+        sorted(
+            linhas, key=lambda p: (p.efetivo_em, p.data_ex, p.ticker, p.tipo, p.data_com, p.data_aprovacao, p.parcela)
+        )
+    )
 
 
 def _meses_de_universo(universo: pl.DataFrame) -> tuple[_MesUniverso, ...]:

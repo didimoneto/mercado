@@ -5,6 +5,8 @@ Manter apenas contexto duravel e cross-task. Nao duplicar fatos obvios do reposi
 ## Estado Atual
 - Tarefa 1.0 concluída (2026-10-11): `regras/{custos,tributacao,vigencia}.py`, `config/regras/{custos,tributacao}.yaml`, vencimento/exercício por época em `regras/opcoes.py`.
 - Tarefa 2.0 concluída (2026-10-11): `backtest/{splits,config,painel,ordens,conta,risco,execucao,motor,rodada}.py`, `config/backtest.yaml` + `config/backtest_benchmark.yaml`, `schemas/ordem.v1.json`, CLI `mercado backtest rodar`, mercado de brinquedo em `tests/fixtures/mercado_brinquedo/`.
+- Tarefa 3.0 concluída (2026-10-11): `backtest/{gatilhos,eventos}.py`, saídas agendadas/gatilho/deslistagem em
+  `execucao.py`, passos 2, 4, 5 (proventos) e 7 do motor; seção `eventos` em `config/backtest.yaml` (`padrao-2`).
 
 ## Decisoes Compartilhadas
 - Dinheiro das regras em `Decimal`; números dos YAML de regras como texto (float recusado). `custo(...)` arredonda ao centavo (ROUND_HALF_UP) por operação.
@@ -15,10 +17,20 @@ Manter apenas contexto duravel e cross-task. Nao duplicar fatos obvios do reposi
 - Buy & hold e benchmarks rodam com `config/backtest_benchmark.yaml` (teto por ativo/setor 100%, sem stop obrigatório); a do analista é `config/backtest.yaml` (pendência do usuário confirmar a exceção ao RF-30).
 - Convenções de dinheiro no motor: financeiro e custos ao centavo (ROUND_HALF_UP), preço de execução no tick de R$ 0,01 contra a Ordem, CDI sem arredondar (caixa do fechamento de t−1 rende o CDI de t−1 no passo 5 de t). Os valores esperados do brinquedo dependem disso (`esperado.py`).
 - Config do backtest serializa estável: listas/tuplas, nunca conjuntos nem mapas com chave int (reprodutibilidade byte a byte).
+- `Execucao` identifica a posição por `ativo`/`id_tese` (`ordem` é None nas saídas sem Ordem) e traz `motivo_saida`
+  (Literal `execucao.MotivoSaida`, os 8 motivos da techspec), `day_trade` e `tipo_custo`. Novas saídas (exercício, pó)
+  devem preencher esses campos.
+- Proventos chegam ao motor por `VisaoPregao.proventos_efetivos(depois_de)` (um por evento, em `max(data_ex,
+  liberado_em)`); o direito usa a quantidade do fechamento da data-com (snapshot por pregão no passo 8). Sem data de
+  pagamento (~94% do histórico) o crédito é no data-ex; JCP líquido pela alíquota da data do crédito.
+- `fator` da tabela `proventos` já é a razão (ações depois ÷ antes); não reconverter com `razao_do_fator_b3`.
 
 ## Aprendizados Compartilhados
 - Mercado de brinquedo: `from fixtures import mercado_brinquedo as b` (`b.quadros()`, `b.painel(...)` em memória, `b.gravar_base(dir, tabelas, apta=)` para `BaseEm`, `b.adulterar(quadros, depois_de=t)`, `b.ordem(ativo, data, **campos)`); resultados à mão em `fixtures/mercado_brinquedo/esperado.py` e `LEIAME.md`. Tarefas seguintes acrescentam proventos/eventos ao gerador sem mudar os números existentes (ou atualizam `esperado.py` + LEIAME junto).
 - Nomes de arquivo de teste precisam ser únicos no repo (sem `__init__.py` nos testes).
+- Brinquedo: BBDC4 (proventos, subscrição, desdobramento 1:2 no pregão 40, dividendo tardio) e OGXP3 (para de
+  negociar no 25); `ITUB4` fica de fora de propósito (os testes a usam como "fora do Universo"); `b.ordens_eventos()`
+  + `esperado.py` têm a Rodada de eventos; `adulterar` também estraga proventos liberados depois de t.
 
 ## Riscos Abertos
 - Emolumentos antes de 2025-08-01 têm confiança "?" (inclui 2010–2011 repetindo 2012 e leilão = comum até 2013-12-01); pendência do usuário registrada.

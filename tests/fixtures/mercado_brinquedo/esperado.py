@@ -59,3 +59,29 @@ def patrimonio_bh() -> list[Decimal]:
         caixa = caixa + caixa * cdi(i - 1) / 100
         saida.append(caixa + BH_QUANTIDADE * fechamento("BOVA11", i))
     return saida
+
+
+# --- gatilhos, eventos, proventos e deslistagem (configuração padrão, `ordens_eventos()`) -------------------------
+# As contas estão em LEIAME.md ("Gatilhos, eventos e proventos").
+
+BBDC4_QUANTIDADE = 192  # patrimônio no pregão 2 = 100.000 × 1,00039270² = 100.078,55; 1.000,79 / (30,20 − 25,00)
+BBDC4_PRECO = Decimal("30.36")  # abertura do pregão 3: 30,32 × 1,001 = 30,35032 → tick acima
+BBDC4_CUSTO = Decimal("2.01")  # 192 × 30,36 = 5.829,12 × 0,0345% = 2,011
+JCP_BRUTO = Decimal("76.80")  # 192 × 0,40, creditado no data-ex (pregão 15: sem data de pagamento)
+JCP_IR = Decimal("11.52")  # 15% (2012)
+JCP_LIQUIDO = JCP_BRUTO - JCP_IR  # 65,28
+DIVIDENDO = Decimal("96.00")  # 192 × 0,50, creditado no pagamento (pregão 25)
+BBDC4_DEPOIS_DO_DESDOBRAMENTO = 384  # 192 × 2 no data-ex (pregão 40)
+BBDC4_STOP_DEPOIS = Decimal("12.50")  # 25,00 / 2
+DIVIDENDO_TARDIO = Decimal("76.80")  # 384 × 0,20: data-ex no pregão 43, liberado no 45, pago no 50
+
+VALE3_DIMENSIONADA = 501  # teto por ativo: 20% × 100.078,55 / 39,92 = 501,4 (o risco daria 1.087)
+VALE3_QUANTIDADE = 500  # participação: 10% de 5.000
+VALE3_PRECO_SAIDA = Decimal("39.38")  # prazo: abertura do pregão 11 = 39,58 × 0,995 = 39,3821 → tick abaixo
+
+OGXP3_PRECO_DESLISTAGEM = Decimal("4.50")  # fechamento do pregão 25 (último negócio): 5,00 − 0,02 × 25
+
+PETR4_ALVO = Decimal("21.00")  # pregão 16: abertura 20,83 < 21,00 ≤ máxima 21,03
+PETR4_DT_COMPRA = Decimal("21.11")  # pregão 21: abertura 21,08 × 1,001 = 21,10108 → tick acima
+PETR4_DT_STOP = Decimal("20.87")  # 20,90 × 0,999 = 20,8791 → tick abaixo (mínima 20,85)
+TAXA_DAY_TRADE_2012 = Decimal("0.00025")  # 0,025%

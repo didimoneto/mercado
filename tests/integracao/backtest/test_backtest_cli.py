@@ -28,7 +28,7 @@ def test_rodar_buy_and_hold_no_treino(tmp_path: Path, ordens_bh: Path):
         app, ["backtest", "rodar", "--ordens", str(ordens_bh), "--split", "treino", "--config", str(BENCHMARK)]
     )
     assert resultado.exit_code == 0, resultado.output
-    assert "Rodada treino de 2012-01-02 a 2012-03-27 (config benchmark-1+padrao-1)" in resultado.stdout
+    assert "Rodada treino de 2012-01-02 a 2012-03-27 (config benchmark-1+padrao-2)" in resultado.stdout
     assert "patrimônio: 100000.00 -> 109668.49 (9.67%)" in resultado.stdout
     assert "1 execuções, 0 recusadas, 0 não executadas" in resultado.stdout
     assert "nem é recomendação" in resultado.stdout

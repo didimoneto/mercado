@@ -1,5 +1,5 @@
 ---
-status: pending
+status: completed
 title: "Tarefa 3.0: Gatilhos, eventos corporativos, proventos e deslistagem"
 type: backtest
 complexity: medium
@@ -23,12 +23,12 @@ Completar o ciclo de vida de posições em ações: stops, alvos e prazos verifi
 
 ## Subtarefas
 
-- [ ] 3.1 Gatilhos com testes (gap, mesmo pregão, objeto vs prêmio, prazo, day trade)
-- [ ] 3.2 Eventos corporativos com testes (1:2, 10:1 com fração, bonificação)
-- [ ] 3.3 Proventos com testes (direito na data-com, crédito no pagamento, JCP 15% e 17,5%)
-- [ ] 3.4 Deslistagem com teste
-- [ ] 3.5 Integração no mercado de brinquedo com eventos e gatilhos
-- [ ] 3.6 Rodar todos os testes
+- [x] 3.1 Gatilhos com testes (gap, mesmo pregão, objeto vs prêmio, prazo, day trade)
+- [x] 3.2 Eventos corporativos com testes (1:2, 10:1 com fração, bonificação)
+- [x] 3.3 Proventos com testes (direito na data-com, crédito no pagamento, JCP 15% e 17,5%)
+- [x] 3.4 Deslistagem com teste
+- [x] 3.5 Integração no mercado de brinquedo com eventos e gatilhos
+- [x] 3.6 Rodar todos os testes
 
 ## Detalhes de Implementação
 
@@ -42,8 +42,8 @@ Ver techspec: ordem dos passos (2, 4, 5, 7), "Modelos de Dados" (Trades: motivos
 
 ## Testes da Tarefa
 
-- [ ] Testes de unidade: gatilhos, eventos, proventos, deslistagem
-- [ ] Testes de integração: Rodada no brinquedo com resultados esperados
+- [x] Testes de unidade: gatilhos, eventos, proventos, deslistagem
+- [x] Testes de integração: Rodada no brinquedo com resultados esperados
 
 <critical>SEMPRE CRIE E EXECUTE OS TESTES DA TAREFA ANTES DE CONSIDERÁ-LA FINALIZADA</critical>
 

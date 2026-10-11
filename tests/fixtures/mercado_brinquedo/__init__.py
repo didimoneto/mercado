@@ -14,12 +14,20 @@ Ativos (i = índice do pregão, 0 a 59):
   por pregão (participação de 10% = 500); sem negócio no pregão 10 (2012-01-16); fora do Universo de março.
 - Opções sobre PETR4: call PETRC21 (strike 21, vencimento 2012-03-19) nos pregões pares até o vencimento e put
   PETRO19 (strike 19) em todos os pregões até o vencimento.
+- BBDC4 (ação, eventos): fechamento 30,00 + 0,10·i até o pregão 39 e metade disso desde o data-ex do desdobramento
+  1:2 (pregão 40): 15,00 + 0,05·i; abertura = fechamento + 0,02 (+ 0,01 depois do desdobramento); volume R$ 50 mi
+  (10 bps). Proventos (`PROVENTOS_BBDC4`): dividendo de 0,50 e JCP de 0,40 com data-com no pregão 14 (dividendo
+  pago no pregão 25; JCP sem data de pagamento), subscrição com data-com no pregão 20, desdobramento 1:2 com
+  data-com no pregão 39 e um dividendo de 0,20 com data-com no pregão 42 liberado só no pregão 45 (tardio).
+- OGXP3 (ação, deslistada): fechamento 5,00 − 0,02·i, negocia só até o pregão 25 (2012-02-06); volume R$ 10 mi
+  (25 bps); no Universo de jan e fev.
 - CDI (% ao dia) por mês: jan 0,039270; fev 0,037430; mar 0,036680; o de cada pregão liberado no seguinte.
 """
 
 from __future__ import annotations
 
 from collections.abc import Iterable, Mapping
+from dataclasses import dataclass
 from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal
 from pathlib import Path
@@ -54,10 +62,12 @@ INICIO, FIM = PREGOES[0], PREGOES[-1]
 VENCIMENTO = date(2012, 3, 19)
 SEM_NEGOCIO_VALE3 = PREGOES[10]
 CDI_POR_MES = {1: Decimal("0.039270"), 2: Decimal("0.037430"), 3: Decimal("0.036680")}
+ULTIMO_PREGAO_OGXP3 = 25
+DATA_EX_DESDOBRAMENTO = 40
 UNIVERSO_POR_MES = {
-    date(2012, 1, 1): ("BOVA11", "PETR4", "VALE3"),
-    date(2012, 2, 1): ("BOVA11", "PETR4", "VALE3"),
-    date(2012, 3, 1): ("BOVA11", "PETR4"),
+    date(2012, 1, 1): ("BOVA11", "PETR4", "VALE3", "BBDC4", "OGXP3"),
+    date(2012, 2, 1): ("BOVA11", "PETR4", "VALE3", "BBDC4", "OGXP3"),
+    date(2012, 3, 1): ("BOVA11", "PETR4", "BBDC4"),
 }
 SETORES = {"PETR4": "Petróleo, Gás e Biocombustíveis", "VALE3": "Extração Mineral"}
 
@@ -73,17 +83,81 @@ def fechamento(ticker: str, i: int) -> Decimal:
         return _d("20.00") + _d("0.05") * i
     if ticker == "VALE3":
         return _d("40.00") - _d("0.04") * i
+    if ticker == "BBDC4":
+        antes = _d("30.00") + _d("0.10") * i
+        return antes if i < DATA_EX_DESDOBRAMENTO else antes / 2
+    if ticker == "OGXP3":
+        return _d("5.00") - _d("0.02") * i
     raise KeyError(ticker)
 
 
 def abertura(ticker: str, i: int) -> Decimal:
-    return fechamento(ticker, i) + {"BOVA11": _d("-0.05"), "PETR4": _d("0.03"), "VALE3": _d("0.02")}[ticker]
+    if ticker == "BBDC4":
+        return fechamento(ticker, i) + (_d("0.02") if i < DATA_EX_DESDOBRAMENTO else _d("0.01"))
+    return (
+        fechamento(ticker, i)
+        + {"BOVA11": _d("-0.05"), "PETR4": _d("0.03"), "VALE3": _d("0.02"), "OGXP3": _d("0.01")}[ticker]
+    )
 
 
-VOLUME = {"BOVA11": _d("120000000.00"), "PETR4": _d("30000000.00"), "VALE3": _d("3000000.00")}
-QUANTIDADE = {"BOVA11": 2_000_000, "PETR4": 1_500_000, "VALE3": 5_000}
-CLASSE = {"BOVA11": "etf", "PETR4": "acao", "VALE3": "acao"}
-ISIN = {"BOVA11": "BRBOVACTF003", "PETR4": "BRPETRACNPR6", "VALE3": "BRVALEACNOR0"}
+VOLUME = {
+    "BOVA11": _d("120000000.00"),
+    "PETR4": _d("30000000.00"),
+    "VALE3": _d("3000000.00"),
+    "BBDC4": _d("50000000.00"),
+    "OGXP3": _d("10000000.00"),
+}
+QUANTIDADE = {"BOVA11": 2_000_000, "PETR4": 1_500_000, "VALE3": 5_000, "BBDC4": 1_000_000, "OGXP3": 2_000_000}
+CLASSE = {"BOVA11": "etf", "PETR4": "acao", "VALE3": "acao", "BBDC4": "acao", "OGXP3": "acao"}
+ISIN = {
+    "BOVA11": "BRBOVACTF003",
+    "PETR4": "BRPETRACNPR6",
+    "VALE3": "BRVALEACNOR0",
+    "BBDC4": "BRBBDCACNPR8",
+    "OGXP3": "BROGXPACNOR3",
+}
+ESPECI = {"BOVA11": "CI", "PETR4": "PN", "VALE3": "ON", "BBDC4": "PN", "OGXP3": "ON"}
+
+
+def negocia(ticker: str, i: int) -> bool:
+    """Se `ticker` tem negócio no pregão `i` (VALE3 falha no pregão 10; OGXP3 para depois do 25)."""
+    if ticker == "VALE3":
+        return PREGOES[i] != SEM_NEGOCIO_VALE3
+    if ticker == "OGXP3":
+        return i <= ULTIMO_PREGAO_OGXP3
+    return True
+
+
+@dataclass(frozen=True)
+class EventoBrinquedo:
+    """Um provento ou evento do brinquedo, com os índices dos pregões (aprovação, data-com, pagamento)."""
+
+    tipo: str
+    aprovacao: int
+    data_com: int
+    pagamento: int | None = None
+    valor: Decimal | None = None
+    fator: Decimal | None = None
+    liberado: int | None = None
+    """Pregão da liberação (padrão: o seguinte à aprovação)."""
+
+    @property
+    def data_ex(self) -> int:
+        return self.data_com + 1
+
+    @property
+    def liberado_em(self) -> int:
+        return self.aprovacao + 1 if self.liberado is None else self.liberado
+
+
+PROVENTOS_BBDC4 = (
+    EventoBrinquedo("dividendo", aprovacao=5, data_com=14, pagamento=25, valor=_d("0.50")),
+    EventoBrinquedo("jcp", aprovacao=5, data_com=14, valor=_d("0.40")),
+    EventoBrinquedo("subscricao", aprovacao=10, data_com=20, valor=_d("25.00"), fator=_d("0.1")),
+    EventoBrinquedo("desdobramento", aprovacao=30, data_com=39, fator=_d("2")),
+    EventoBrinquedo("dividendo", aprovacao=44, data_com=42, pagamento=50, valor=_d("0.20")),
+)
+"""O último é tardio: aprovado (e liberado no pregão 45) depois do data-ex (pregão 43)."""
 
 
 def cdi(i: int) -> Decimal:
@@ -115,7 +189,7 @@ def _linha_preco(ticker: str, i: int) -> dict[str, Any]:
         "classe": CLASSE[ticker],
         "codbdi": "14" if CLASSE[ticker] == "etf" else "02",
         "tpmerc": "010",
-        "especi": "CI" if CLASSE[ticker] == "etf" else "PN" if ticker == "PETR4" else "ON",
+        "especi": ESPECI[ticker],
         "nomres": ticker[:4],
         "isin": ISIN[ticker],
         "abertura": ab,
@@ -175,12 +249,7 @@ def _linhas_opcoes() -> list[dict[str, Any]]:
 
 def quadros() -> dict[str, pl.DataFrame]:
     """As tabelas canônicas do mercado de brinquedo."""
-    precos = [
-        _linha_preco(ticker, i)
-        for i in range(len(PREGOES))
-        for ticker in ("BOVA11", "PETR4", "VALE3")
-        if not (ticker == "VALE3" and PREGOES[i] == SEM_NEGOCIO_VALE3)
-    ]
+    precos = [_linha_preco(ticker, i) for i in range(len(PREGOES)) for ticker in ISIN if negocia(ticker, i)]
     proximo = {d: PREGOES[i + 1] if i + 1 < len(PREGOES) else d + timedelta(days=1) for i, d in enumerate(PREGOES)}
     macro = [{"serie": "cdi", "data_ref": d, "valor": cdi(i), **_comuns(d, proximo[d])} for i, d in enumerate(PREGOES)]
     universo = []
@@ -232,14 +301,33 @@ def quadros() -> dict[str, pl.DataFrame]:
         "universo": _quadro("universo", universo),
         "empresas": _quadro("empresas", empresas),
         "indices": _quadro("indices", indices),
-        "proventos": _quadro("proventos", []),
+        "proventos": _quadro("proventos", [_linha_provento("BBDC4", e) for e in PROVENTOS_BBDC4]),
+    }
+
+
+def _linha_provento(ticker: str, evento: EventoBrinquedo) -> dict[str, Any]:
+    return {
+        "emissor": ticker[:4],
+        "ticker": ticker,
+        "isin": ISIN[ticker],
+        "tipo": evento.tipo,
+        "data_aprovacao": PREGOES[evento.aprovacao],
+        "data_com": PREGOES[evento.data_com],
+        "data_ex": PREGOES[evento.data_ex],
+        "data_pagamento": None if evento.pagamento is None else PREGOES[evento.pagamento],
+        "valor": evento.valor,
+        "fator": evento.fator,
+        "parcela": 1,
+        "liberado_apos_data_com": evento.liberado_em > evento.data_com,
+        **_comuns(PREGOES[evento.aprovacao], PREGOES[evento.liberado_em]),
     }
 
 
 def adulterar(tabelas: Mapping[str, pl.DataFrame], depois_de: date) -> dict[str, pl.DataFrame]:
     """Cópia das tabelas com lixo em toda linha cujos dados (ou liberação) são de depois de `depois_de`: preços × 1000
-    e quantidades × 1000 em `precos`/`opcoes`, CDI × 1000, Universo trocado (sem ninguém) e IBOV × 1000. Os pregões
-    (o calendário) ficam iguais."""
+    e quantidades × 1000 em `precos`/`opcoes`, CDI × 1000, Universo trocado (sem ninguém), IBOV × 1000 e valor e
+    razão × 1000 nos proventos liberados depois (um provento liberado antes, mesmo com data-ex futura, já era
+    conhecido). Os pregões (o calendário) ficam iguais."""
     futuro = pl.col("liberado_em") > depois_de
     saida = dict(tabelas)
     numericas_preco = ["abertura", "maxima", "minima", "medio", "fechamento", "oferta_compra", "oferta_venda"]
@@ -262,6 +350,11 @@ def adulterar(tabelas: Mapping[str, pl.DataFrame], depois_de: date) -> dict[str,
     saida["universo"] = universo.with_columns(
         pl.when(futuro).then(False).otherwise(pl.col("acoes_etfs")).alias("acoes_etfs")
     ).cast(REGISTRO["universo"].schema)
+    proventos = tabelas["proventos"]
+    saida["proventos"] = proventos.with_columns(
+        pl.when(futuro).then(pl.col("valor") * 1000).otherwise(pl.col("valor")).alias("valor"),
+        pl.when(futuro).then(pl.col("fator") * 1000).otherwise(pl.col("fator")).alias("fator"),
+    ).cast(REGISTRO["proventos"].schema)
     indices = tabelas["indices"]
     saida["indices"] = indices.with_columns(
         pl.when(futuro | (pl.col("data") > depois_de)).then(pl.col("valor") * 1000).otherwise(pl.col("valor"))
@@ -294,6 +387,18 @@ def painel(tabelas: Mapping[str, pl.DataFrame] | None = None, *, inicio: date = 
         indices=t["indices"].filter(pl.col("liberado_em") <= fim),
         proventos=t["proventos"].filter(pl.col("liberado_em") <= fim),
     )
+
+
+def ordens_eventos() -> list[Ordem]:
+    """As Ordens da Rodada de gatilhos, eventos e proventos (configuração padrão; esperado em `esperado.py`)."""
+    p = PREGOES
+    return [
+        ordem("BBDC4", p[2], stop=_d("25.00")),  # proventos, subscrição, desdobramento e dividendo tardio
+        ordem("VALE3", p[2], stop=_d("39.00"), prazo_pregoes=7),  # prazo vence no 9; sem negócio no 10; sai no 11
+        ordem("OGXP3", p[3], stop=_d("4.00")),  # para de negociar no 25: deslistada no 47
+        ordem("PETR4", p[5], stop=_d("19.00"), alvo=_d("21.00")),  # alvo no pregão 16
+        ordem("PETR4", p[20], stop=_d("20.90")),  # entra no 21 e sai no stop no mesmo pregão: day trade
+    ]
 
 
 def ordem(ativo: str = "PETR4", data: date = INICIO, **campos: Any) -> Ordem:

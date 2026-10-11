@@ -2,7 +2,7 @@
 # analista (`backtest.yaml`, a base), menos o teto por ativo/setor e o stop obrigatório, para o buy & hold poder ficar
 # 100% no ativo (PRD: erro <= 0,5 p.p./ano frente ao próprio ETF). Pendência do usuário: confirmar esta exceção ao
 # RF-30 (tasks/PENDENCIAS.md). Só as sobreposições ficam aqui; o resto (slippage, lote, risco) vem da base.
-# Troque `versao` ao editar este arquivo; a versão carregada é esta mais a da base (ex.: benchmark-1+padrao-1),
+# Troque `versao` ao editar este arquivo; a versão carregada é esta mais a da base (ex.: benchmark-1+padrao-2),
 # então editar a base (trocando a versão dela) já muda o rótulo registrado em cada Rodada.
 base: backtest.yaml
 versao: "benchmark-1"

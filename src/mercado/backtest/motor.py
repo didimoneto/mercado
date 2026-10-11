@@ -1,13 +1,20 @@
 """Laço do motor por pregão, na ordem fixa dos passos da techspec ("Ordem dos passos dentro do pregão t").
 
 1. `painel.em(t)`;
-2. eventos corporativos com data-ex = t (no-op explícito: entra com os eventos);
-3. execução, no leilão de abertura de t, das Ordens aceitas em t−1;
-4. gatilhos de stop/alvo sobre mínima e máxima de t (no-op explícito: entra com os gatilhos);
-5. créditos de proventos (no-op explícito) e rendimento do CDI sobre o caixa do fechamento de t−1;
+2. eventos corporativos que ficam aplicáveis em t (data-ex = t, ou liberados depois do data-ex): direitos a
+   proventos de quem tinha a posição no fechamento da data-com, desdobramentos/grupamentos/bonificações (quantidade,
+   custo médio, gatilhos e fração em dinheiro), cancelamento das compras na fila decididas antes do data-ex de um
+   desdobramento/grupamento/bonificação (como a B3 cancela as ofertas em aberto) e deslistagem (`backtest.eventos`,
+   que decide e devolve os fatos; o motor só os registra);
+3. execução, no leilão de abertura de t, das saídas agendadas (prazo, sobra de gatilho) e das Ordens aceitas em
+   t−1 (vendas antes das compras);
+4. gatilhos de stop/alvo sobre mínima e máxima de t, em todas as posições, inclusive as abertas no passo 3 (que
+   viram day trade se saírem em t) (`backtest.gatilhos`);
+5. créditos de proventos com data de crédito até t e rendimento do CDI sobre o caixa do fechamento de t−1;
 6. vencimentos e exercícios de opções (no-op explícito: entra com as opções);
-7. prazos vencidos → saída agendada (no-op explícito: entra com os gatilhos);
-8. marcação a mercado no fechamento de t e registro do patrimônio;
+7. prazos vencidos → saída agendada para a abertura de t+1;
+8. marcação a mercado no fechamento de t, registro do patrimônio e da quantidade de cada posição (a posição da
+   data-com dos proventos);
 9. apuração e pagamento de IR (no-op explícito: entra com o IR mensal);
 10. recebimento das Ordens com `data_decisao = t`: validação e dimensionamento (`risco.avaliar_ordem`), aberturas e
     fechamentos na fila para t+1 e ajustes de gatilhos aplicados já em t, depois de validados pelas Regras de risco
@@ -17,9 +24,10 @@
 Os passos são métodos `_passo_<nome>`: os 1–9, na ordem, em `Motor.PASSOS_ATE_FECHAMENTO` (todos `(motor, t)`) e o
 10º é `_passo_ordens(t, ordens)`; `PASSOS` são os nomes dos 10. `processar_ate_fechamento(t)` roda os passos 1–9 e
 `receber_ordens(t, ordens)` o passo 10 (as duas fases do ADR 0011). `rodar` encadeia as duas por todos os pregões
-da Rodada. CDI: o caixa no fechamento de t−1 rende o CDI de t−1 (% ao dia, liberado em t), creditado no passo 5 de t
-sem arredondar; no primeiro pregão da Rodada não há rendimento. Se o CDI de t−1 faltar na base, vale o último
-liberado (registrado como `cdi_ausente`).
+da Rodada; no fim, as Ordens que ficaram na fila viram `NaoExecutada` e as saídas que ficaram agendadas são
+registradas como `saida_adiada` (a Rodada terminou antes do leilão de execução). CDI: o caixa no fechamento de t−1
+rende o CDI de t−1 (% ao dia, liberado em t), creditado no passo 5 de t sem arredondar; no primeiro pregão da Rodada
+não há rendimento. Se o CDI de t−1 faltar na base, vale o último liberado (registrado como `cdi_ausente`).
 
 `resultado()` leva uma cópia da Conta (não muda quando o motor avança, como no Paper trading).
 
@@ -29,18 +37,32 @@ posições ou, se a Conta recebida tem posições, o valor informado no construt
 
 from __future__ import annotations
 
+import bisect
 import copy
 import logging
 from collections import defaultdict
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass, field
-from datetime import date
+from datetime import date, timedelta
 from decimal import Decimal
 from typing import ClassVar, Literal
 
+from mercado.backtest import eventos as ev
 from mercado.backtest.config import CfgBacktest
-from mercado.backtest.conta import ZERO, Conta
-from mercado.backtest.execucao import Execucao, NaoExecutada, executar
+from mercado.backtest.conta import ZERO, Conta, Posicao
+from mercado.backtest.eventos import AjusteCorporativo, Credito
+from mercado.backtest.execucao import (
+    Execucao,
+    MotivoSaida,
+    NaoExecutada,
+    Saida,
+    SaidaAdiada,
+    executar,
+    executar_gatilho,
+    executar_saida,
+    liquidar_deslistado,
+)
+from mercado.backtest.gatilhos import prazo_vencido, verificar
 from mercado.backtest.ordens import CONTRATO_ORDEM, Ordem
 from mercado.backtest.painel import PainelPIT, VisaoPregao
 from mercado.backtest.risco import Abertura, Ajuste, Comprometido, Fechamento, NaFila, Recusada, avaliar_ordem
@@ -59,9 +81,20 @@ TipoEvento = Literal[
     "execucao",
     "nao_executada",
     "cdi_ausente",
+    "gatilho",
+    "saida_agendada",
+    "saida_adiada",
+    "prazo_vencido",
+    "provento_direito",
+    "provento_sem_direito",
+    "provento_credito",
+    "evento_corporativo",
+    "evento_sem_efeito",
+    "subscricao_ignorada",
+    "deslistagem",
 ]
-"""Os tipos de fato da trilha de auditoria (as métricas filtram por eles); gatilhos, proventos, exercícios e IR entram
-com as tarefas que os simulam."""
+"""Os tipos de fato da trilha de auditoria (as métricas filtram por eles); exercícios e IR entram com as tarefas que
+os simulam."""
 
 
 @dataclass(frozen=True)
@@ -99,6 +132,10 @@ class ResultadoRodada:
     nao_executadas: tuple[NaoExecutada, ...]
     recusadas: tuple[Recusada, ...]
     eventos: tuple[Evento, ...]
+    creditos: tuple[Credito, ...]
+    """Proventos creditados no caixa (bruto, IR retido no JCP, líquido)."""
+    ajustes_corporativos: tuple[AjusteCorporativo, ...]
+    """Desdobramentos, grupamentos e bonificações aplicados (com a fração em dinheiro)."""
     conta: Conta
     """Cópia da Conta no último pregão processado (não acompanha o motor depois de `resultado()`)."""
     acessos_painel: int
@@ -115,6 +152,14 @@ class ResultadoRodada:
 @dataclass
 class _Estado:
     fila: list[NaFila] = field(default_factory=list)
+    saidas: dict[str, Saida] = field(default_factory=dict)
+    """A saída agendada de cada ativo para o próximo leilão de abertura (no máximo uma; fica até executar ou até a
+    posição sair: as sem posição são descartadas no fim do passo 3)."""
+    ultimo_negocio: dict[str, date] = field(default_factory=dict)
+    """Pregão do último negócio de cada ativo com posição (marcação), para a deslistagem."""
+    fechamentos: list[date] = field(default_factory=list)
+    quantidades: list[dict[str, int]] = field(default_factory=list)
+    """Quantidade de cada posição no fechamento de cada pregão (`fechamentos`), para a data-com dos proventos."""
     caixa_fechamento_anterior: Decimal | None = None
     ultimo_fechamento: date | None = None
     ultimo_recebimento: date | None = None
@@ -143,7 +188,10 @@ class Motor:
         self.nao_executadas: list[NaoExecutada] = []
         self.recusadas: list[Recusada] = []
         self.eventos: list[Evento] = []
+        self.creditos: list[Credito] = []
+        self.ajustes_corporativos: list[AjusteCorporativo] = []
         self._estado = _Estado()
+        self._quantidades_iniciais = {a: p.quantidade for a, p in self.conta.posicoes.items()}
         self._visao: VisaoPregao | None = None
 
     # --- Rodada -------------------------------------------------------------------------------------------------
@@ -171,6 +219,15 @@ class Motor:
                 NaoExecutada(fim, pendente.ordem, pendente.quantidade, "a Rodada terminou antes do pregão de execução")
             )
         self._estado.fila = []
+        for saida in self._estado.saidas.values():
+            self._fato(
+                fim,
+                "saida_adiada",
+                saida.ativo,
+                saida.id_tese,
+                f"saída por {saida.motivo}: a Rodada terminou antes do leilão de execução",
+            )
+        self._estado.saidas = {}
         return self.resultado()
 
     def resultado(self) -> ResultadoRodada:
@@ -188,6 +245,8 @@ class Motor:
             nao_executadas=tuple(self.nao_executadas),
             recusadas=tuple(self.recusadas),
             eventos=tuple(self.eventos),
+            creditos=tuple(self.creditos),
+            ajustes_corporativos=tuple(self.ajustes_corporativos),
             conta=copy.deepcopy(self.conta),
             acessos_painel=self.painel.acessos,
         )
@@ -223,30 +282,206 @@ class Motor:
         self._estado.rendimento_do_dia = ZERO
 
     def _passo_eventos_corporativos(self, t: date) -> None:
-        log.debug("%s passo 2 (eventos corporativos): ainda não simulado", t)
+        visao = self._visao_de(t)
+        # Cada evento uma vez: os que ficaram aplicáveis depois do pregão anterior (no 1º pregão, o anterior
+        # carregado: um evento de antes da Rodada não se aplica a uma Conta recebida).
+        anterior = self._estado.ultimo_fechamento
+        if anterior is None:
+            antes = self.painel.pregoes_antes(t, 1)
+            anterior = antes[0] if antes else t - timedelta(days=1)
+        for grupo in ev.agrupar(visao.proventos_efetivos(anterior)):
+            self._cancelar_aberturas(t, grupo)
+            self._aplicar_grupo(t, visao, grupo)
+        self._deslistar(t)
+
+    def _cancelar_aberturas(self, t: date, grupo: ev.GrupoEventos) -> None:
+        fica: list[NaFila] = []
+        canceladas: list[Abertura] = []
+        for aceita in self._estado.fila:
+            if (
+                isinstance(aceita, Abertura)
+                and aceita.ordem.ativo == grupo.ticker
+                and ev.cancela_abertura(grupo, aceita.ordem.data_decisao)
+            ):
+                canceladas.append(aceita)
+            else:
+                fica.append(aceita)
+        self._estado.fila = fica
+        tipos = "+".join(p.tipo for p in grupo.razao)
+        for aceita in canceladas:
+            motivo = f"evento corporativo no pregão de execução: {tipos} com data-ex {grupo.data_ex} (oferta cancelada)"
+            self._nao_executar(NaoExecutada(t, aceita.ordem, aceita.quantidade, motivo))
+
+    def _aplicar_grupo(self, t: date, visao: VisaoPregao, grupo: ev.GrupoEventos) -> None:
+        ativo = grupo.ticker
+        posicao = self.conta.posicoes.get(ativo)
+        id_tese = None if posicao is None else posicao.id_tese
+        fatos = ev.aplicar_grupo(
+            self.conta,
+            grupo,
+            na_data_com=self._quantidade_no_fechamento(ativo, grupo.data_com),
+            preco_data_com=lambda: _fechamento_ate(visao, ativo, grupo.data_com),
+            t=t,
+        )
+        tardio = f" (liberado em {t}, depois do data-ex {grupo.data_ex})" if grupo.data_ex < t else ""
+        for fato in fatos:
+            match fato:
+                case ev.DireitoCriado(provento=provento, direito=direito):
+                    pagamento = (
+                        f"pagamento em {direito.data_pagamento}"
+                        if direito.data_pagamento is not None
+                        else "sem data de pagamento na base: crédito no data-ex"
+                    )
+                    self._fato(
+                        t,
+                        "provento_direito",
+                        ativo,
+                        id_tese,
+                        f"{provento.tipo} de {_num(direito.valor_por_acao)} por ação × {direito.quantidade} "
+                        f"(data-com {provento.data_com}); {pagamento}; crédito em {direito.data_credito}{tardio}",
+                    )
+                case ev.SemDireito(provento=provento):
+                    self._fato(
+                        t,
+                        "provento_sem_direito",
+                        ativo,
+                        id_tese,
+                        f"{provento.tipo} com data-com {provento.data_com}: sem posição no fechamento da data-com"
+                        f"{tardio}",
+                    )
+                case ev.SubscricaoIgnorada(provento=provento):
+                    self._fato(
+                        t,
+                        "subscricao_ignorada",
+                        ativo,
+                        id_tese,
+                        f"{provento.tipo} com data-com {provento.data_com}: direito não exercido pelo motor{tardio}",
+                    )
+                case ev.SemEfeito(tipos=tipos, data_ex=data_ex, motivo=motivo):
+                    por_que = (
+                        "a posição da data-com já saiu, nada a ajustar"
+                        if motivo == "posicao_saiu"
+                        else "posição aberta depois da data-com"
+                    )
+                    self._fato(
+                        t,
+                        "evento_sem_efeito",
+                        ativo,
+                        id_tese,
+                        f"{'+'.join(tipos)} com data-ex {data_ex}: {por_que}{tardio}",
+                    )
+                case ev.AjusteAplicado(ajuste=ajuste):
+                    self.ajustes_corporativos.append(ajuste)
+                    self._fato(t, "evento_corporativo", ativo, id_tese, _detalhe_do_ajuste(ajuste) + tardio)
+
+    def _quantidade_no_fechamento(self, ativo: str, d: date) -> int:
+        """Quantidade da posição em `ativo` no fechamento do último pregão processado até `d` (antes do 1º, a da
+        Conta recebida)."""
+        i = bisect.bisect_right(self._estado.fechamentos, d) - 1
+        if i < 0:
+            return self._quantidades_iniciais.get(ativo, 0)
+        return self._estado.quantidades[i].get(ativo, 0)
+
+    def _deslistar(self, t: date) -> None:
+        limite = self.cfg.eventos.deslistagem_pregoes_sem_negocio
+        for ativo in sorted(self.conta.posicoes):
+            ultimo = self._estado.ultimo_negocio.get(ativo)
+            if ultimo is None:
+                continue
+            sem_negocio = ev.deslistagem(
+                ultimo, t, contar_pregoes=self._contar_pregoes_carregados("deslistagem", ativo), limite=limite
+            )
+            if sem_negocio is None:
+                continue
+            posicao = self.conta.posicoes[ativo]
+            execucao = liquidar_deslistado(posicao, self._estado.precos_fechamento[ativo], t, self.conta)
+            self.execucoes.append(execucao)
+            self._fato(
+                t,
+                "deslistagem",
+                ativo,
+                posicao.id_tese,
+                f"{sem_negocio} pregões sem negócio desde {ultimo}: {execucao.quantidade} liquidadas pelo último preço "
+                f"negociado {execucao.preco}, resultado {execucao.resultado:.2f}",
+            )
+
+    def _contar_pregoes_carregados(self, para: str, ativo: str) -> Callable[[date, date], int]:
+        """`painel.contar_pregoes` que falha se o início da contagem cai antes do histórico carregado (a contagem sairia
+        menor: Conta recebida com posição aberta, ou último negócio, antes dos pregões do painel)."""
+
+        def contar(de: date, ate: date) -> int:
+            if de < self.painel.primeiro_pregao:
+                raise RuntimeError(
+                    f"{para} de {ativo}: {de} é antes do primeiro pregão carregado ({self.painel.primeiro_pregao}); "
+                    "carregue o painel com histórico desde essa data"
+                )
+            return self.painel.contar_pregoes(de, ate)
+
+        return contar
 
     def _passo_execucao(self, t: date) -> None:
-        fila, self._estado.fila = self._estado.fila, []
         visao = self._visao_de(t)
+        for saida in list(self._estado.saidas.values()):
+            feita = executar_saida(saida, visao, self.conta, self.cfg)
+            if isinstance(feita, SaidaAdiada):
+                self._fato(t, "saida_adiada", saida.ativo, saida.id_tese, f"saída por {saida.motivo}: {feita.motivo}")
+            elif feita is not None:
+                self._registrar_execucao(feita)
+        # O único ponto de limpeza das saídas, antes das compras: fica a de quem ainda tem posição (adiada ou cortada
+        # pela participação). Uma posição que saiu por outro caminho (evento, gatilho, deslistagem, fechamento) deixa
+        # a saída sem efeito até aqui; como posições só abrem nas compras abaixo, a saída velha nunca alcança uma
+        # posição nova do mesmo ativo.
+        self._estado.saidas = {a: s for a, s in self._estado.saidas.items() if a in self.conta.posicoes}
+        fila, self._estado.fila = self._estado.fila, []
         # Vendas antes das compras: o caixa da venda paga a compra do mesmo leilão.
         for aceita in sorted(fila, key=lambda a: not isinstance(a, Fechamento)):
             resultado = executar(aceita, visao, self.conta, self.cfg)
             if isinstance(resultado, NaoExecutada):
                 self._nao_executar(resultado)
                 continue
-            self.execucoes.append(resultado)
-            detalhe = (
-                f"{resultado.lado} {resultado.quantidade} a {resultado.preco} "
-                f"(abertura {resultado.abertura.normalize():f}, {resultado.slippage_bps} bps), custo {resultado.custo}"
-            )
-            if resultado.motivo_parcial:
-                detalhe += f"; parcial: {resultado.motivo_parcial}"
-            self._registrar(t, "execucao", aceita.ordem, detalhe)
+            self._registrar_execucao(resultado)
 
     def _passo_gatilhos(self, t: date) -> None:
-        log.debug("%s passo 4 (gatilhos de stop/alvo): ainda não simulado", t)
+        visao = self._visao_de(t)
+        for ativo in sorted(self.conta.posicoes):
+            posicao = self.conta.posicoes[ativo]
+            barra = visao.barra(ativo)
+            if barra is None or barra.negocios <= 0:
+                continue
+            # Ação: o gatilho é sempre pelo objeto (a própria ação) e a posição ganha com a alta.
+            disparo = verificar(posicao.gatilhos, barra, alta=True, entrou_no_pregao=posicao.aberta_em == t)
+            if disparo is None:
+                continue
+            lugar = "na abertura (gap)" if disparo.na_abertura else "no pregão"
+            self._fato(
+                t, "gatilho", ativo, posicao.id_tese, f"{disparo.motivo} atingido {lugar} a {_num(disparo.preco)}"
+            )
+            execucao, resta = executar_gatilho(posicao, disparo, barra, visao, self.conta, self.cfg)
+            if execucao is not None:
+                self._registrar_execucao(execucao)
+            if resta > 0 and ativo not in self._estado.saidas:
+                self._agendar_saida(t, posicao, disparo.motivo, f"{resta} sem execução no pregão do gatilho")
+
+    def _agendar_saida(self, t: date, posicao: Posicao, motivo: MotivoSaida, detalhe: str) -> None:
+        """Agenda a saída da posição (quem chama confere que o ativo ainda não tem saída agendada)."""
+        self._estado.saidas[posicao.ativo] = Saida(posicao.ativo, posicao.id_tese, motivo, t)
+        self._fato(
+            t, "saida_agendada", posicao.ativo, posicao.id_tese, f"saída por {motivo} na abertura seguinte: {detalhe}"
+        )
 
     def _passo_proventos_e_cdi(self, t: date) -> None:
+        for credito in ev.creditar_direitos(self.conta, t):
+            self.creditos.append(credito)
+            posicao = self.conta.posicoes.get(credito.ativo)
+            ir = f", IR retido {credito.ir_retido}" if credito.tipo == "jcp" else ""
+            self._fato(
+                t,
+                "provento_credito",
+                credito.ativo,
+                None if posicao is None else posicao.id_tese,
+                f"{credito.tipo} (data-com {credito.data_com}): {credito.quantidade} × "
+                f"{_num(credito.valor_por_acao)} = {credito.bruto}{ir}, líquido {credito.liquido}",
+            )
         anterior = self._estado.caixa_fechamento_anterior
         data_anterior = self._estado.ultimo_fechamento
         if anterior is None or data_anterior is None:
@@ -271,7 +506,21 @@ class Motor:
         log.debug("%s passo 6 (vencimentos e exercícios): ainda não simulado", t)
 
     def _passo_prazos(self, t: date) -> None:
-        log.debug("%s passo 7 (prazos vencidos): ainda não simulado", t)
+        for ativo in sorted(self.conta.posicoes):
+            posicao = self.conta.posicoes[ativo]
+            # Com a saída já agendada (adiada sem negócio, ou sobra de gatilho), o prazo não se registra de novo.
+            if posicao.gatilhos.prazo_pregoes is None or ativo in self._estado.saidas:
+                continue
+            pregoes = self._contar_pregoes_carregados("prazo", ativo)(posicao.aberta_em, t)
+            if prazo_vencido(posicao.gatilhos, pregoes):
+                self._fato(
+                    t,
+                    "prazo_vencido",
+                    ativo,
+                    posicao.id_tese,
+                    f"prazo de {posicao.gatilhos.prazo_pregoes} pregões vencido (aberta em {posicao.aberta_em})",
+                )
+                self._agendar_saida(t, posicao, "prazo", f"{pregoes} pregões na posição")
 
     def _passo_marcacao(self, t: date) -> None:
         visao = self._visao_de(t)
@@ -281,6 +530,9 @@ class Motor:
             if barra is None:
                 raise RuntimeError(f"posição em {ativo} sem nenhum preço até {t}")
             precos[ativo] = barra.fechamento
+            self._estado.ultimo_negocio[ativo] = barra.data
+        self._estado.fechamentos.append(t)
+        self._estado.quantidades.append({a: p.quantidade for a, p in self.conta.posicoes.items()})
         valor = self.conta.valor_posicoes(precos)
         if self.conta.caixa < 0:
             raise RuntimeError(f"{t}: invariante da Conta quebrada (caixa {self.conta.caixa} negativo)")
@@ -360,6 +612,25 @@ class Motor:
     def _registrar(self, t: date, tipo: TipoEvento, ordem: Ordem, detalhe: str) -> None:
         self.eventos.append(Evento(t, tipo, ordem.ativo, ordem.id_tese, detalhe))
 
+    def _fato(self, t: date, tipo: TipoEvento, ativo: str, id_tese: str | None, detalhe: str) -> None:
+        """Registra um fato que não vem de uma Ordem (gatilho, provento, evento corporativo, deslistagem)."""
+        self.eventos.append(Evento(t, tipo, ativo, id_tese, detalhe))
+
+    def _registrar_execucao(self, execucao: Execucao) -> None:
+        self.execucoes.append(execucao)
+        abertura = "" if execucao.abertura is None else f"abertura {execucao.abertura.normalize():f}, "
+        detalhe = (
+            f"{execucao.lado} {execucao.quantidade} a {execucao.preco} "
+            f"({abertura}{execucao.slippage_bps} bps), custo {execucao.custo}"
+        )
+        if execucao.motivo_saida is not None:
+            detalhe += f"; saída por {execucao.motivo_saida}"
+        if execucao.day_trade:
+            detalhe += " (day trade)"
+        if execucao.motivo_parcial:
+            detalhe += f"; parcial: {execucao.motivo_parcial}"
+        self._fato(execucao.data, "execucao", execucao.ativo, execucao.id_tese, detalhe)
+
     def _recusar(self, ordem: Ordem, motivo: str, t: date) -> None:
         self.recusadas.append(Recusada(ordem, motivo))
         self._registrar(t, "ordem_recusada", ordem, motivo)
@@ -374,6 +645,31 @@ PASSOS: tuple[str, ...] = (
     Motor._passo_ordens.__name__.removeprefix("_passo_"),
 )
 """Os nomes dos 10 passos de cada pregão, na ordem (o 10º, `ordens`, é a fase `receber_ordens`)."""
+
+
+def _num(valor: Decimal | None) -> str:
+    """Decimal sem os zeros à direita da escala da base (0.500000000000 → 0.5); "—" para um gatilho ausente."""
+    return "—" if valor is None else f"{valor.normalize():f}"
+
+
+def _fechamento_ate(visao: VisaoPregao, ativo: str, data_com: date) -> Decimal:
+    """O último fechamento de `ativo` até a `data_com` (o preço da fração no evento de razão)."""
+    barra = visao.ultima_barra(ativo, ate=data_com)
+    if barra is None:
+        raise RuntimeError(f"{ativo} sem nenhum preço até a data-com {data_com}: sem preço para a fração do evento")
+    return barra.fechamento
+
+
+def _detalhe_do_ajuste(ajuste: AjusteCorporativo) -> str:
+    frac = ajuste.fracionamento
+    antes, depois = ajuste.gatilhos_antes, ajuste.gatilhos_depois
+    detalhe = (
+        f"{'+'.join(ajuste.tipos)} (razão {_num(frac.razao)}): {frac.quantidade_antes} → {frac.quantidade_depois}; "
+        f"stop {_num(antes.stop)} → {_num(depois.stop)}, alvo {_num(antes.alvo)} → {_num(depois.alvo)}"
+    )
+    if frac.fracao > 0:
+        detalhe += f"; fração {_num(frac.fracao)} em dinheiro: {frac.valor_fracao}"
+    return detalhe
 
 
 def _capital_inicial(conta: Conta | None, cfg: CfgBacktest, informado: Decimal | None) -> Decimal:

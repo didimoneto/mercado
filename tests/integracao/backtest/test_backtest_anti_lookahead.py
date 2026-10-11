@@ -1,6 +1,7 @@
 """Propriedade anti-lookahead do motor (ADR 0010, techspec "Integridade da Avaliação"): com Ordens aleatórias,
 nenhuma leitura do painel passa do pregão corrente (contador instrumentado) e trocar por lixo todos os dados de depois
-de t (preços e quantidades × 1000, CDI × 1000, Universo vazio, IBOV × 1000) não muda nenhum resultado até t."""
+de t (preços e quantidades × 1000, CDI × 1000, Universo vazio, IBOV × 1000, proventos liberados depois × 1000) não
+muda nenhum resultado até t (inclusive gatilhos, proventos, eventos corporativos e deslistagem)."""
 
 from __future__ import annotations
 
@@ -24,7 +25,7 @@ _PADRAO = cfg_backtest_padrao()
 CFG: CfgBacktest = _PADRAO.model_copy(
     update={"risco": _PADRAO.risco.model_copy(update={"teto_ativo": Decimal("0.5"), "exigir_stop": False})}
 )
-ATIVOS = ("BOVA11", "PETR4", "VALE3", "ITUB4")
+ATIVOS = ("BOVA11", "PETR4", "VALE3", "BBDC4", "OGXP3", "ITUB4")  # ITUB4: fora do Universo
 
 
 def _rodar_instrumentado(painel: PainelPIT, ordens: list[Ordem]) -> ResultadoRodada:
@@ -49,6 +50,8 @@ def _ate(resultado: ResultadoRodada, t: date) -> tuple[object, ...]:
         [x for x in resultado.nao_executadas if x.data <= t],
         [r for r in resultado.recusadas if r.ordem.data_decisao <= t],
         [ev for ev in resultado.eventos if ev.data <= t],
+        [c for c in resultado.creditos if c.data <= t],
+        [a for a in resultado.ajustes_corporativos if a.data <= t],
     )
 
 
@@ -81,7 +84,7 @@ def test_futuro_adulterado_nao_muda_o_passado(ordens: list[Ordem], corte: int):
     assert _ate(original, t) == _ate(adulterado, t)
 
 
-@pytest.mark.parametrize("corte", [0, 4, 10, 20, 40, 58])
+@pytest.mark.parametrize("corte", [0, 4, 10, 14, 20, 39, 40, 44, 58])
 def test_adulteracao_com_ordens_fixas_pela_base_em_disco(tmp_path: Path, corte: int):
     """O mesmo pelo caminho de produção: base gravada em disco e Rodada do Split (`executar_rodada`: `BaseEm(fim)` →
     `painel_da_base` → motor). A conferência por fase de `maior_data_lida` fica no teste de propriedade acima."""
@@ -93,6 +96,7 @@ def test_adulteracao_com_ordens_fixas_pela_base_em_disco(tmp_path: Path, corte: 
         _ordem("VALE3", 25, "fechar", None, 1),
         _ordem("PETR4", 41, "fechar", None, 1),
         _ordem("PETR4", 45, "abrir", Decimal("0.02"), 2),
+        *b.ordens_eventos(),
     ]
     pedido = PedidoRodada("treino")
     original = executar_rodada(ordens, pedido, CFG, cfg_dados=b.gravar_base(tmp_path / "o"))

@@ -7,8 +7,10 @@ faz "100% CDI" bater exatamente com o CDI acumulado).
 Invariantes (testadas a cada operação): caixa nunca negativo, nenhuma posição negativa ou zerada guardada (venda a
 descoberto é proibida) e patrimônio = caixa + valor de mercado das posições. O custo médio por ação inclui os custos
 de compra (base do IR, regra brasileira do custo médio ponderado); a venda não muda o custo médio do que sobra.
-Direitos, IR a pagar e prejuízos são só estado nesta etapa: proventos entram com os eventos e o IR com a apuração
-mensal.
+Desdobramento, grupamento e bonificação (`aplicar_razao`) multiplicam a quantidade pela razão do evento e preservam
+o custo total (o custo médio é dividido pela razão); a fração de ação é liquidada em dinheiro. Direitos a proventos
+são criados e creditados por `backtest.eventos`. IR a pagar e prejuízos são só estado nesta etapa (o IR entra com a
+apuração mensal).
 """
 
 from __future__ import annotations
@@ -16,13 +18,16 @@ from __future__ import annotations
 from collections.abc import Mapping
 from dataclasses import dataclass, field, replace
 from datetime import date
-from decimal import ROUND_HALF_UP, Decimal
+from decimal import ROUND_FLOOR, ROUND_HALF_UP, Decimal
 
 from mercado.backtest.ordens import CONVICCOES, Gatilhos
 from mercado.regras.custos import CENTAVO
 from mercado.regras.tributacao import Categoria
 
 ZERO = Decimal(0)
+CASAS_QUANTIDADE = Decimal("0.000001")
+"""Quantidade × razão é arredondada a 6 casas antes de separar a fração: a razão da base vem com 12 casas e uma
+dízima (grupamento 7:1 = 0,142857142850) daria 99,999999995 ações em vez de 100."""
 
 
 def ao_centavo(valor: Decimal) -> Decimal:
@@ -68,14 +73,33 @@ class Posicao:
 
 @dataclass(frozen=True)
 class Direito:
-    """Direito a um provento em dinheiro, nascido na data-com e creditado no pagamento."""
+    """Direito a um provento em dinheiro de quem tinha a posição no fechamento da data-com, creditado no primeiro
+    pregão a partir de `data_credito` (ver `backtest.eventos`)."""
 
     ativo: str
     tipo: str
     data_com: date
     data_pagamento: date | None
+    """A data de pagamento informada pela B3 (nula na maior parte do histórico)."""
+    data_credito: date
+    """Quando o motor credita: o pagamento informado ou, sem ele, o pregão em que o direito nasceu."""
     quantidade: int
     valor_por_acao: Decimal
+    """Valor bruto por ação (no JCP, antes do IR retido)."""
+
+
+@dataclass(frozen=True)
+class Fracionamento:
+    """Resultado de um desdobramento, grupamento ou bonificação numa posição: a quantidade antes e depois, a fração
+    de ação liquidada em dinheiro e o ganho dessa fração sobre o custo médio (base do IR)."""
+
+    ativo: str
+    razao: Decimal
+    quantidade_antes: int
+    quantidade_depois: int
+    fracao: Decimal
+    valor_fracao: Decimal
+    resultado_fracao: Decimal
 
 
 @dataclass(frozen=True)
@@ -171,6 +195,37 @@ class Conta:
         else:
             self.posicoes[ativo] = replace(atual, quantidade=atual.quantidade - quantidade)
         return Venda(ativo, quantidade, bruto, custo, resultado)
+
+    def aplicar_razao(self, ativo: str, razao: Decimal, preco_fracao: Decimal, gatilhos: Gatilhos) -> Fracionamento:
+        """Multiplica a posição em `ativo` pela `razao` do evento (ações depois ÷ antes), com o mesmo custo total.
+
+        A fração de ação é vendida a `preco_fracao` (preço por ação depois do evento), creditada ao centavo e sem
+        custo; se não sobra nenhuma ação inteira, a posição sai. `gatilhos` são os da posição já ajustados."""
+        atual = self.posicoes.get(ativo)
+        if atual is None:
+            raise PosicaoInsuficiente(f"sem posição em {ativo} para o evento")
+        if razao <= 0:
+            raise ValueError(f"razão do evento precisa ser positiva, veio {razao}")
+        exata = (atual.quantidade * razao).quantize(CASAS_QUANTIDADE, rounding=ROUND_HALF_UP)
+        inteira = int(exata.to_integral_value(rounding=ROUND_FLOOR))
+        fracao = exata - inteira
+        custo_medio = atual.quantidade * atual.custo_medio / exata
+        valor_fracao = ao_centavo(fracao * preco_fracao)
+        if valor_fracao > 0:
+            self.creditar(valor_fracao)
+        if inteira == 0:
+            del self.posicoes[ativo]
+        else:
+            self.posicoes[ativo] = replace(atual, quantidade=inteira, custo_medio=custo_medio, gatilhos=gatilhos)
+        return Fracionamento(
+            ativo=ativo,
+            razao=razao,
+            quantidade_antes=atual.quantidade,
+            quantidade_depois=inteira,
+            fracao=fracao,
+            valor_fracao=valor_fracao,
+            resultado_fracao=valor_fracao - fracao * custo_medio,
+        )
 
     def ajustar_gatilhos(self, ativo: str, gatilhos: Gatilhos) -> None:
         atual = self.posicoes.get(ativo)

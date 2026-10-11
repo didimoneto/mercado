@@ -100,6 +100,17 @@ def test_ultima_barra_cobre_pregao_sem_negocio():
     assert ultima is not None and ultima.data == P[9]
 
 
+def test_ultima_barra_ate_uma_data_passada():
+    """O último fechamento até a data-com de um evento, mesmo que o ativo tenha negociado depois dela."""
+    visao = b.painel().em(P[12])
+    ate_10 = visao.ultima_barra("VALE3", ate=b.SEM_NEGOCIO_VALE3)  # sem negócio no 10: o do 9
+    assert ate_10 is not None and ate_10.data == P[9]
+    ate_11 = visao.ultima_barra("VALE3", ate=P[11])
+    assert ate_11 is not None and ate_11.data == P[11]
+    with pytest.raises(AcessoFuturoError):
+        visao.ultima_barra("VALE3", ate=P[13])
+
+
 def test_volume_medio_conta_sem_negocio_como_zero():
     visao = b.painel().em(P[11])  # janela de 21 pregões alcança só os 11 anteriores, um deles sem negócio
     assert visao.volume_medio("VALE3", 21) == Decimal("3000000.00") * 10 / 11
@@ -110,9 +121,9 @@ def test_volume_medio_conta_sem_negocio_como_zero():
 def test_universo_do_mes_vigente():
     painel = b.painel()
     fevereiro = max(d for d in P if d.month == 2)
-    assert painel.em(fevereiro).universo() == {"BOVA11", "PETR4", "VALE3"}
+    assert painel.em(fevereiro).universo() == {"BOVA11", "PETR4", "VALE3", "BBDC4", "OGXP3"}
     marco = painel.em(min(d for d in P if d.month == 3))
-    assert marco.universo() == {"BOVA11", "PETR4"}
+    assert marco.universo() == {"BOVA11", "PETR4", "BBDC4"}
     assert marco.objetos_opcoes() == {"PETR4"}
 
 
@@ -219,3 +230,44 @@ def test_painel_da_base_vai_do_primeiro_ao_ultimo_pregao_do_periodo(tmp_path: Pa
         assert (painel.inicio, painel.fim) == (P[0], max(d for d in P if d <= date(2012, 2, 5)))
         with pytest.raises(SemPregoes, match="não tem pregões"):
             painel_da_base(base, date(2012, 3, 28))
+
+
+def test_contar_pregoes_inclusive():
+    painel = b.painel()
+    assert painel.contar_pregoes(P[3], P[3]) == 1
+    assert painel.contar_pregoes(P[3], P[7]) == 5
+    assert painel.contar_pregoes(P[7], P[3]) == 0
+    assert painel.contar_pregoes(date(2012, 2, 18), date(2012, 2, 23)) == 2  # carnaval: 20 e 21 sem pregão
+
+
+def test_proventos_efetivos_entregam_cada_evento_uma_vez_no_data_ex():
+    """Pedidos pregão a pregão com o pregão anterior, os eventos saem cada um no seu `efetivo_em`; o tardio (data-ex
+    no pregão 43, liberado no 45) sai no pregão da liberação."""
+    painel = b.painel()
+    entregues: dict[date, list[str]] = {}
+    anterior = None
+    for t in P:
+        lote = painel.em(t).proventos_efetivos(anterior)
+        if lote:
+            entregues[t] = [p.tipo for p in lote]
+        anterior = t
+    assert entregues == {
+        P[15]: ["dividendo", "jcp"],
+        P[21]: ["subscricao"],
+        P[40]: ["desdobramento"],
+        P[45]: ["dividendo"],
+    }
+
+
+def test_proventos_efetivos_nao_entregam_data_ex_futuro_mesmo_liberado():
+    visao = b.painel().em(P[14])  # dividendo e JCP liberados no pregão 6, data-ex no 15
+    assert visao.proventos_efetivos(None) == ()
+    assert len(b.painel().em(P[15]).proventos_efetivos(None)) == 2
+
+
+def test_provento_tardio_nao_aparece_antes_da_liberacao():
+    painel = b.painel()
+    assert painel.em(P[44]).proventos_efetivos(P[42]) == ()
+    (tardio,) = painel.em(P[45]).proventos_efetivos(P[44])
+    assert (tardio.data_ex, tardio.liberado_em, tardio.efetivo_em) == (P[43], P[45], P[45])
+    assert painel.maior_data_lida is not None and painel.maior_data_lida <= P[45]

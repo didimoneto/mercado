@@ -1,4 +1,4 @@
-"""Parâmetros do motor em `config/backtest.yaml`: capital inicial, Regras de risco, lote e execução.
+"""Parâmetros do motor em `config/backtest.yaml`: capital inicial, Regras de risco, lote, execução e eventos.
 
 As Regras de risco são parâmetros versionados em configuração, editáveis pelo revisor (ADR 0004, RF-12) e
 registrados em cada Rodada. Os números ficam como texto no YAML (float é recusado, como nas regras de mercado) e
@@ -103,6 +103,14 @@ class CfgExecucao(ModeloRegra):
         return faixas
 
 
+class CfgEventos(ModeloRegra):
+    """Eventos da Conta simulada que não vêm de uma Ordem (deslistagem)."""
+
+    deslistagem_pregoes_sem_negocio: int = Field(ge=1)
+    """Pregões seguidos sem negócio depois dos quais uma posição é dada como deslistada e liquidada pelo último
+    preço negociado (a base não traz a data de deslistagem; ver `backtest.eventos`)."""
+
+
 class CfgBacktest(ModeloRegra):
     versao: str = Field(min_length=1)
     """Identifica a configuração na Rodada (o revisor troca a versão ao editar)."""
@@ -110,6 +118,7 @@ class CfgBacktest(ModeloRegra):
     risco: CfgRisco
     lote: CfgLote
     execucao: CfgExecucao
+    eventos: CfgEventos
 
 
 def carregar_cfg_backtest(arquivo: Path | None = None) -> CfgBacktest:

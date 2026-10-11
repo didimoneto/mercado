@@ -1,4 +1,4 @@
-"""`config/backtest.yaml` (Regras de risco, lote, execução) e os Splits da Rodada."""
+"""`config/backtest.yaml` (Regras de risco, lote, execução, eventos) e os Splits da Rodada."""
 
 from __future__ import annotations
 
@@ -37,6 +37,7 @@ def test_config_padrao_tem_os_valores_da_techspec():
         (Decimal("5000000"), Decimal(25)),
         (Decimal(0), Decimal(50)),
     ]
+    assert cfg.eventos.deslistagem_pregoes_sem_negocio == 21
 
 
 def test_config_de_benchmark_so_relaxa_tetos_e_stop():
@@ -169,3 +170,12 @@ def test_teste_travado_sem_pedido_explicito():
 def test_split_desconhecido():
     with pytest.raises(SplitDesconhecido, match="desconhecido"):
         split_da_rodada("paper")
+
+
+def test_deslistagem_precisa_de_pelo_menos_um_pregao(tmp_path: Path):
+    bruto = yaml.safe_load(ARQUIVO_CFG_BACKTEST.read_text(encoding="utf-8"))
+    bruto["eventos"]["deslistagem_pregoes_sem_negocio"] = 0
+    arquivo = tmp_path / "backtest.yaml"
+    arquivo.write_text(yaml.safe_dump(bruto), encoding="utf-8")
+    with pytest.raises(ValueError, match="deslistagem_pregoes_sem_negocio"):
+        carregar_cfg_backtest(arquivo)
