@@ -22,7 +22,9 @@ código com o mesmo ISIN); nos eventos, o ISIN informado. `ticker` é o do ISIN 
 a razão do evento (`mercado.regras.ajuste.razao_do_fator_b3`), `data_ex` o pregão seguinte à data-com,
 `publicado_em` a data de aprovação e `liberado_em` o pregão seguinte
 (`mercado.regras.liberacao.liberado_provento`); `liberado_apos_data_com` marca o alerta da Tarefa 8.0.
-Eventos com data-com antes do primeiro pregão da base não mudam nenhum preço dela e ficam de fora.
+Eventos com data-com antes do primeiro pregão da base não mudam nenhum preço dela e ficam de fora, assim
+como os eventos errados da B3 listados em `config/regras/correcoes_proventos.yaml` (`mercado.regras.correcoes`;
+contados no diagnóstico como `provento_corrigido`).
 """
 
 from __future__ import annotations
@@ -62,6 +64,7 @@ from mercado.raw.armazem import Armazem, LinhaManifesto, ResultadoDownload
 from mercado.regras.ajuste import TIPOS_DE_RAZAO, TIPOS_SEM_AJUSTE, data_ex, razao_do_fator_b3
 from mercado.regras.calendario import Calendario, CalendarioIndisponivel
 from mercado.regras.classes import TPMERC_LOTE, expr_emissor_do_ticker, ticker_da_especie
+from mercado.regras.correcoes import CorrecoesProventos
 from mercado.regras.liberacao import liberado_provento, provento_liberado_depois_da_data_com
 from mercado.tabelas.escrita import anos_gravados, caminho_particao, escrever_tabelas
 from mercado.tabelas.registro import REGISTRO
@@ -233,7 +236,7 @@ class _EventoSocietario(_EventoBase):
 
 _Evento = _Dinheiro | _EventoSocietario
 
-TipoOcorrencia = Literal["rotulo_ignorado", "invalido", "sem_ativo", "anterior_a_base"]
+TipoOcorrencia = Literal["rotulo_ignorado", "invalido", "sem_ativo", "anterior_a_base", "corrigido"]
 
 
 @dataclass(frozen=True)
@@ -336,6 +339,7 @@ class DiagnosticoProventos:
     invalidos: list[str] = field(default_factory=list)  # linhas sem data ou valor coerente
     erros: dict[str, str] = field(default_factory=dict)  # emissor (ou "empresas") -> por que ficou sem cópia
     liberados_apos_data_com: int = 0
+    corrigidos: list[str] = field(default_factory=list)  # ignorados por `config/regras/correcoes_proventos.yaml`
 
     def problemas(self) -> list[Problema]:
         onde = f"{FONTE}/{TABELA.nome}"
@@ -365,6 +369,7 @@ class DiagnosticoProventos:
         for check, itens, texto in (
             ("provento_sem_ativo", self.sem_ativo, "evento(s) sem ativo correspondente no COTAHIST"),
             ("provento_invalido", self.invalidos, "linha(s) com data ou valor fora do esperado"),
+            ("provento_corrigido", self.corrigidos, "evento(s) da B3 ignorado(s) pela lista de correções"),
         ):
             if itens:
                 problemas.append(
@@ -388,12 +393,22 @@ class B3ProventosFonte:
     """Proventos da B3 integrados ao armazém: pendentes -> baixar -> disponíveis -> normalizar.
 
     `ativos` vem de `ativos_do_cotahist` (a base precisa ter o COTAHIST carregado), `calendario` dá a
-    data-ex e o `liberado_em` e `pagina` é o pageSize das consultas paginadas (`Config.b3.pagina_proventos`).
+    data-ex e o `liberado_em`, `pagina` é o pageSize das consultas paginadas (`Config.b3.pagina_proventos`) e
+    `correcoes` diz os eventos errados da B3 a ignorar (`carregar_correcoes()`, de
+    `config/regras/correcoes_proventos.yaml`, passado por quem monta a fonte, como as ETFs do COTAHIST).
     """
 
     nome = FONTE
 
-    def __init__(self, armazem: Armazem, *, ativos: pl.DataFrame, calendario: Calendario, pagina: int):
+    def __init__(
+        self,
+        armazem: Armazem,
+        *,
+        ativos: pl.DataFrame,
+        calendario: Calendario,
+        pagina: int,
+        correcoes: CorrecoesProventos,
+    ):
         faltam = set(_SCHEMA_ATIVOS) - set(ativos.columns)
         if faltam:
             raise ValueError(f"`ativos` sem as colunas {sorted(faltam)} (use `ativos_do_cotahist`)")
@@ -401,6 +416,7 @@ class B3ProventosFonte:
         self._ativos = ativos
         self._calendario = calendario
         self._pagina = pagina
+        self._correcoes = correcoes
 
     # --- download ---------------------------------------------------------------------------
 
@@ -460,17 +476,12 @@ class B3ProventosFonte:
         por_consulta: dict[Consulta, dict[date, list[tuple[BrutoProvento, LinhaManifesto]]]] = defaultdict(
             lambda: defaultdict(list)
         )
-        vistos: set[BrutoProvento] = set()  # `conferir` já usa a última linha ok do caminho
-        for linha in self._armazem.manifesto(FONTE):
-            if not linha.ok:
-                continue
+        prefixo = f"{FONTE}/{endpoint}/" if endpoint is not None else None
+        for linha in self._armazem.ultimos_ok(FONTE, prefixo=prefixo):
             bruto = BrutoProvento.do_caminho(linha.caminho)
             if bruto is None:
                 log.warning("%s: bruto com nome inesperado ignorado: %s", FONTE, linha.caminho)
                 continue
-            if (endpoint is not None and bruto.endpoint != endpoint) or bruto in vistos:
-                continue
-            vistos.add(bruto)
             por_consulta[bruto.consulta][bruto.dia].append((bruto, linha))
         brutos: dict[BrutoProvento, ResultadoDownload] = {}
         for consulta, por_dia in por_consulta.items():
@@ -567,6 +578,7 @@ class B3ProventosFonte:
             invalidos=por_tipo["invalido"],
             erros=erros,
             liberados_apos_data_com=int(df["liberado_apos_data_com"].sum()),
+            corrigidos=por_tipo["corrigido"],
         )
         return {TABELA.nome: df}, diag
 
@@ -597,6 +609,11 @@ class B3ProventosFonte:
             if isin is None or ticker is None:
                 descricao = f"{evento.emissor} {evento.ativo_informado} {evento.tipo} {evento.data_com.isoformat()}"
                 ocorrencias.append(_Ocorrencia("sem_ativo", descricao))
+                continue
+            motivo = self._correcoes.motivo(isin, evento.tipo, evento.data_com)
+            if motivo is not None:
+                descricao = f"{ticker} {evento.tipo} {evento.data_com.isoformat()}: {motivo}"
+                ocorrencias.append(_Ocorrencia("corrigido", descricao))
                 continue
             try:
                 ex: date | None = data_ex(evento.data_com, cal)

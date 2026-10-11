@@ -1,0 +1,28 @@
+# Log da Tarefa 9 - Atualização incremental, carga real e testes de rede
+Data: 2026-10-11T01:00:00Z
+Status: completed
+
+## Resumo da Execucao
+- `mercado.orquestrador`: etapas cotahist → b3_indices → b3_proventos → macro → universo → gregas → cvm_cadastro → cvm_ipe → cvm_demonstracoes; fonte que levanta vira crítico `etapa_falhou` e as outras seguem; Ctrl+C propaga (CLI sai com 130); fim = executar_qualidade + gravar_qualidade (0 apta, 2 não apta, 1 erro sem estado novo).
+- CLI `carregar [--desde] [--fontes] [--no-conferir-yahoo]` e `atualizar [--fontes] [--no-conferir-yahoo]` reais; "pregão D ainda não publicado" na última linha sem mudar o código.
+- `atualizar`: Universo do último ano gravado; gregas só dos pregões novos (`atualizar_gregas`).
+- `cvm.versoes_por_carga` (40) com prioridade para as companhias do Universo.
+- m8 da review 4.0: `Armazem.ultimos_ok` (QUALIFY no DuckDB) + índice `downloads_caminho` (7,7 s → 0,26 s; 15,2 s → 1,1 s com 610 mil linhas).
+- Carga real completa em `data/` (2010-01-04 a 2026-10-09): ~2 h 15 min de etapas; `data/` 2,2 GB. Base NÃO apta: divergência Yahoo 90,0% (lacunas de eventos em ações da B3, evento falso ITUB 2011, consulta de dinheiro por nome com "/"); PENDENCIAS #9.
+- `atualizar` 2× na base real: 240 Parquets idênticos; ~4 min cada.
+
+## Arquivos Modificados
+- Novos: src/mercado/orquestrador.py, tests/unit/test_orquestrador.py, tests/integracao/test_atualizar.py, tests/rede/test_pontos_a_validar_rede.py, tasks/prd-dados-b3/memory/task_9.md, tasks/prd-dados-b3/9_task_verification.md
+- Alterados: src/mercado/cli.py, src/mercado/config.py, config/dados.yaml, src/mercado/derivados/opcoes_gregas.py, src/mercado/raw/armazem.py, src/mercado/fontes/b3_proventos.py, tests/unit/{test_cli,test_config}.py, tests/unit/raw/test_armazem.py, tests/unit/derivados/test_gregas_pipeline.py, tasks/prd-dados-b3/{techspec.md,9_task.md,tasks.md,memory/MEMORY.md}, tasks/PENDENCIAS.md
+- Dados (fora do git): data/parquet/* (todas as tabelas), data/raw/*, data/estado.json (apta=false), data/qualidade/2026101{0,1}T*.md, data/logs/carga_task9{,_cvm}.out
+
+## Testes Executados
+- uv run pytest -q: 1680 passed, 35 deselected (baseline 1648 passed)
+- uv run pytest -m rede: 19 passed, 1 failed (divergência Yahoo 90,0% < 98%, pendência do usuário)
+- ruff check/format: ok; mypy (strict): ok
+
+## Erros Encontrados
+- Teste antigo de CLI (`test_subcomandos_vazios_avisam`) passou a rodar a carga real e baixou 1,1 GB num tmp: suíte interrompida, tmp apagado, testes de CLI agora trocam `orquestrador.ETAPAS` e o Yahoo.
+- `-p no:logging` desligou o caplog (11 erros falsos); suíte final sem a opção.
+- ENET com timeouts intermitentes (~7 min por documento que não responde): carga encerrada com SIGTERM (SIGINT é ignorado em processo lançado em background por shell não interativa) e retomada com `--fontes cvm_demonstracoes` (0 ZIPs e 0 documentos já baixados pedidos de novo).
+- Divergência Yahoo 90,0%: diagnosticada, correção depende de decisão do usuário (PENDENCIAS #9).

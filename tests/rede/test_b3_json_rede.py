@@ -18,6 +18,7 @@ from mercado.fontes.b3_proventos_brutos import BrutoProvento, Emissor, item_dinh
 from mercado.raw.armazem import Armazem
 from mercado.raw.http import Http
 from mercado.regras.calendario import Calendario, calendario_da_base
+from mercado.regras.correcoes import carregar_correcoes
 
 pytestmark = pytest.mark.rede
 
@@ -56,7 +57,9 @@ def test_proventos_reais_da_petr_e_lacuna_de_deslistado(tmp_path: Path, calendar
     )
     petr, llxl = Emissor("PETR", "PETROBRAS"), Emissor("LLXL", "LLX LOG")
     with Http(cfg.http) as http, Armazem(cfg, http, carga_id="rede") as armazem:
-        fonte = B3ProventosFonte(armazem, ativos=ativos, calendario=calendario, pagina=120)
+        fonte = B3ProventosFonte(
+            armazem, ativos=ativos, calendario=calendario, pagina=120, correcoes=carregar_correcoes()
+        )
         for item in (item_dinheiro(petr, 1, 120), item_eventos(petr), item_dinheiro(llxl, 1, 120), item_eventos(llxl)):
             resultado = fonte.baixar(item)
             assert resultado.ok, resultado.erro

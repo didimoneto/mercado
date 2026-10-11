@@ -5,9 +5,11 @@ import polars as pl
 import pytest
 from typer.testing import CliRunner
 
+from mercado import orquestrador
 from mercado.carga import log_da_carga, novo_carga_id
 from mercado.cli import app
 from mercado.config import carregar_config
+from mercado.fontes import yahoo_conferencia
 from mercado.qualidade.estado import Estado, gravar_estado
 from mercado.tabelas.escrita import escrever_tabelas
 from mercado.tabelas.schemas import TIPO_QUALIDADE
@@ -17,7 +19,14 @@ runner = CliRunner()
 
 @pytest.fixture(autouse=True)
 def dados_temporarios(monkeypatch, tmp_path):
+    """Base vazia em `MERCADO_DATA`; `carregar`/`atualizar` sem etapas e sem Yahoo (nada vai para a rede)."""
     monkeypatch.setenv("MERCADO_DATA", str(tmp_path))
+    monkeypatch.setattr(orquestrador, "ETAPAS", ())
+
+    def sem_yahoo(*_):
+        raise yahoo_conferencia.ConferenciaIndisponivel("teste offline")
+
+    monkeypatch.setattr(yahoo_conferencia, "obter_yahoo", sem_yahoo)
     return tmp_path
 
 
@@ -34,18 +43,17 @@ def test_dados_help_lista_os_subcomandos():
         assert sub in r.output
 
 
-@pytest.mark.parametrize(
-    "args",
-    [
-        ["dados", "carregar"],
-        ["dados", "carregar", "--desde", "2015-01-01", "--fontes", "cotahist"],
-        ["dados", "atualizar"],
-    ],
-)
-def test_subcomandos_vazios_avisam_e_saem_com_erro(args):
+@pytest.mark.parametrize("args", [["dados", "carregar"], ["dados", "atualizar"]])
+def test_carga_numa_base_vazia_termina_na_qualidade_e_sai_nao_apta(args):
     r = runner.invoke(app, args)
-    assert r.exit_code == 1
-    assert "ainda não implementado" in r.output
+    assert r.exit_code == 2, r.output
+    assert "tabela_vazia" in r.output and "base NÃO apta (último pregão nenhum)" in r.output
+
+
+def test_fonte_desconhecida_sai_com_uso_invalido():
+    r = runner.invoke(app, ["dados", "carregar", "--desde", "2015-01-01", "--fontes", "cotahist"])
+    assert r.exit_code == 2
+    assert "fontes desconhecidas: ['cotahist']" in r.output  # nenhuma etapa neste teste
 
 
 def test_consultar_exige_data():
@@ -64,8 +72,8 @@ def test_carregar_escreve_log_da_carga(dados_temporarios):
     assert len(logs) == 1
     texto = logs[0].read_text()
     assert logs[0].stem in r.output  # carga_id informado ao usuário
-    assert "carregar" in texto and "ainda não implementado" in texto
-    assert "2010-01-01" in texto  # parâmetros registrados
+    assert "início de 'carregar'" in texto
+    assert "desde=2010-01-01" in texto  # parâmetros registrados
 
 
 def test_novo_carga_id_e_ordenavel_e_em_utc():

@@ -107,6 +107,15 @@ class UniversoConfig(_Imutavel):
     objetos_opcoes: int = Field(6, ge=1)
 
 
+class CvmConfig(_Imutavel):
+    """Carga da CVM pela orquestração (`mercado.orquestrador`)."""
+
+    # Versões anteriores de DFP/ITR baixadas do ENET por carga (~30 s e ~3,7 MB gravados cada; fila priorizada pelas
+    # companhias do Universo). As ~7.550 versões de 2010–2026 somam ~63 h e ~28 GB: o limite deixa cada carga curta e
+    # o disco sob controle; cargas seguidas continuam a fila de onde pararam. 0 = não baixa versões.
+    versoes_por_carga: int = Field(40, ge=0)
+
+
 class GregasConfig(_Imutavel):
     """Vol implícita e gregas das opções do Universo (RF-25/26; `mercado.derivados.opcoes_gregas`)."""
 
@@ -171,6 +180,7 @@ class Config(_Imutavel):
     b3: B3Config = Field(default_factory=B3Config)
     universo: UniversoConfig = Field(default_factory=UniversoConfig)
     gregas: GregasConfig = Field(default_factory=GregasConfig)
+    cvm: CvmConfig = Field(default_factory=CvmConfig)
     qualidade: QualidadeConfig = Field(default_factory=QualidadeConfig)
 
     @property

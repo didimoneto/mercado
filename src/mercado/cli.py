@@ -1,10 +1,10 @@
-"""Linha de comando `mercado`. No grupo `dados`, `consultar` e `qualidade` funcionam; `carregar` e
-`atualizar` ainda são cascas (Tarefa 9.0: terminam com `executar_qualidade` + `gravar_qualidade` e
-`codigo_de_saida`, como `qualidade`).
+"""Linha de comando `mercado`. Grupo `dados`: `carregar`, `atualizar` (orquestrados por `mercado.orquestrador` e
+terminados pela qualidade), `qualidade` e `consultar`.
 
 Códigos de saída do grupo `dados` (techspec `dados-b3`, `mercado.qualidade.estado`): 0 = base apta, 2 = base
-não apta (ou uso inválido), 1 = erro. `consultar --permitir-nao-apta` sai com 0 mesmo numa base não apta (só
-para exploração).
+não apta (ou uso inválido), 1 = erro (sem estado novo; Ctrl+C numa carga sai com 130). `atualizar` com o pregão
+do dia ainda não publicado avisa no fim e não muda o código. `consultar --permitir-nao-apta` sai com 0 mesmo numa
+base não apta (só para exploração).
 
 Grupo `vault` (techspec `memoria-vault`): `integridade` sai com 0 sem problemas, 1 com problemas (ou se o
 Vault não pode ser lido) e 2 em uso inválido; `materializar` sai com 0 e imprime o caminho da cópia, 1 se a
@@ -24,7 +24,7 @@ from __future__ import annotations
 
 import logging
 import sys
-from datetime import UTC, date, datetime
+from datetime import UTC, date, datetime, time
 from pathlib import Path
 from typing import Annotated
 
@@ -32,13 +32,15 @@ import duckdb
 import polars as pl
 import typer
 
+from mercado import orquestrador
 from mercado.carga import log_da_carga, novo_carga_id
 from mercado.config import AVALIACAO_PADRAO, COPIAS_VAULT_PADRAO, RUNS_AVALIACAO, VAULT_PADRAO, carregar_config
 from mercado.fontes import yahoo_conferencia
 from mercado.pit.base_em import BaseEm, BaseNaoApta
 from mercado.problemas import Severidade, formatar_markdown, formatar_texto, tem_critico
-from mercado.qualidade.estado import SAIDA_ERRO, codigo_de_saida
+from mercado.qualidade.estado import SAIDA_ERRO, SAIDA_NAO_APTA, codigo_de_saida
 from mercado.qualidade.execucao import executar_qualidade, gravar_qualidade
+from mercado.regras import FUSO_B3
 from mercado.regras.calendario import CalendarioIndisponivel, calendario_da_base
 from mercado.tabelas.schemas import SchemaInvalido
 from mercado.vault.aprovar import ResultadoAprovacao, aprovar
@@ -78,43 +80,104 @@ vault = typer.Typer(help="Vault de conhecimento (knowledge/).", no_args_is_help=
 app.add_typer(vault, name="vault")
 
 _FORMATO_DATA = ["%Y-%m-%d"]
+_INICIO = datetime.combine(orquestrador.INICIO, time())  # padrão de `carregar --desde`
 
 
-def _mensagem_nao_implementado(comando: str, tarefa: str) -> str:
-    return f"mercado dados {comando}: ainda não implementado ({tarefa} do PRD dados-b3)"
+SAIDA_INTERROMPIDA = 130  # Ctrl+C: rodar de novo retoma pelo manifesto
+
+_OPCAO_YAHOO = typer.Option(
+    help="Confere o preço ajustado com o Yahoo Finance (rede; precisa de `uv sync --extra conferencia`)."
+)
+_OPCAO_FONTES = typer.Option(help=f"Só estas fontes (repita a opção): {', '.join(orquestrador.NOMES)}.")
 
 
-def _nao_implementado(comando: str, tarefa: str) -> typer.Exit:
-    typer.echo(_mensagem_nao_implementado(comando, tarefa), err=True)
-    return typer.Exit(code=1)
+def _agora() -> datetime:
+    """O instante da carga (os testes trocam para fixar o dia)."""
+    return datetime.now(UTC)
 
 
-def _carga_nao_implementada(comando: str, tarefa: str, **parametros: object) -> typer.Exit:
-    """Abre o log da carga (`data/logs/<carga_id>.log`), registra o início e encerra com erro."""
+def _executar_carga(
+    modo: orquestrador.Modo, desde: date | None, fontes: list[str] | None, conferir_yahoo: bool
+) -> None:
+    """Roda a carga (`orquestrador.executar_carga`) e sai com o código do estado. `desde` None (em `atualizar`) é o
+    ano do primeiro pregão já gravado (resolvido no orquestrador, `orquestrador.desde_do_calendario`)."""
     cfg = carregar_config()
-    carga_id = novo_carga_id(datetime.now(UTC))
-    with log_da_carga(cfg, carga_id) as caminho:
-        typer.echo(f"carga {carga_id} (log em {caminho})", err=True)
-        log.info("início de '%s' (carga %s) parâmetros=%s", comando, carga_id, parametros)
-        log.error(_mensagem_nao_implementado(comando, tarefa))
-    return _nao_implementado(comando, tarefa)
+    agora = _agora()
+    carga_id = novo_carga_id(agora)
+    try:
+        etapas = orquestrador.selecionar(orquestrador.ETAPAS, frozenset(fontes) if fontes else None)
+    except ValueError as erro:
+        typer.echo(f"erro: {erro}", err=True)
+        raise typer.Exit(code=SAIDA_NAO_APTA) from erro
+    with log_da_carga(cfg, carga_id) as caminho_log:
+        typer.echo(f"{modo} {carga_id} (log em {caminho_log})", err=True)
+        try:
+            pedido = orquestrador.Pedido(modo, desde, agora.astimezone(FUSO_B3).date())
+            fim = orquestrador.executar_carga(
+                cfg,
+                carga_id,
+                pedido,
+                etapas,
+                agora=agora,
+                obter_yahoo=yahoo_conferencia.obter_yahoo if conferir_yahoo else None,
+                progresso=lambda texto: typer.echo(texto, err=True),
+            )
+        except KeyboardInterrupt as erro:
+            log.warning("%s %s interrompida pelo usuário", modo, carga_id)
+            typer.echo(f"{modo} interrompida; rode de novo para retomar (o já baixado não é baixado de novo)", err=True)
+            raise typer.Exit(code=SAIDA_INTERROMPIDA) from erro
+        except (OSError, duckdb.Error, pl.exceptions.PolarsError, ValueError) as erro:
+            log.exception("%s %s falhou", modo, carga_id)
+            typer.echo(f"erro: {erro}", err=True)
+            raise typer.Exit(code=SAIDA_ERRO) from erro
+    for etapa in fim.carga.etapas:
+        if etapa.erro is not None:
+            resumo = etapa.erro[: orquestrador.RESUMO_MAXIMO]
+            typer.echo(f"fonte com falha: {etapa.nome} ({resumo}); veja {caminho_log}", err=True)
+    criticos = [p for p in fim.resultado.problemas if p.severidade is Severidade.CRITICO]
+    if criticos:
+        typer.echo(formatar_texto(criticos), nl=False)
+    situacao = "base apta" if fim.estado.apta else "base NÃO apta"
+    typer.echo(f"{situacao} (último pregão {fim.estado.ultimo_pregao or 'nenhum'}); relatório em {fim.relatorio}")
+    ausente = fim.pregao_ausente
+    if ausente is not None and ausente.publicado_desconhecido:
+        typer.echo(
+            f"pregão {ausente.pregao.isoformat()} não baixado: {ausente.falhas_sem_resposta} download(s) do COTAHIST "
+            f"sem resposta da B3 (rede, timeout ou B3 fora do ar); veja {caminho_log}"
+        )
+    elif ausente is not None:
+        typer.echo(f"pregão {ausente.pregao.isoformat()} ainda não publicado")
+    raise typer.Exit(code=codigo_de_saida(fim.estado))
 
 
 @dados.command()
 def carregar(
     desde: Annotated[
         datetime, typer.Option(formats=_FORMATO_DATA, help="Primeiro pregão da carga (AAAA-MM-DD).")
-    ] = datetime(2010, 1, 1),
-    fontes: Annotated[list[str] | None, typer.Option(help="Carrega só estas fontes (repita a opção).")] = None,
+    ] = _INICIO,
+    fontes: Annotated[list[str] | None, _OPCAO_FONTES] = None,
+    conferir_yahoo: Annotated[bool, _OPCAO_YAHOO] = True,
 ) -> None:
-    """Carga histórica completa e retomável de todas as fontes."""
-    raise _carga_nao_implementada("carregar", "Tarefa 9.0", desde=desde.date().isoformat(), fontes=fontes)
+    """Carga histórica completa e retomável de todas as fontes, derivados e qualidade.
+
+    Saída 0 = base apta, 2 = base não apta (ou fonte desconhecida), 1 = erro, 130 = interrompida (rode de novo para
+    retomar).
+    """
+    _executar_carga("carregar", desde.date(), fontes, conferir_yahoo)
 
 
 @dados.command()
-def atualizar() -> None:
-    """Atualização incremental até o último pregão publicado (idempotente)."""
-    raise _carga_nao_implementada("atualizar", "Tarefa 9.0")
+def atualizar(
+    fontes: Annotated[list[str] | None, _OPCAO_FONTES] = None,
+    conferir_yahoo: Annotated[bool, _OPCAO_YAHOO] = True,
+) -> None:
+    """Atualização incremental até o último pregão publicado (idempotente no mesmo dia), a partir do ano do primeiro
+    pregão já gravado.
+
+    Se o COTAHIST do último pregão ainda não saiu, avisa "pregão D ainda não publicado" no fim (as outras fontes
+    rodam assim mesmo) sem mudar o código de saída. Saída 0 = base apta, 2 = não apta, 1 = erro, 130 = interrompida.
+    """
+    _executar_carga("atualizar", None, fontes, conferir_yahoo)
 
 
 @dados.command()

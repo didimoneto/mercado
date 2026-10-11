@@ -34,7 +34,7 @@ import os
 from collections.abc import Iterable, Mapping, Sequence
 from concurrent.futures import ProcessPoolExecutor
 from dataclasses import dataclass, field
-from datetime import date
+from datetime import date, timedelta
 from decimal import Decimal
 from typing import Any, Required, TypedDict
 
@@ -48,6 +48,7 @@ from mercado.regras.ajuste import TIPOS_EM_DINHEIRO
 from mercado.regras.calendario import Calendario, CalendarioIndisponivel
 from mercado.regras.classes import TPMERC_LOTE
 from mercado.regras.opcoes import dias_uteis_ate_vencimento, dividendo_ate_vencimento, moneyness, taxa_do_cdi
+from mercado.tabelas.escrita import anos_gravados, caminho_particao
 from mercado.tabelas.schemas import OPCOES_GREGAS, Modelo, Situacao, pior_qualidade
 
 log = logging.getLogger(__name__)
@@ -99,6 +100,13 @@ class ResumoGregas:
     pregoes: int = 0
     linhas: int = 0
     por_situacao: dict[str, int] = field(default_factory=dict)
+
+    def somar(self, pregoes: Sequence[date], tabela: pl.DataFrame) -> None:
+        """Acrescenta os pregões calculados e as linhas de `tabela` (por `situacao`)."""
+        self.pregoes += len(pregoes)
+        self.linhas += tabela.height
+        for situacao, n in tabela.group_by("situacao").len().iter_rows():
+            self.por_situacao[situacao] = self.por_situacao.get(situacao, 0) + n
 
 
 class _LinhaDosInsumos(TypedDict):
@@ -351,23 +359,66 @@ def calcular_pregoes(cfg: Config, cal: Calendario, pregoes: Sequence[date]) -> p
     return pl.concat(partes) if partes else pl.DataFrame(schema=OPCOES_GREGAS)
 
 
+def _gravar_gregas(
+    cfg: Config, cal: Calendario, pregoes_por_ano: Mapping[int, Sequence[date]], *, preservar_resto_do_ano: bool
+) -> ResumoGregas:
+    """Calcula as gregas dos pregões de cada ano de `pregoes_por_ano` e regrava a partição do ano
+    (`gravar_por_ano`). Com `preservar_resto_do_ano`, as linhas já gravadas dos outros pregões do ano ficam."""
+    resumo = ResumoGregas()
+
+    def calcular_ano(ano: int) -> pl.DataFrame:
+        pregoes = pregoes_por_ano[ano]
+        novas = calcular_pregoes(cfg, cal, pregoes)
+        resumo.somar(pregoes, novas)
+        caminho = caminho_particao(cfg.parquet_dir, TABELA, ano)
+        if not preservar_resto_do_ano or not caminho.is_file():
+            return novas
+        antigas = pl.read_parquet(caminho).select(OPCOES_GREGAS.names()).cast(OPCOES_GREGAS)
+        return pl.concat([antigas.filter(~pl.col("data").is_in(pregoes)), novas])
+
+    gravar_por_ano(cfg, TABELA, sorted(pregoes_por_ano), calcular_ano)
+    return resumo
+
+
+def _pregoes_conhecidos(cal: Calendario) -> tuple[date, date]:
+    primeiro, ultimo = cal.primeiro_pregao_conhecido, cal.ultimo_pregao_conhecido
+    if primeiro is None or ultimo is None:
+        raise ValueError("calendário sem pregões: carregue o COTAHIST antes das gregas")
+    return primeiro, ultimo
+
+
 def carregar_gregas(cfg: Config, cal: Calendario, desde: date, ate: date) -> ResumoGregas:
     """Calcula e grava as gregas dos pregões dos anos de `desde` a `ate` (a partição é o ano inteiro: o ano de
     `desde` é refeito desde janeiro), até `ate` (só pregões já ocorridos). O Universo desses meses precisa estar
     gravado antes."""
-    resumo = ResumoGregas()
-    primeiro, ultimo = cal.primeiro_pregao_conhecido, cal.ultimo_pregao_conhecido
-    if primeiro is None or ultimo is None:
-        raise ValueError("calendário sem pregões: carregue o COTAHIST antes das gregas")
+    primeiro, ultimo = _pregoes_conhecidos(cal)
+    pregoes_por_ano = {
+        ano: cal.pregoes_entre(max(date(ano, 1, 1), primeiro), min(date(ano, 12, 31), ate, ultimo))
+        for ano in range(desde.year, ate.year + 1)
+    }
+    return _gravar_gregas(cfg, cal, pregoes_por_ano, preservar_resto_do_ano=False)
 
-    def calcular_ano(ano: int) -> pl.DataFrame:
-        pregoes = cal.pregoes_entre(max(date(ano, 1, 1), primeiro), min(date(ano, 12, 31), ate, ultimo))
-        tabela = calcular_pregoes(cfg, cal, pregoes)
-        resumo.pregoes += len(pregoes)
-        resumo.linhas += tabela.height
-        for situacao, n in tabela.group_by("situacao").len().iter_rows():
-            resumo.por_situacao[situacao] = resumo.por_situacao.get(situacao, 0) + n
-        return tabela
 
-    gravar_por_ano(cfg, TABELA, range(desde.year, ate.year + 1), calcular_ano)
-    return resumo
+def ultimo_pregao_com_gregas(cfg: Config) -> date | None:
+    """O pregão mais recente já gravado em `opcoes_gregas` (lê a partição do último ano: é o escritor que confere o
+    que já escreveu, não um consumidor da base)."""
+    for ano in sorted(anos_gravados(cfg.parquet_dir, TABELA), reverse=True):
+        caminho = caminho_particao(cfg.parquet_dir, TABELA, ano)
+        maximo: date | None = pl.scan_parquet(caminho).select(pl.col("data").max()).collect().item()
+        if maximo is not None:
+            return maximo
+    return None
+
+
+def atualizar_gregas(cfg: Config, cal: Calendario, desde: date, ate: date) -> ResumoGregas:
+    """Modo incremental (`mercado dados atualizar`): calcula só os pregões depois do último já gravado (ou desde
+    `desde`, se nada foi gravado) até `ate` e os junta às linhas da partição do ano. Como as gregas de D dependem só de
+    `BaseEm(D)`, o resultado é o mesmo da carga completa (`carregar_gregas`) dos mesmos pregões; nada a calcular não
+    regrava nada."""
+    primeiro, ultimo = _pregoes_conhecidos(cal)
+    gravado = ultimo_pregao_com_gregas(cfg)
+    inicio = max(desde, primeiro) if gravado is None else max(desde, primeiro, gravado + timedelta(days=1))
+    pregoes_por_ano: dict[int, list[date]] = {}
+    for d in cal.pregoes_entre(inicio, min(ate, ultimo)):
+        pregoes_por_ano.setdefault(d.year, []).append(d)
+    return _gravar_gregas(cfg, cal, pregoes_por_ano, preservar_resto_do_ano=True)

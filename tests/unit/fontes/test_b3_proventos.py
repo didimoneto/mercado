@@ -20,19 +20,23 @@ from mercado.fontes.b3_proventos_brutos import (
     BrutoProvento,
     Emissor,
     Pagina,
+    item_dinheiro,
     juntar_paginas,
     ler_eventos,
     ler_pagina,
+    nome_para_consulta,
 )
 from mercado.fontes.cotahist import normalizar_registros
 from mercado.fontes.cotahist_layout import ler_cotahist
 from mercado.regras.calendario import Calendario, carregar_feriados
 from mercado.regras.classes import carregar_etfs
+from mercado.regras.correcoes import CorrecoesProventos, carregar_correcoes
 from mercado.tabelas.escrita import escrever_tabelas
 from mercado.tabelas.registro import REGISTRO
 from mercado.tabelas.schemas import validar_schema
 
 FIXTURES = Path(__file__).parents[2] / "fixtures"
+CORRECOES = carregar_correcoes()  # a lista versionada (o que a carga passa à fonte)
 B3 = FIXTURES / "b3"
 D = Decimal
 
@@ -97,7 +101,7 @@ def montar(tmp_path: Path, base_cotahist: tuple[pl.DataFrame, Calendario]) -> It
 
 def _fonte(m: Montado, base: tuple[pl.DataFrame, Calendario]) -> B3ProventosFonte:
     ativos, calendario = base
-    return B3ProventosFonte(m.armazem, ativos=ativos, calendario=calendario, pagina=120)
+    return B3ProventosFonte(m.armazem, ativos=ativos, calendario=calendario, pagina=120, correcoes=CORRECOES)
 
 
 def _baixar_tudo(fonte: B3ProventosFonte) -> None:
@@ -402,10 +406,117 @@ def test_ativos_sem_coluna_emissor_sao_recusados(
 ) -> None:
     ativos, calendario = base_cotahist
     with armazem_falso(tmp_path) as m, pytest.raises(ValueError, match="emissor"):
-        B3ProventosFonte(m.armazem, ativos=ativos.drop("emissor"), calendario=calendario, pagina=120)
+        B3ProventosFonte(
+            m.armazem, ativos=ativos.drop("emissor"), calendario=calendario, pagina=120, correcoes=CORRECOES
+        )
 
 
 def test_ativos_do_cotahist_tem_o_emissor_de_cada_acao(base_cotahist: tuple[pl.DataFrame, Calendario]) -> None:
     ativos, _ = base_cotahist
     petr = ativos.filter(pl.col("ticker").is_in(["PETR3", "PETR4"]))
     assert set(petr["emissor"]) == {"PETR"}
+
+
+# --- nome de pregão com barra (review da Tarefa 9.0) -------------------------------------------
+
+
+def test_nome_com_barra_e_consultado_como_s_a() -> None:
+    assert nome_para_consulta("AMBEV S/A") == "AMBEV SA"
+    assert nome_para_consulta("KLABIN S/A") == "KLABIN SA"
+    assert nome_para_consulta("PETROBRAS") == "PETROBRAS"
+    item = item_dinheiro(Emissor("ABEV", "AMBEV S/A"), 1, 120)
+    assert parametros_b3(item.url)[1]["tradingName"] == "AMBEV SA"
+    assert item.url == _url_dinheiro("AMBEV SA")
+    # o caminho muda com a URL (o armazém recusa outra URL no caminho da cópia antiga, AMBEV_S_A)
+    assert item.nome == "dinheiro/ABEV/AMBEV_SA/p001.json"
+
+
+def test_emissor_s_barra_a_da_lista_da_b3_tem_os_proventos_em_dinheiro(
+    tmp_path: Path, base_cotahist: tuple[pl.DataFrame, Calendario]
+) -> None:
+    """Respostas reais: "AMBEV S/A" (o nome da lista) volta vazio; "AMBEV SA" traz os 40 registros."""
+    _, calendario = base_cotahist
+    ativos = pl.DataFrame(
+        {
+            "ticker": ["ABEV3"],
+            "isin": ["BRABEVACNOR1"],
+            "primeira": [date(2013, 11, 11)],
+            "ultima": [date(2024, 12, 30)],
+            "nomres": ["AMBEV S/A"],
+            "emissor": ["ABEV"],
+        },
+        schema={"ticker": pl.String, "isin": pl.String, "primeira": pl.Date, "ultima": pl.Date,
+                "nomres": pl.String, "emissor": pl.String},
+    )  # fmt: skip
+    respostas = {
+        URL_EMPRESAS: _b3("ABEV_empresas_p1.json"),
+        _url_dinheiro("AMBEV S/A"): _b3("ABEV_dinheiro_S_barra_A_p1.json"),
+        _url_dinheiro("AMBEV SA"): _b3("ABEV_dinheiro_p1.json"),
+        _url_eventos("ABEV"): _b3("ABEV_eventos.json"),
+    }
+    with armazem_falso(tmp_path, respostas) as m:
+        fonte = B3ProventosFonte(m.armazem, ativos=ativos, calendario=calendario, pagina=120, correcoes=CORRECOES)
+        _baixar_tudo(fonte)
+        tabelas, diag = fonte.normalizar_com_diagnostico(fonte.disponiveis())
+        assert _url_dinheiro("AMBEV S/A") not in m.servidor.pedidos
+    abev = tabelas["proventos"].filter(pl.col("emissor") == "ABEV")
+    assert diag.sem_proventos == {} and diag.erros == {}
+    dinheiro = abev.filter(pl.col("tipo").is_in(["dividendo", "jcp"]))
+    assert dinheiro.height > 0 and set(dinheiro["ticker"]) == {"ABEV3"}
+    assert date(2024, 12, 19) in dinheiro["data_com"].to_list()
+
+
+# --- correções versionadas de eventos (review da Tarefa 9.0) -----------------------------------
+
+
+def test_evento_da_lista_de_correcoes_fica_fora_e_vai_ao_diagnostico(
+    montar: Montado, base_cotahist: tuple[pl.DataFrame, Calendario]
+) -> None:
+    ativos, calendario = base_cotahist
+    motivo = "teste: grupamento sem o desdobramento simultâneo"
+    correcoes = CorrecoesProventos({("BRMGLUACNOR2", "grupamento", date(2024, 5, 24)): motivo})
+    fonte = B3ProventosFonte(montar.armazem, ativos=ativos, calendario=calendario, pagina=120, correcoes=correcoes)
+    _baixar_tudo(fonte)
+    tabelas, diag = fonte.normalizar_com_diagnostico(fonte.disponiveis())
+    mglu = tabelas["proventos"].filter(pl.col("emissor") == "MGLU")
+    assert "grupamento" not in mglu["tipo"].to_list() and "bonificacao" in mglu["tipo"].to_list()
+    assert diag.corrigidos == [f"MGLU3 grupamento 2024-05-24: {motivo}"]
+    assert "provento_corrigido" in {p.check for p in diag.problemas()}
+
+
+def test_lista_de_correcoes_versionada_ignora_o_grupamento_falso_do_itau() -> None:
+    correcoes = carregar_correcoes()
+    for isin in ("BRITUBACNOR4", "BRITUBACNPR1"):
+        assert correcoes.motivo(isin, "grupamento", date(2011, 10, 31)) is not None
+    assert correcoes.motivo("BRITUBACNOR4", "desdobramento", date(2011, 10, 31)) is None
+
+
+@pytest.mark.parametrize(
+    "item",
+    [
+        "{isin: XX, tipo: grupamento, data_com: 2011-10-31, motivo: m}",
+        "{isin: BRITUBACNOR4, tipo: fusao, data_com: 2011-10-31, motivo: m}",
+    ],
+)
+def test_lista_de_correcoes_invalida_e_recusada(tmp_path: Path, item: str) -> None:
+    arquivo = tmp_path / "c.yaml"
+    arquivo.write_text(f"fonte: b3_proventos\nignorar:\n  - {item}\n", encoding="utf-8")
+    with pytest.raises(ValueError, match="correções inválida"):
+        carregar_correcoes(arquivo)
+
+
+def test_lista_de_correcoes_de_outra_fonte_e_recusada(tmp_path: Path) -> None:
+    """`fonte` diz de quem são os eventos: só `b3_proventos` aplica correções (procedência vai no comentário)."""
+    arquivo = tmp_path / "c.yaml"
+    item = "{isin: BRITUBACNOR4, tipo: grupamento, data_com: 2011-10-31, motivo: m}"
+    arquivo.write_text(f"fonte: conferência manual\nignorar:\n  - {item}\n", encoding="utf-8")
+    with pytest.raises(ValueError, match="correções inválida"):
+        carregar_correcoes(arquivo)
+
+
+def test_lista_de_correcoes_com_evento_repetido_e_recusada(tmp_path: Path) -> None:
+    linha = "  - {isin: BRITUBACNOR4, tipo: grupamento, data_com: 2011-10-31, motivo: m}\n"
+    arquivo = tmp_path / "c.yaml"
+    arquivo.write_text("fonte: b3_proventos\nignorar:\n" + linha * 2, encoding="utf-8")
+    with pytest.raises(ValueError, match="repetido"):
+        carregar_correcoes(arquivo)

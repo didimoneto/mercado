@@ -588,3 +588,32 @@ def test_por_fonte_agrupa_em_ordem_de_fonte_mantendo_a_ordem_de_entrada() -> Non
     assert list(agrupado) == ["bcb", "cvm"]
     assert [x.caminho for x in agrupado["cvm"]] == ["b", "a"]
     assert por_fonte([]) == {}
+
+
+def test_ultimos_ok_traz_a_ultima_linha_ok_de_cada_caminho_filtrada_por_fonte_e_prefixo(montar):
+    a, b, c = (f"https://dados.exemplo.gov.br/{n}.json" for n in ("a", "b", "c"))
+    armazem, _, _ = montar(
+        {
+            a: [httpx.Response(200, content=b"1"), httpx.Response(200, content=b"22")],
+            b: [httpx.Response(200, content=b"x")],
+            c: [httpx.Response(404)],
+        }
+    )
+    armazem.obter("b3", a, "lista/a.json")
+    (armazem._cfg.raw_dir / "b3" / "lista" / "a.json").unlink()  # apagado: o segundo obter baixa de novo
+    armazem.obter("b3", a, "lista/a.json")
+    armazem.obter("b3", b, "outra/b.json")
+    armazem.obter("b3", c, "lista/c.json")  # falha: fica fora
+    armazem.obter("cvm_ipe", b, "lista/b.json")
+    ultimos = armazem.ultimos_ok("b3")
+    assert [(linha.caminho, linha.bytes) for linha in ultimos] == [("b3/lista/a.json", 2), ("b3/outra/b.json", 1)]
+    assert [linha.caminho for linha in armazem.ultimos_ok("b3", prefixo="b3/lista/")] == ["b3/lista/a.json"]
+    assert len(armazem.ultimos_ok()) == 3
+
+
+def test_manifesto_tem_indice_por_caminho(montar):
+    armazem, _, cfg = montar({})
+    armazem.fechar()
+    with duckdb.connect(str(cfg.duckdb_path), read_only=True) as con:
+        indices = con.execute("SELECT index_name, expressions FROM duckdb_indexes() WHERE table_name = 'downloads'")
+        assert indices.fetchall() == [("downloads_caminho", "[caminho]")]

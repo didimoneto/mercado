@@ -1,5 +1,5 @@
 ---
-status: pending
+status: blocked
 title: "Tarefa 9.0: Atualização incremental, carga real e testes de rede"
 type: data
 complexity: medium
@@ -32,13 +32,13 @@ Fechar o PRD: comando `mercado dados atualizar` idempotente para o último preg�
 
 ## Subtarefas
 
-- [ ] 9.1 Orquestrador de `carregar`/`atualizar` com testes (fonte que falha não bloqueia as outras)
-- [ ] 9.2 Idempotência e retomada com testes (hash dos Parquets, interrupção simulada)
-- [ ] 9.3 Caso "pregão ainda não publicado" com teste
-- [ ] 9.4 Testes `-m rede` dos pontos a validar
-- [ ] 9.5 Executar a carga real completa, revisar o relatório, corrigir problemas críticos
-- [ ] 9.6 Rodar **todos** os testes (offline e `-m rede`)
-- [ ] 9.7 Fim de `carregar`/`atualizar` igual a `mercado dados qualidade` (follow-up da review da 8.0): chamar `executar_qualidade(cfg, carga_id, agora=..., manifesto=<manifesto do armazém aberto>, problemas_da_carga=<problemas das fontes>, obter_yahoo=...)`, depois `gravar_qualidade(cfg, resultado)` e sair com `codigo_de_saida(estado)` (0 apta, 2 não apta; 1 só em erro, sem estado novo). Hoje os dois comandos são stub e saem sempre com 1; teste de integração dos três códigos
+- [x] 9.1 Orquestrador de `carregar`/`atualizar` com testes (fonte que falha não bloqueia as outras)
+- [x] 9.2 Idempotência e retomada com testes (hash dos Parquets, interrupção simulada)
+- [x] 9.3 Caso "pregão ainda não publicado" com teste
+- [x] 9.4 Testes `-m rede` dos pontos a validar
+- [ ] 9.5 Executar a carga real completa, revisar o relatório, corrigir problemas críticos — carga feita e problemas de código corrigidos (consulta de proventos com "/", evento falso do ITUB 2011); a base segue **não apta** (Yahoo 91,9% < 98%) por eventos em ações que a B3 não traz: bloqueada na decisão do usuário (fonte complementar e/ou tolerância, `tasks/PENDENCIAS.md` [prd-dados-b3 #9])
+- [x] 9.6 Rodar **todos** os testes (offline e `-m rede`)
+- [x] 9.7 Fim de `carregar`/`atualizar` igual a `mercado dados qualidade` (follow-up da review da 8.0): chamar `executar_qualidade(cfg, carga_id, agora=..., manifesto=<manifesto do armazém aberto>, problemas_da_carga=<problemas das fontes>, obter_yahoo=...)`, depois `gravar_qualidade(cfg, resultado)` e sair com `codigo_de_saida(estado)` (0 apta, 2 não apta; 1 só em erro, sem estado novo). Hoje os dois comandos são stub e saem sempre com 1; teste de integração dos três códigos
 
 ## Detalhes de Implementação
 
@@ -59,8 +59,8 @@ só a última linha ok por caminho, `QUALIFY row_number() ...`) em vez de trazer
 
 ## Testes da Tarefa
 
-- [ ] Testes de unidade: orquestrador, caso de pregão não publicado
-- [ ] Testes de integração: idempotência e retomada com fixtures; suíte `-m rede` contra as fontes reais
+- [x] Testes de unidade: orquestrador, caso de pregão não publicado
+- [x] Testes de integração: idempotência e retomada com fixtures; suíte `-m rede` contra as fontes reais
 
 <critical>SEMPRE CRIE E EXECUTE OS TESTES DA TAREFA ANTES DE CONSIDERÁ-LA FINALIZADA</critical>
 

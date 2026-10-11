@@ -28,6 +28,7 @@ from mercado.pit.base_em import BaseEm
 from mercado.qualidade.estado import Estado, gravar_estado
 from mercado.regras.calendario import calendario_da_base
 from mercado.regras.classes import carregar_etfs
+from mercado.regras.correcoes import carregar_correcoes
 from mercado.tabelas.escrita import escrever_tabelas
 
 FIXTURES = Path(__file__).parents[1] / "fixtures"
@@ -62,7 +63,11 @@ def base(tmp_path_factory: pytest.TempPathFactory) -> Config:
         calendario = calendario_da_base(m.cfg.parquet_dir)
         assert calendario is not None
         fonte = B3ProventosFonte(
-            m.armazem, ativos=ativos_do_cotahist(m.cfg.parquet_dir), calendario=calendario, pagina=120
+            m.armazem,
+            ativos=ativos_do_cotahist(m.cfg.parquet_dir),
+            calendario=calendario,
+            pagina=120,
+            correcoes=carregar_correcoes(),
         )
         resumo = carregar_proventos(fonte, m.cfg.parquet_dir, date(2026, 10, 9))
         assert resumo.linhas > 0

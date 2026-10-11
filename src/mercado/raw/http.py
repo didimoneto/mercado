@@ -47,6 +47,13 @@ class _RespostaTransitoria(Exception):
 _ERROS_TRANSITORIOS = (httpx.TimeoutException, httpx.NetworkError, httpx.RemoteProtocolError, _RespostaTransitoria)
 
 
+def resposta_definitiva(status: int | None) -> bool:
+    """Se uma falha com este status HTTP (`ErroHttp.status`) foi uma resposta definitiva do servidor (4xx fora de
+    408/429, ou 2xx sem corpo): o servidor respondeu que o arquivo não está lá. None (rede, timeout), 5xx, 408 e 429
+    são falhas sem resposta: não dá para saber se o arquivo existe."""
+    return status is not None and status < 500 and status not in _STATUS_TRANSITORIOS
+
+
 def _transitoria(erro: BaseException) -> bool:
     return isinstance(erro, _ERROS_TRANSITORIOS)
 

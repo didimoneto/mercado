@@ -19,3 +19,9 @@ Respostas reais de `sistemaswebb3-listados.b3.com.br`, baixadas em 2026-10-10. O
   `totalRecords: 0` (lacuna de deslistado, RF-10).
 - `empresas_p1.json`: `GetInitialCompanies` recortado a 5 empresas (PETR, MGLU, CIEL, BBDC e o ETP CBTC, tipo 4);
   o bloco `page` foi reescrito.
+- `ABEV_dinheiro_p1.json` e `ABEV_dinheiro_S_barra_A_p1.json`: `GetListedCashDividends` da Ambev (review da
+  Tarefa 9.0), inteiros. O primeiro com `tradingName` "AMBEV SA" (40 registros, de 2014 a 2026; byte a byte igual ao de "AMBEV S.A."); o segundo
+  com "AMBEV S/A", o nome de pregão que a própria lista da B3 informa (`totalRecords: 0`, cópia real de
+  `data/raw` de 10/10/2026). `ABEV_eventos.json`: `GetListedSupplementCompany` de ABEV, inteiro.
+  `ABEV_empresas_p1.json`: `GetInitialCompanies` recortado à linha real da Ambev (`tradingName` "AMBEV S/A");
+  o bloco `page` foi reescrito.

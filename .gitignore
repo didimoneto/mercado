@@ -16,3 +16,5 @@ knowledge/.trash/
 # Lotes de curadoria em revisão (staging, logs com prompts e texto da web): só as notas aprovadas entram no git
 knowledge/_lotes/*
 !knowledge/_lotes/.gitkeep
+# worktrees temporárias de agentes do Claude Code
+/.claude/worktrees/

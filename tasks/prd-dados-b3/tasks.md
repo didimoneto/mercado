@@ -24,4 +24,4 @@
 - [x] 6.0 CVM: cadastro, demonstrações com versões originais, Eventos, capital e indicadores
 - [x] 7.0 Universo mensal e gregas das opções
 - [x] 8.0 Qualidade: checks, relatório, Base apta e conferência com Yahoo
-- [ ] 9.0 Atualização incremental, carga real e testes de rede
+- [ ] 9.0 Atualização incremental, carga real e testes de rede (bloqueada: base real não apta, decisão do usuário em PENDENCIAS #9)

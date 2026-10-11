@@ -1,0 +1,23 @@
+# Correções versionadas de eventos da B3 (`GetListedSupplementCompany`/`GetListedCashDividends`) que a fonte
+# `b3_proventos` deve ignorar porque o dado da B3 está errado. Lido por `mercado.regras.correcoes` e aplicado
+# em `mercado.fontes.b3_proventos` (o evento ignorado não entra em `proventos` e aparece no relatório de
+# qualidade como informativo `provento_corrigido`). Cada item é conferido nos preços brutos do COTAHIST.
+#
+# Procedência: conferência manual contra o COTAHIST (Tarefa 9.0 do dados-b3, review thermo-nuclear).
+#
+# Chave: (isin, tipo, data_com). `tipo` é o da tabela `proventos` (`mercado.regras.ajuste.TIPOS`).
+# `fonte`: a fonte cujos eventos a lista corrige (só `b3_proventos` é aceita).
+fonte: b3_proventos
+ignorar:
+  # Itaú Unibanco: a assembleia de 25/04/2011 aprovou grupamento 100:1 seguido de desdobramento 1:100
+  # simultâneo (acerto de frações); a B3 lista só o grupamento (fator 0,01). O fechamento bruto não muda
+  # (ITUB4 32,73 em 31/10/2011 e 32,13 em 01/11/2011; ITUB3 28,06 e 27,49): aplicado, o evento erra o
+  # ajustado anterior a 01/11/2011 em 100×.
+  - isin: BRITUBACNOR4
+    tipo: grupamento
+    data_com: 2011-10-31
+    motivo: "grupamento 100:1 com desdobramento 1:100 simultâneo; a B3 lista só o grupamento"
+  - isin: BRITUBACNPR1
+    tipo: grupamento
+    data_com: 2011-10-31
+    motivo: "grupamento 100:1 com desdobramento 1:100 simultâneo; a B3 lista só o grupamento"

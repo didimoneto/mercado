@@ -31,6 +31,10 @@ universo:
   presenca_minima: 0.90       # negociado em >= 90% dos pregões da janela
   acoes_etfs: 40              # ações/ETFs de maior volume financeiro médio
   objetos_opcoes: 6           # ativos-objeto de maior volume financeiro médio em opções
+cvm:
+  # Versões anteriores de DFP/ITR (ENET) baixadas por carga, companhias do Universo primeiro (~30 s e ~3,7 MB cada;
+  # todas as ~7.550 de 2010–2026 somam ~63 h e ~28 GB). Cargas seguidas continuam a fila. 0 = não baixa versões.
+  versoes_por_carga: 40
 gregas:
   negocios_minimos: 10        # liquidez mínima da série no pregão para ter vol implícita
   cdi_defasagem_maxima: 5     # pregões; CDI mais velho que isso -> séries `sem_taxa` (o normal é 1)

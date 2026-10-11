@@ -138,3 +138,12 @@ def test_parametros_da_qualidade_e_da_conferencia(tmp_path, monkeypatch):
     arquivo.write_text("qualidade:\n  conferencia:\n    tolerancia: 0\n")
     with pytest.raises(ValueError, match="tolerancia"):
         carregar_config(arquivo, data_dir=tmp_path)
+
+
+def test_versoes_da_cvm_por_carga(tmp_path, monkeypatch):
+    monkeypatch.delenv("MERCADO_CONFIG", raising=False)
+    assert carregar_config(data_dir=tmp_path).cvm.versoes_por_carga == 40
+    arquivo = tmp_path / "dados.yaml"
+    arquivo.write_text("cvm:\n  versoes_por_carga: -1\n")
+    with pytest.raises(ValueError, match="versoes_por_carga"):
+        carregar_config(arquivo, data_dir=tmp_path)

@@ -5,17 +5,21 @@ parâmetros em base64:
 
 - `GetInitialCompanies`: lista de empresas listadas (código de 4 caracteres e nome de pregão), paginada.
 - `GetListedCashDividends`: dividendos, JCP e rendimentos desde ~1996, por **nome de pregão** exato
-  (`tradingName`, sem diferenciar maiúsculas), paginado (no máximo 120 por página). Cada linha traz a
-  espécie (`typeStock` ON/PN/PNA...), não o ticker nem o ISIN, e não traz a data de pagamento.
+  (`tradingName`, sem diferenciar maiúsculas nem pontuação: "AMBEV S.A.", "AMBEV SA" e "AMBEV S A" dão os
+  mesmos 40 registros), paginado (no máximo 120 por página). A barra é a exceção: o nome de pregão "AMBEV S/A",
+  como a própria lista da B3 o informa, volta com 0 registros; por isso a consulta usa `nome_para_consulta`
+  ("S/A" -> "SA"). Cada linha traz a espécie (`typeStock` ON/PN/PNA...), não o ticker nem o ISIN, e não
+  traz a data de pagamento.
 - `GetListedSupplementCompany`: desdobramentos, grupamentos, bonificações e subscrições por ISIN, mais
   os proventos em dinheiro recentes com data de pagamento (só para preencher `data_pagamento`). Emissor
   desconhecido volta com corpo vazio.
 
 Brutos (`raw/b3_proventos/`, cópia datada a cada carga, um arquivo por página):
-`empresas/p001_AAAA-MM-DD.json`, `dinheiro/<EMISSOR>/<NOME>/p001_AAAA-MM-DD.json` (o nome de pregão
-consultado entra no caminho) e `eventos/<EMISSOR>_AAAA-MM-DD.json`. Uma **consulta** é (endpoint,
-emissor, nome); uma **cópia** é o conjunto de páginas de uma consulta num dia. A normalização fica em
-`mercado.fontes.b3_proventos`.
+`empresas/p001_AAAA-MM-DD.json`, `dinheiro/<EMISSOR>/<NOME>/p001_AAAA-MM-DD.json` (o slug do nome
+consultado, `nome_para_consulta`, entra no caminho: "AMBEV S/A" -> `AMBEV_SA`; cópias antigas em `AMBEV_S_A`
+continuam no armazém como outra consulta do mesmo emissor) e `eventos/<EMISSOR>_AAAA-MM-DD.json`. Uma
+**consulta** é (endpoint, emissor, nome); uma **cópia** é o conjunto de páginas de uma consulta num dia. A
+normalização fica em `mercado.fontes.b3_proventos`.
 """
 
 from __future__ import annotations
@@ -57,7 +61,8 @@ class Consulta(NamedTuple):
 
 @dataclass(frozen=True, order=True)
 class Emissor:
-    """Um emissor a consultar: código de 4 caracteres e o nome de pregão exato do GetListedCashDividends."""
+    """Um emissor a consultar: código de 4 caracteres e o nome de pregão (da lista da B3 ou o NOMRES do COTAHIST;
+    o GetListedCashDividends recebe `nome_para_consulta` dele)."""
 
     codigo: str
     nome_pregao: str
@@ -65,6 +70,17 @@ class Emissor:
     def __post_init__(self) -> None:
         if not _EMISSOR.fullmatch(self.codigo) or not _slug(self.nome_pregao):
             raise ValueError(f"emissor inválido: {self.codigo!r} / {self.nome_pregao!r}")
+
+
+_S_BARRA_A = re.compile(r"\bS/A\b")
+
+
+def nome_para_consulta(nome_pregao: str) -> str:
+    """O `tradingName` que o GetListedCashDividends reconhece: "S/A" vira "SA" (com a barra a B3 devolve 0
+    registros; conferido em 10/10/2026 com os nomes "S/A" da lista: AMBEV, KLABIN, CURY, OUROFINO, LIGHT, IMC e
+    EMBPAR passam de 0 para 4–219 registros, os mesmos de "S.A."). "SA" e não "S.A." para o slug do caminho do
+    bruto mudar junto com a URL (o armazém recusa outra URL no mesmo caminho)."""
+    return _S_BARRA_A.sub("SA", nome_pregao)
 
 
 def _slug(nome: str) -> str:
@@ -109,8 +125,9 @@ def item_empresas(pagina: int, tamanho: int) -> ItemDownload:
 
 
 def item_dinheiro(emissor: Emissor, pagina: int, tamanho: int) -> ItemDownload:
-    parametros = {"language": "pt-br", "pageNumber": pagina, "pageSize": tamanho, "tradingName": emissor.nome_pregao}
-    nome = f"dinheiro/{emissor.codigo}/{_slug(emissor.nome_pregao)}/p{pagina:03d}.json"
+    consultado = nome_para_consulta(emissor.nome_pregao)
+    parametros = {"language": "pt-br", "pageNumber": pagina, "pageSize": tamanho, "tradingName": consultado}
+    nome = f"dinheiro/{emissor.codigo}/{_slug(consultado)}/p{pagina:03d}.json"
     return ItemDownload(FONTE, url_b3(SERVICO_DINHEIRO, parametros), nome, datado=True)
 
 

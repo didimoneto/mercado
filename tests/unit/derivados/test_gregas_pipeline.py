@@ -324,3 +324,33 @@ def test_recalcular_gera_os_mesmos_parquets(base) -> None:
     antes = hashes()
     carregar_gregas(cfg, CAL, D1, D2)
     assert hashes() == antes and antes
+
+
+def test_atualizar_gregas_calcula_so_os_pregoes_novos_e_da_o_mesmo_parquet_da_carga_completa(base) -> None:
+    import hashlib
+
+    from mercado.derivados.opcoes_gregas import atualizar_gregas, ultimo_pregao_com_gregas
+
+    cfg = base.model_copy(update={"gregas": GregasConfig(processos=1)})
+    particao = cfg.parquet_dir / "opcoes_gregas" / "ano=2024" / "dados.parquet"
+    carregar_gregas(cfg, CAL, D1, D2)
+    completa = hashlib.sha256(particao.read_bytes()).hexdigest()
+
+    carregar_gregas(cfg, CAL, D1, D1)  # a base só tinha gregas até 01/03
+    assert ultimo_pregao_com_gregas(cfg) == D1
+    resumo = atualizar_gregas(cfg, CAL, date(2024, 1, 1), D2)
+    assert resumo.pregoes == 1 and resumo.linhas == 1  # só 04/03
+    assert hashlib.sha256(particao.read_bytes()).hexdigest() == completa
+    mtime = particao.stat().st_mtime_ns
+    assert atualizar_gregas(cfg, CAL, date(2024, 1, 1), D2).pregoes == 0  # nada novo: não regrava
+    assert particao.stat().st_mtime_ns == mtime
+
+
+def test_atualizar_gregas_sem_nada_gravado_calcula_desde_o_inicio(base) -> None:
+    from mercado.derivados.opcoes_gregas import atualizar_gregas, ultimo_pregao_com_gregas
+
+    cfg = base.model_copy(update={"gregas": GregasConfig(processos=1)})
+    assert ultimo_pregao_com_gregas(cfg) is None
+    resumo = atualizar_gregas(cfg, CAL, D1, D2)
+    assert resumo.pregoes == 2 and resumo.linhas == 3
+    assert ultimo_pregao_com_gregas(cfg) == D2

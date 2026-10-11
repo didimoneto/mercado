@@ -23,6 +23,7 @@ Todos os componentes são novos (repositório sem código).
 | `mercado/pit/base_em.py` | API `BaseEm(D)`, o único ponto de leitura para consumidores |
 | `mercado/qualidade/` | `checks.py` (cada check devolve `Problema`s de `mercado.problemas`; registro `CHECKS`, tupla de `CheckPorConsulta` declarativos e `CheckPorFuncao`), `conferencia_yahoo.py` (comparação do ajustado com o Yahoo e veredito; o adaptador fica em `fontes/yahoo_conferencia`), `formato.py` (números pt-BR), `relatorio.py` (markdown), `estado.py` (`data/estado.json` com `apta`, códigos de saída) e `execucao.py` (`executar_qualidade` + `gravar_qualidade`, usados por `qualidade` e, na 9.0, por `carregar`/`atualizar`) |
 | `mercado/cli.py` | `mercado dados carregar | atualizar | qualidade | consultar` (typer) |
+| `mercado/orquestrador.py` | Etapas de `carregar`/`atualizar` (uma por fonte ou derivado, na ordem das dependências: cotahist → b3_indices → b3_proventos → macro → universo → gregas → cvm_cadastro → cvm_ipe → cvm_demonstracoes); fonte que levanta vira `Problema` crítico e as outras seguem; fim = `executar_qualidade` + `gravar_qualidade` |
 | `config/` | `dados.yaml` e `feriados.yaml` (versionados) |
 | `tests/` | `fixtures/` (recortes reais pequenos), `unit/`, `integracao/`, `rede/` |
 
@@ -104,8 +105,8 @@ Identificação de classes no COTAHIST pelo CODBDI e pela ESPECI ([?] confirmar 
 
 | Comando | Comportamento |
 |---|---|
-| `mercado dados carregar [--desde 2010-01-01] [--fontes …]` | Carga completa e retomável: para cada fonte, `pendentes → baixar → normalizar`, depois derivados e qualidade. Progresso por fonte. Código de saída 0 = base apta, 2 = base não apta, 1 = erro |
-| `mercado dados atualizar` | Mesmo pipeline com `pendentes(ate=hoje)`. Se o COTAHIST do dia ainda não saiu, termina com código 0 e a mensagem "pregão D ainda não publicado" |
+| `mercado dados carregar [--desde 2010-01-01] [--fontes …] [--no-conferir-yahoo]` | Carga completa e retomável: para cada fonte, `pendentes → baixar → normalizar`, depois derivados (Universo e gregas refeitos desde `--desde`) e qualidade. Progresso por fonte. Código de saída 0 = base apta, 2 = base não apta (ou fonte desconhecida), 1 = erro (sem estado novo), 130 = interrompida (Ctrl+C; rodar de novo retoma pelo manifesto). Versões anteriores da CVM: no máximo `cvm.versoes_por_carga` por carga, companhias do Universo primeiro |
+| `mercado dados atualizar [--fontes …] [--no-conferir-yahoo]` | Mesmo pipeline com `pendentes(ate=hoje)`, a partir de 1º de janeiro do ano do primeiro pregão já gravado; Universo só a partir do último ano calculado e gregas só dos pregões depois do último calculado. Se o COTAHIST do pregão esperado (último pregão até hoje pelo calendário) ainda não saiu, as outras fontes rodam assim mesmo (ETTJ e cópias datadas do dia) e a carga termina com a mensagem "pregão D ainda não publicado", sem mudar o código de saída (0 se a base continua apta) (a confirmar, PENDENCIAS #9; texto original: "termina com código 0") |
 | `mercado dados qualidade [--no-conferir-yahoo]` | Reexecuta só os checks, o relatório e o `estado.json` (D = último pregão). Mesmos códigos de saída de `carregar` |
 | `mercado dados consultar --em D "<sql>"` | Atalho para `BaseEm(D).sql` (exploração) |
 

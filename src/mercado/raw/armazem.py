@@ -65,6 +65,10 @@ CREATE TABLE IF NOT EXISTS cache_disco (
     mtime_ns   BIGINT      NOT NULL      -- mtime do arquivo quando conferiu com o manifesto (o tamanho
                                          -- vem de downloads.bytes)
 );
+-- Conferência de um bruto (`_linhas_do_caminho`: `_ultimo_ok`, chamada por `tem_ok`/`ok_conferido` milhares de
+-- vezes por carga, e `_dono_do_caminho`). O DuckDB só usa o índice com igualdade numa coluna e sem outros
+-- filtros; o resto é escolhido em Python.
+CREATE INDEX IF NOT EXISTS downloads_caminho ON downloads (caminho);
 """
 
 _COLUNAS = "url, baixado_em, fonte, caminho, sha256, status, bytes, erro, carga_id"
@@ -90,6 +94,7 @@ class ResultadoDownload:
     bytes: int | None = None
     erro: str | None = None
     baixado_agora: bool = False
+    status_http: int | None = None  # da falha (`ErroHttp.status`), só em memória: não vai ao manifesto
 
     @property
     def ok(self) -> bool:
@@ -197,7 +202,9 @@ class Armazem:
             tamanho = self._http.baixar(url, caminho, metodo=metodo, **kwargs_http)
         except ErroHttp as erro:
             log.error("falha ao baixar %s (%s): %s", url, fonte, erro.motivo)
-            resultado = ResultadoDownload(fonte, url, caminho, "falha", self._carga_id, erro=str(erro))
+            resultado = ResultadoDownload(
+                fonte, url, caminho, "falha", self._carga_id, erro=str(erro), status_http=erro.status
+            )
             self._registrar(resultado, momento)
             return resultado
         if preparar is not None:
@@ -298,6 +305,24 @@ class Armazem:
         """
         return self._resultado_conferido(linha.url, linha.caminho)
 
+    def ultimos_ok(self, fonte: str | None = None, *, prefixo: str | None = None) -> list[LinhaManifesto]:
+        """A última linha `ok` de cada caminho (de `fonte`, e só os caminhos que começam por `prefixo`), em ordem de
+        download. Filtra no DuckDB: uma fonte com cópias datadas acumula centenas de milhares de linhas por ano.
+        Ainda não conferidas com o disco (use `conferir`)."""
+        filtros, parametros = ["status = 'ok'"], []
+        if fonte is not None:
+            filtros.append("fonte = ?")
+            parametros.append(fonte)
+        if prefixo is not None:
+            filtros.append("starts_with(caminho, ?)")
+            parametros.append(prefixo)
+        return self._linhas(
+            f"SELECT {_COLUNAS} FROM downloads WHERE {' AND '.join(filtros)}"
+            " QUALIFY row_number() OVER (PARTITION BY caminho ORDER BY baixado_em DESC) = 1"
+            " ORDER BY baixado_em, url",
+            parametros,
+        )
+
     def tem_ok(self, fonte: str, url: str, nome: str | None = None, *, datado: bool = False) -> bool:
         """Se `obter(fonte, url, nome, datado=datado)` devolveria o bruto sem baixar (ver `ok_conferido`)."""
         return self.ok_conferido(fonte, url, nome, datado=datado) is not None
@@ -308,14 +333,8 @@ class Armazem:
         Uma linha por caminho (o último download ok dele); arquivo ausente também conta como divergente.
         É a verificação completa que a conferência rápida de `obter` (tamanho + mtime) não faz.
         """
-        consulta = (
-            f"SELECT {_COLUNAS} FROM downloads WHERE status = 'ok'"
-            + (" AND fonte = ?" if fonte is not None else "")
-            + " QUALIFY row_number() OVER (PARTITION BY caminho ORDER BY baixado_em DESC) = 1"
-            + " ORDER BY caminho"
-        )
         divergentes = []
-        for linha in self._linhas(consulta, [] if fonte is None else [fonte]):
+        for linha in sorted(self.ultimos_ok(fonte), key=lambda linha: linha.caminho):
             caminho = self._cfg.raw_dir / linha.caminho
             if not caminho.is_file() or _sha256(caminho) != linha.sha256:
                 divergentes.append(linha)
@@ -324,14 +343,16 @@ class Armazem:
     def _linhas(self, consulta: str, parametros: list[Any]) -> list[LinhaManifesto]:
         return [LinhaManifesto(*linha) for linha in self._db.execute(consulta, parametros).fetchall()]
 
+    def _linhas_do_caminho(self, relativo: str) -> list[LinhaManifesto]:
+        """Todas as tentativas registradas em `relativo`. Só `caminho = ?`: o DuckDB só usa o índice ART
+        `downloads_caminho` com igualdade numa coluna e sem outros filtros, então quem chama filtra em Python."""
+        return self._linhas(f"SELECT {_COLUNAS} FROM downloads WHERE caminho = ?", [relativo])
+
     def _ultimo_ok(self, url: str, relativo: str) -> LinhaManifesto | None:
         """Último download ok desta URL neste caminho; ainda precisa conferir com o disco."""
-        linhas = self._linhas(
-            f"SELECT {_COLUNAS} FROM downloads WHERE url = ? AND caminho = ? AND status = 'ok' "
-            "ORDER BY baixado_em DESC LIMIT 1",
-            [url, relativo],
-        )
-        return linhas[0] if linhas else None
+        linhas = self._linhas_do_caminho(relativo)
+        oks = [linha for linha in linhas if linha.url == url and linha.ok]
+        return max(oks, key=lambda linha: linha.baixado_em) if oks else None
 
     def _resultado_conferido(self, url: str, relativo: str) -> ResultadoDownload | None:
         """O último download ok de `url` em `relativo`, se ainda confere com o disco; senão None.
@@ -351,11 +372,8 @@ class Armazem:
 
     def _dono_do_caminho(self, relativo: str, *, outra_que: str) -> str | None:
         """URL diferente de `outra_que` que já tem download ok em `relativo`, se houver."""
-        linha = self._db.execute(
-            "SELECT url FROM downloads WHERE caminho = ? AND status = 'ok' AND url <> ? LIMIT 1",
-            [relativo, outra_que],
-        ).fetchone()
-        return None if linha is None else str(linha[0])
+        linhas = self._linhas_do_caminho(relativo)
+        return next((linha.url for linha in linhas if linha.ok and linha.url != outra_que), None)
 
     def _vale_no_disco(self, linha: LinhaManifesto) -> bool:
         """Se o arquivo de `linha` confere com o disco; quando conferiu pelo sha256, renova o cache.
