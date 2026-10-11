@@ -79,9 +79,45 @@ def test_drawdown_nao_recuperado_conta_ate_o_fim_e_sem_queda_e_zero():
     assert (subida.maximo, subida.pico, subida.vale, subida.duracao_pregoes) == (0.0, None, None, 0)
 
 
+def test_drawdown_com_pico_nao_positivo_e_zero_e_sem_duracao():
+    # Com pico <= 0 não há drawdown definido: cada pregão conta como novo pico.
+    dd = m.drawdown([Decimal(v) for v in (0, -5, -10)], _datas(3))
+    assert (dd.maximo, dd.pico, dd.vale, dd.duracao_pregoes) == (0.0, None, None, 0)
+
+
 def test_retorno_do_benchmark_ignora_valores_ausentes():
     assert m.retorno_do_benchmark([None, Decimal(100), None, Decimal(110)]) == pytest.approx(0.10)
     assert m.retorno_do_benchmark([None, Decimal(100)]) is None
+
+
+def test_serie_drawdown_e_a_base_do_drawdown():
+    valores = [Decimal(v) for v in (100, 120, 90, 95, 130, 117)]
+    serie = m.serie_drawdown(valores)
+    assert serie == pytest.approx([0.0, 0.0, 0.25, 1 - 95 / 120, 0.0, 0.1])
+    assert max(serie) == pytest.approx(m.drawdown(valores, _datas(6)).maximo)
+    assert m.serie_drawdown([]) == []
+
+
+def test_normalizar_benchmark_e_o_retorno_usam_a_mesma_regra():
+    valores = [None, Decimal(0), Decimal(100), None, Decimal(110)]
+    # Zero (ou negativo) não é cotação: conta como ausente, e a base é o primeiro valor conhecido.
+    assert m.normalizar_benchmark(valores) == [None, None, 1.0, None, pytest.approx(1.1)]
+    assert m.retorno_do_benchmark(valores) == pytest.approx(0.10)
+    assert m.normalizar_benchmark([None, None]) == [None, None]
+
+
+def test_serie_cdi_acumula_desde_o_segundo_pregao():
+    assert m.serie_cdi([None, Decimal(1), Decimal(1)]) == pytest.approx([1.0, 1.01, 1.01**2])
+    assert m.serie_cdi([]) == []
+
+
+def test_serie_exposicao_por_classe_e_total():
+    d = _datas(2)
+    serie = m.serie_exposicao(
+        d, [Decimal(100), Decimal(0)], [(d[0], "acao", Decimal(30)), (d[0], "opcao", Decimal(-10))]
+    )
+    assert serie.por_classe == {"acao": [pytest.approx(0.3), 0.0], "opcao": [pytest.approx(0.1), 0.0]}
+    assert serie.total == [pytest.approx(0.4), 0.0]  # patrimônio ≤ 0: 0
 
 
 def _trade(pnl: str, *, aberto: bool = False, retorno: float | None = None, motivo: str | None = "prazo") -> Trade:

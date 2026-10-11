@@ -206,7 +206,7 @@ def test_cli_referencia_aleatoria_com_sementes(base: Config, tmp_path: Path):
     )
     assert resultado.exit_code == 0, resultado.output
     assert "aleatoria (semente 1) treino 2012-01-02 a 2012-03-27: retorno" in resultado.stdout
-    assert "aleatoria (semente 2)" in resultado.stdout and "nem é recomendação" in resultado.stdout
+    assert "aleatoria (semente 2)" in resultado.stdout and cli.AVISO_SIMULACAO in resultado.stdout
     assert len(list((tmp_path / "runs").iterdir())) == 2
 
 

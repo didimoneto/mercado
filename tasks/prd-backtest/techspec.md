@@ -51,7 +51,7 @@ Todos os componentes são novos. Reusa do PRD #1: `BaseEm`, `regras/{calendario,
 | `backtest/sanidade.py` | Checagens das tolerâncias (funções puras), referências lidas direto da `BaseEm` (ETF ajustado, CDI, fechamento do objeto), registro do resultado em `runs/backtest/sanidade/<chave>.json` e a marca `suspeita` das Rodadas da mesma base e código |
 | `backtest/referencia.py` | Rodadas das estratégias (`referencia`, uma por semente na aleatória), sensibilidade a custos +50% (`execucao.multiplicador_custos`; o motor passa a tabela escalada, `CfgBacktest.custos()`, a todo cálculo de custo) e a orquestração da `sanidade` |
 | `backtest/persistencia.py` | Artefatos da Rodada, manifesto, estado persistente para o Paper trading |
-| `backtest/relatorio/` | `dashboard.py` (Plotly autocontido), `comparativo.py`, `revisor.py` (visão por Split) |
+| `backtest/relatorio/` | `dashboard.py` (Plotly autocontido, montado dos artefatos gravados; regravado pela sanidade quando a `suspeita` do `metricas.json` difere da que ele mostra; tabela de trades em `trades.js`, recurso estático), `comparativo.py` (`<runs>/comparativos/`), `artefatos.py` (leitura dos artefatos da Rodada), `figuras.py` (curvas sobre as séries de `metricas` e figuras de patrimônio/drawdown comuns aos dois), `pagina.py` (documento, aviso, métricas por Split e guarda de referências externas comuns aos dois), `revisor.py` (visão por Split) |
 | `cli.py` | Grupo `mercado backtest` |
 
 **Fluxo de dados**

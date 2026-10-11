@@ -42,7 +42,7 @@ from __future__ import annotations
 import math
 import statistics
 from collections import defaultdict
-from collections.abc import Sequence
+from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
 from datetime import date
 from decimal import Decimal
@@ -54,17 +54,17 @@ from mercado.backtest.conta import ZERO
 from mercado.backtest.resultado import PatrimonioDia, PosicaoDia, ResultadoRodada
 from mercado.backtest.splits import NomeSplit
 from mercado.backtest.trades import Trade, trades_fechados
+from mercado.regras.custos import CENTAVO
 
 PREGOES_POR_ANO = 252
 LIMITE_DRAWDOWN = 0.20
 """Drawdown máximo admitido pela Métrica-alvo (ADR 0003): acima disso a Versão é eliminada."""
 _DESVIO_NULO = 1e-12
 _CEM = Decimal(100)
-_CENTAVO = Decimal("0.01")
 
 Dinheiro = Annotated[
     Decimal,
-    AfterValidator(lambda v: v.quantize(_CENTAVO)),
+    AfterValidator(lambda v: v.quantize(CENTAVO)),
     PlainSerializer(lambda v: f"{v:f}", return_type=str, when_used="json"),
 ]
 """Reais ao centavo (texto exato no JSON: `"110.00"`)."""
@@ -221,29 +221,60 @@ def anualizar(retorno_total: float, n: int) -> float | None:
     return float((1 + retorno_total) ** (PREGOES_POR_ANO / n) - 1)
 
 
+def serie_drawdown(patrimonio: Sequence[Decimal]) -> list[float]:
+    """O drawdown de cada pregão, `1 − P_t / máx(P_0..P_t)` (≥ 0; 0 no pico, e enquanto o pico não for positivo). É
+    a série sobre a qual `drawdown` resume e que o dashboard desenha."""
+    serie: list[float] = []
+    pico: Decimal | None = None
+    for p in patrimonio:
+        if pico is None or p >= pico:
+            pico = p
+        serie.append(float(1 - p / pico) if p < pico and pico > 0 else 0.0)
+    return serie
+
+
 def drawdown(patrimonio: Sequence[Decimal], datas: Sequence[date]) -> Drawdown:
-    """Drawdown máximo (com o pico e o vale) e a maior sequência de pregões abaixo do pico anterior."""
+    """Drawdown máximo (com o pico e o vale) e a maior sequência de pregões abaixo do pico anterior, sobre
+    `serie_drawdown`. Com pico <= 0 não há drawdown definido: `serie_drawdown` dá 0.0, o pregão conta como novo pico
+    e o resultado é 0, sem pico/vale e sem duração."""
     maximo, pico_max, vale_max = 0.0, None, None
     duracao, maior_duracao = 0, 0
-    pico, data_pico = None, None
-    for p, d in zip(patrimonio, datas, strict=True):
-        if pico is None or p >= pico:
-            pico, data_pico, duracao = p, d, 0
+    data_pico = None
+    for queda, d in zip(serie_drawdown(patrimonio), datas, strict=True):
+        if queda == 0.0:
+            data_pico, duracao = d, 0
             continue
         duracao += 1
         maior_duracao = max(maior_duracao, duracao)
-        queda = float(1 - p / pico)
         if queda > maximo:
             maximo, pico_max, vale_max = queda, data_pico, d
     return Drawdown(maximo, pico_max, vale_max, maior_duracao)
 
 
+def serie_cdi(taxas: Sequence[Decimal | None]) -> list[float]:
+    """O CDI acumulado em base 1 a cada pregão (o primeiro não rende, como `cdi_diario`): `Π(1 + c)` até t."""
+    if not taxas:
+        return []
+    serie = [1.0]
+    for c in cdi_diario(taxas):
+        serie.append(serie[-1] * (1 + c))
+    return serie
+
+
+def normalizar_benchmark(valores: Sequence[Decimal | None]) -> list[float | None]:
+    """Cada valor ÷ o primeiro valor conhecido (None antes dele e onde falta). Valor conhecido = não None e positivo
+    (um índice ou cota ≤ 0 não é cotação: conta como ausente)."""
+    conhecidos = [None if v is None or v <= 0 else v for v in valores]
+    base = next((v for v in conhecidos if v is not None), None)
+    return [None if v is None or base is None else float(v / base) for v in conhecidos]
+
+
 def retorno_do_benchmark(valores: Sequence[Decimal | None]) -> float | None:
-    """Último / primeiro valor conhecido − 1 (None com menos de dois valores)."""
-    conhecidos = [v for v in valores if v is not None]
-    if len(conhecidos) < 2:
+    """Último / primeiro valor conhecido − 1 (`normalizar_benchmark`; None com menos de dois valores)."""
+    normalizados = [v for v in normalizar_benchmark(valores) if v is not None]
+    if len(normalizados) < 2:
         return None
-    return float(conhecidos[-1] / conhecidos[0] - 1)
+    return normalizados[-1] - 1
 
 
 def metricas_trades(trades: Sequence[Trade]) -> MetricasTrades:
@@ -289,7 +320,7 @@ def calcular_metricas(
     n = len(r)
     total = float(resultado.retorno)
     dd = drawdown(valores, [d.data for d in dias])
-    cdi_acumulado = math.prod(1 + x for x in c) - 1
+    cdi_acumulado = math.prod(1 + x for x in c) - 1  # = serie_cdi(...)[-1] - 1, sem recalcular o CDI diário
     ibov = retorno_do_benchmark([d.ibov for d in dias])
     bova11 = retorno_do_benchmark([d.bova11 for d in dias])
     final_liquido = resultado.patrimonio_final - resultado.conta.ir_a_pagar
@@ -353,14 +384,46 @@ def calcular_metricas(
     )
 
 
+@dataclass(frozen=True)
+class SerieExposicao:
+    """Exposição bruta diária (Σ |valor das posições| / patrimônio; 0 sem posição ou com patrimônio ≤ 0) por classe de
+    posição (em ordem de classe) e no total, alinhada aos pregões."""
+
+    por_classe: dict[str, list[float]]
+    total: list[float]
+
+
+def serie_exposicao(
+    dias: Sequence[date], patrimonio: Sequence[Decimal], posicoes: Iterable[tuple[date, str, Decimal]]
+) -> SerieExposicao:
+    """A `SerieExposicao` dos pregões `dias` (com o `patrimonio` de cada um) a partir das posições `(data, classe,
+    valor)`."""
+    bruto: dict[tuple[date, str], Decimal] = defaultdict(lambda: ZERO)
+    total: dict[date, Decimal] = defaultdict(lambda: ZERO)
+    for dia, classe, valor in posicoes:
+        bruto[(dia, classe)] += abs(valor)
+        total[dia] += abs(valor)
+
+    def razao(x: Decimal, p: Decimal) -> float:
+        return float(x / p) if p > 0 else 0.0
+
+    pares = list(zip(dias, patrimonio, strict=True))
+    return SerieExposicao(
+        por_classe={
+            classe: [razao(bruto[(d, classe)], p) for d, p in pares] for classe in sorted({c for _, c in bruto})
+        },
+        total=[razao(total[d], p) for d, p in pares],
+    )
+
+
 def exposicao_media(dias: Sequence[PatrimonioDia], posicoes: Sequence[PosicaoDia]) -> float | None:
-    """Média diária de Σ |valor das posições| / patrimônio (0 nos pregões sem posição)."""
+    """Média diária de `serie_exposicao(...).total` (0 nos pregões sem posição)."""
     if not dias:
         return None
-    bruto: dict[date, Decimal] = defaultdict(lambda: ZERO)
-    for p in posicoes:
-        bruto[p.data] += abs(p.valor)
-    return statistics.fmean(float(bruto[d.data] / d.patrimonio) if d.patrimonio > 0 else 0.0 for d in dias)
+    serie = serie_exposicao(
+        [d.data for d in dias], [d.patrimonio for d in dias], ((p.data, p.classe, p.valor) for p in posicoes)
+    )
+    return statistics.fmean(serie.total)
 
 
 def _excesso(retornos: Sequence[float], livre: Sequence[float]) -> list[float]:

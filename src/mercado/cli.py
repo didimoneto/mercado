@@ -25,7 +25,8 @@ recusada (base não apta, Teste sem `--incluir-teste`, Split ou configuração i
 ilegíveis, base sem pregões no Split). `referencia` (Rodadas de uma Estratégia de referência) segue os mesmos
 códigos (estratégia desconhecida também é 2). `sanidade` sai com 0 quando todas as tolerâncias passam, 1 quando
 alguma reprova (ou em erro) e 2 quando é recusada (base não apta, configuração inválida); as duas aceitam
-`--permitir-nao-apta` (só exploração: as Rodadas saem `suspeita`).
+`--permitir-nao-apta` (só exploração: as Rodadas saem `suspeita`). `comparar` sai com 0 quando grava o dashboard
+comparativo e 2 quando a comparação é recusada (menos de duas Rodadas, Rodada repetida ou que não é Rodada gravada).
 """
 
 from __future__ import annotations
@@ -49,6 +50,9 @@ from mercado.backtest.ordens import ler_ordens
 from mercado.backtest.painel import SemPregoes
 from mercado.backtest.persistencia import RUNS_BACKTEST
 from mercado.backtest.referencia import SementesInvalidas, rodar_referencia, rodar_sanidade
+from mercado.backtest.relatorio.artefatos import RodadaIlegivel
+from mercado.backtest.relatorio.comparativo import ComparacaoInvalida, gerar_comparativo
+from mercado.backtest.relatorio.pagina import AVISO as AVISO_SIMULACAO
 from mercado.backtest.resultado import ResultadoRodada
 from mercado.backtest.rodada import PedidoRodada, RodadaGravada, rodar_e_gravar
 from mercado.backtest.splits import NOMES_SPLIT, SplitDesconhecido, SplitTravado
@@ -609,7 +613,7 @@ def _resumo_rodada(resultado: ResultadoRodada, split: str, invalidas: int) -> No
         )
     for nao in resultado.nao_executadas:
         typer.echo(f"Ordem não executada ({nao.data} {nao.ordem.acao} {nao.ordem.ativo}): {nao.motivo}", err=True)
-    typer.echo("Simulação para estudo: resultado passado simulado não garante resultado futuro nem é recomendação.")
+    typer.echo(AVISO_SIMULACAO)
     typer.echo(f"Rodada {split} de {resultado.inicio} a {resultado.fim} (config {resultado.cfg.versao})")
     typer.echo(
         f"patrimônio: {resultado.capital_inicial:.2f} -> {resultado.patrimonio_final:.2f} "
@@ -667,7 +671,7 @@ def backtest_referencia(
     except SemPregoes as erro:
         typer.echo(f"erro: {erro}", err=True)
         raise typer.Exit(code=SAIDA_ERRO) from erro
-    typer.echo("Simulação para estudo: resultado passado simulado não garante resultado futuro nem é recomendação.")
+    typer.echo(AVISO_SIMULACAO)
     for r in rodadas:
         m = r.gravada.metricas
         semente = "" if r.semente is None else f" (semente {r.semente})"
@@ -702,7 +706,7 @@ def backtest_sanidade(
     except (OSError, ValueError) as erro:
         typer.echo(f"erro: {erro}", err=True)
         raise typer.Exit(code=SAIDA_NAO_APTA) from erro
-    typer.echo("Simulação para estudo: resultado passado simulado não garante resultado futuro nem é recomendação.")
+    typer.echo(AVISO_SIMULACAO)
     inicio = time_mod.perf_counter()
     try:
         resultado = rodar_sanidade(
@@ -728,3 +732,30 @@ def backtest_sanidade(
     )
     if not resultado.aprovada:
         raise typer.Exit(code=SAIDA_ERRO)
+
+
+@backtest.command("comparar")
+def backtest_comparar(
+    rodadas: Annotated[
+        list[str], typer.Argument(help="Rodadas a comparar (≥ 2): o nome em --runs ou, se não houver, o diretório.")
+    ],
+    runs: Annotated[Path, typer.Option(help="Onde ficam as Rodadas (para resolver nomes).")] = RUNS_BACKTEST,
+    saida: Annotated[
+        Path | None,
+        typer.Option(help="Arquivo HTML do comparativo (padrão: <runs>/comparativos/comparativo-<hash>.html)."),
+    ] = None,
+) -> None:
+    """Grava o dashboard comparativo das Rodadas (métricas lado a lado, curvas de patrimônio e drawdown sobrepostas)
+    e mostra o caminho. Abre offline no navegador.
+
+    Saída 0 = comparativo gravado, 2 = recusado (menos de duas Rodadas, Rodada repetida ou que não é Rodada gravada).
+    """
+    # O nome em --runs vem antes de uma pasta local homônima: ela não toma o lugar da Rodada sem aviso.
+    diretorios = [runs / r if (runs / r).is_dir() else Path(r) for r in rodadas]
+    try:
+        caminho = gerar_comparativo(diretorios, saida, runs=runs)
+    except (RodadaIlegivel, ComparacaoInvalida) as erro:
+        typer.echo(f"Comparação recusada: {erro}", err=True)
+        raise typer.Exit(code=SAIDA_NAO_APTA) from erro
+    typer.echo(AVISO_SIMULACAO)
+    typer.echo(f"comparativo: {caminho}")

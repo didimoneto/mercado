@@ -10,6 +10,7 @@ dependencies = [
     "httpx>=0.28",
     "markdown-it-py>=4.0",
     "numpy>=2.0",
+    "plotly>=7.1.0",
     "polars>=2.0",
     "pyarrow>=17",
     "pydantic>=2.9",
@@ -86,6 +87,11 @@ ignore_missing_imports = true
 [[tool.mypy.overrides]]
 # QuantLib (SWIG), vollib, lets_be_rational e scipy não publicam tipos (usados em `mercado.derivados.precificacao`).
 module = ["QuantLib", "QuantLib.*", "vollib", "vollib.*", "py_lets_be_rational", "py_lets_be_rational.*", "scipy", "scipy.*"]
+ignore_missing_imports = true
+
+[[tool.mypy.overrides]]
+# plotly não publica tipos (usado em `mercado.backtest.relatorio`, dashboards HTML).
+module = ["plotly", "plotly.*"]
 ignore_missing_imports = true
 
 [[tool.mypy.overrides]]

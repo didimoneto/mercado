@@ -1,0 +1,24 @@
+# Log da Tarefa 8 - Dashboard HTML por Rodada e comparativo
+Data: 2026-10-11T16:40:00-03:00
+Status: completed
+
+## Resumo da Execucao
+- `relatorio/pagina.py` (documento com aviso, figuras Plotly determinísticas com plotly.js embutido uma vez, tabela de métricas por Split, destaque da suspeita, formatos pt-BR, guarda de referências externas).
+- `relatorio/dashboard.py`: lê os artefatos gravados e monta cabeçalho, suspeita, métricas, patrimônio vs IBOV/CDI/BOVA11, drawdown, exposição, custos e IR por mês e tabela de trades (busca, filtros, ordenação, paginação).
+- `relatorio/comparativo.py` + CLI `mercado backtest comparar`.
+- `dashboard.html` em toda Rodada (`persistencia.ARQUIVOS`); `sanidade.marcar_rodadas` refaz o dashboard ao mudar a suspeita.
+- plotly 7.1.0 adicionado (uv), override do mypy.
+- Verificação no Chrome (offline) com Rodadas reais de bh_bova11, cdi e momentum (Treino, base não apta) e o comparativo das 3.
+
+## Arquivos Modificados
+- Criados: src/mercado/backtest/relatorio/{pagina,dashboard,comparativo}.py, tests/unit/backtest/test_dashboard.py, tests/integracao/backtest/test_backtest_dashboard.py, tasks/prd-backtest/memory/task_8.md, tasks/prd-backtest/8_task_verification.md
+- Modificados: src/mercado/backtest/{persistencia,sanidade}.py, src/mercado/backtest/relatorio/__init__.py, src/mercado/cli.py, pyproject.toml, uv.lock, tasks/prd-backtest/{techspec.md,tasks.md,8_task.md,memory/MEMORY.md}
+
+## Testes Executados
+- Baseline: 5 failed (Vault real), 2452 passed.
+- Final: 5 failed (os mesmos), 2477 passed; backtest unit+integração 642 passed; ruff/mypy limpos.
+
+## Erros Encontrados
+- Negativo na tabela de trades "R$ -x" → "-R$ x" (corrigido).
+- Legenda horizontal sobre o título das figuras → legenda abaixo do título (corrigido).
+- Context7 indisponível: API do plotly conferida por introspecção.

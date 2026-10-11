@@ -10,7 +10,9 @@
   (arredondados a 10 casas, meio para o par: o caixa leva o CDI sem arredondar), razões em `Float64`;
 - `metricas.json` (o contrato `backtest.metricas.Metricas`) e `motor.log` (o log do motor, sem data/hora: DEBUG por
   pregão e o resumo da Rodada em INFO);
-- `revisor/`: a visão do revisor por Split (`backtest.relatorio.revisor`).
+- `dashboard.html`: o dashboard interativo autocontido (`backtest.relatorio.dashboard`), montado dos artefatos acima
+  (regravado pela sanidade quando a `suspeita` muda);
+- `revisor/`: a visão do revisor por Split (`backtest.relatorio.revisor`; o dashboard nunca entra nela).
 
 Reprodutibilidade (techspec): nada nos artefatos vem do relógio do sistema nem de aleatoriedade não declarada; JSON
 com chaves em ordem fixa, Decimal como texto e floats pelo `repr`; o nome da Rodada é o Split + um hash das entradas
@@ -44,6 +46,7 @@ from mercado.backtest import ir
 from mercado.backtest.execucao import Execucao
 from mercado.backtest.metricas import Metricas
 from mercado.backtest.ordens import Ordem, escrever_ordens
+from mercado.backtest.relatorio.dashboard import ARQUIVO_DASHBOARD, gerar_dashboard
 from mercado.backtest.relatorio.revisor import gravar_visao_revisor
 from mercado.backtest.resultado import Evento, PatrimonioDia, PosicaoDia, ResultadoRodada
 from mercado.backtest.splits import NomeSplit
@@ -63,6 +66,7 @@ ARQUIVOS = (
     "patrimonio.parquet",
     "metricas.json",
     "motor.log",
+    ARQUIVO_DASHBOARD,
 )
 """Os artefatos de toda Rodada (fora `revisor/`, que depende do Split)."""
 LOGGER_MOTOR = "mercado.backtest"
@@ -376,6 +380,7 @@ def gravar_rodada(
         quadro_patrimonio(resultado).write_parquet(temporario / "patrimonio.parquet")
         (temporario / "metricas.json").write_text(texto_json(metricas.model_dump(mode="json")), encoding="utf-8")
         (temporario / "motor.log").write_text(log_motor, encoding="utf-8")
+        gerar_dashboard(temporario)  # lê os artefatos acima: por último
         gravar_visao_revisor(temporario, procedencia.split)
     except BaseException:
         shutil.rmtree(temporario, ignore_errors=True)

@@ -49,6 +49,7 @@ from mercado.backtest.conta import ZERO
 from mercado.backtest.exercicio import FatoOpcao
 from mercado.backtest.metricas import Metricas, anualizar
 from mercado.backtest.persistencia import diretorios_de_rodadas, texto_json
+from mercado.backtest.relatorio.dashboard import gerar_dashboard, precisa_refazer
 from mercado.backtest.resultado import ResultadoRodada
 from mercado.backtest.splits import NomeSplit
 from mercado.pit.base_em import BaseEm
@@ -509,9 +510,13 @@ def suspeita_da_rodada(runs: Path, chave: ChaveSanidade, *, base_apta: bool) -> 
 
 def marcar_rodadas(runs: Path, resultado: ResultadoSanidade) -> list[Path]:
     """Regrava `suspeita` em `metricas.json` (e na cópia do revisor) de toda Rodada em `runs` com a chave da sanidade:
-    o motivo da sanidade (ou nada, se aprovada) mais o da base não apta (`texto_suspeita`). Cada arquivo é regravado
-    atomicamente; uma interrupção entre as duas cópias deixa as duas inteiras, e a próxima marcação acerta a que
-    ficou para trás. Devolve as Rodadas alteradas."""
+    o motivo da sanidade (ou nada, se aprovada) mais o da base não apta (`texto_suspeita`), e refaz o `dashboard.html`
+    da Rodada (se ela tem um) sempre que ele não mostra essa `suspeita` (`precisa_refazer`), mesmo que o
+    `metricas.json` já estivesse certo: uma marcação interrompida entre os JSON e o HTML, ou um dashboard que falhou, é
+    acertada na próxima. Cada arquivo é regravado atomicamente. Um dashboard que não se deixa ler ou montar (artefato
+    ilegível ou fora do contrato, como um Parquet sem as colunas que o dashboard usa) é registrado no log com a Rodada
+    e a marcação segue nas demais. Devolve as Rodadas alteradas: aquelas em que algum `metricas.json` ou o
+    `dashboard.html` foi regravado (refazer só o dashboard conta)."""
     alteradas: list[Path] = []
     for diretorio in diretorios_de_rodadas(runs, ignorar=(DIR_SANIDADE,)):
         config = json.loads((diretorio / "config.json").read_text(encoding="utf-8"))
@@ -529,6 +534,17 @@ def marcar_rodadas(runs: Path, resultado: ResultadoSanidade) -> list[Path]:
             nova = metricas.model_copy(update={"suspeita": suspeita})
             gravar_atomico(arquivo, texto_json(nova.model_dump(mode="json")))
             mudou = True
+        try:
+            if precisa_refazer(diretorio, suspeita):
+                gerar_dashboard(diretorio)
+                mudou = True
+        # RodadaIlegivel e UnicodeDecodeError são ValueError.
+        except (ValueError, OSError, pl.exceptions.PolarsError):
+            log.exception(
+                "dashboard da Rodada %s não refeito (suspeita %r); a próxima marcação tenta de novo",
+                diretorio,
+                suspeita,
+            )
         if mudou:
             alteradas.append(diretorio)
     return alteradas

@@ -10,7 +10,7 @@ from fixtures import mercado_brinquedo as b
 from typer.testing import CliRunner
 
 from mercado.backtest.ordens import escrever_ordens, linha_jsonl
-from mercado.cli import app
+from mercado.cli import AVISO_SIMULACAO, app
 from mercado.config import RAIZ_PROJETO
 
 runner = CliRunner()
@@ -44,7 +44,7 @@ def test_rodar_buy_and_hold_no_treino(tmp_path: Path, ordens_bh: Path):
     assert "Rodada treino de 2012-01-02 a 2012-03-27 (config benchmark-1+padrao-3)" in resultado.stdout
     assert "patrimônio: 100000.00 -> 109668.49 (9.67%)" in resultado.stdout
     assert "1 execuções, 0 recusadas, 0 não executadas" in resultado.stdout
-    assert "nem é recomendação" in resultado.stdout
+    assert AVISO_SIMULACAO in resultado.stdout
     (rodada,) = (tmp_path / "runs").iterdir()
     assert rodada.name.startswith("treino-")
     assert f"artefatos: {rodada}" in resultado.stdout

@@ -13,6 +13,9 @@ Manter apenas contexto duravel e cross-task. Nao duplicar fatos obvios do reposi
   eventos/IR/motor, `config/backtest.yaml` seção `opcoes` (`padrao-3`), `b.ordens_opcoes()` no brinquedo.
 - Tarefa 7.0 concluída (2026-10-11): `backtest/estrategias/` (decidem pregão a pregão via `Motor.rodar(decisor=)` e
   PainelPIT próprio), `backtest/{sanidade,referencia}.py`, `config/estrategias.yaml`, CLI `referencia`/`sanidade`.
+- Tarefa 8.0 concluída (2026-10-11): `backtest/relatorio/{pagina,dashboard,comparativo}.py`, `dashboard.html` em
+  toda Rodada (`persistencia.ARQUIVOS`), CLI `comparar`; plotly 7.1 (override mypy). Verificado no navegador
+  offline com Rodadas reais (detalhes em `task_8.md`).
 
 ## Decisoes Compartilhadas
 - Dinheiro das regras em `Decimal`; números dos YAML de regras como texto (float recusado). `custo(...)` arredonda ao centavo (ROUND_HALF_UP) por operação.
@@ -76,3 +79,7 @@ Manter apenas contexto duravel e cross-task. Nao duplicar fatos obvios do reposi
   `cfg.custos()` explicitamente (`comprar_posicao`/`vender_posicao`/`execucao_de_perna` como
   `regras.custos.Cobranca(tipo, tabela)`, `exercicio.vencer(..., cfg)`, que chama `cfg.custos()`) e `custo()` exige a tabela; o `avancar`
   passa a mesma tabela, sem estado ambiente.
+- Tarefa 8 → 9: o dashboard é montado só dos artefatos gravados (`relatorio.dashboard.gerar_dashboard(dir)`, exige
+  `config.json`, `metricas.json` e os Parquets de patrimônio/posições/trades/execuções/IR); quem mudar `metricas.json`
+  depois da gravação (como `sanidade.marcar_rodadas`) deve refazê-lo. `runs/backtest/comparativos/` não é Rodada
+  (sem `config.json`).
