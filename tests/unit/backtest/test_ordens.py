@@ -145,3 +145,11 @@ def test_schema_versionado_e_gerado_do_modelo():
         "put_coberta",
     ]
     assert set(schema["required"]) >= {"versao", "data_decisao", "stop", "alvo", "conviccao", "prazo_pregoes"}
+
+
+def test_trava_pelo_premio_deixa_o_sentido_do_stop_para_o_risco():
+    # Débito ou crédito depende do tipo das séries: a leitura aceita stop acima do alvo (trava de crédito).
+    texto = _json(instrumento="trava_alta", series=["PETRO23", "PETRO20"], stop=2, alvo=1, referencia_gatilho="premio")
+    assert Ordem.model_validate_json(texto).stop == 2
+    assert not ganha_com_alta("trava_alta", "premio", credito=True)
+    assert ganha_com_alta("trava_alta", "premio")

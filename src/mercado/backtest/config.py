@@ -1,4 +1,4 @@
-"""Parâmetros do motor em `config/backtest.yaml`: capital inicial, Regras de risco, lote, execução e eventos.
+"""Parâmetros do motor em `config/backtest.yaml`: capital inicial, Regras de risco, lote, execução, eventos e opções.
 
 As Regras de risco são parâmetros versionados em configuração, editáveis pelo revisor (ADR 0004, RF-12) e
 registrados em cada Rodada. Os números ficam como texto no YAML (float é recusado, como nas regras de mercado) e
@@ -103,6 +103,37 @@ class CfgExecucao(ModeloRegra):
         return faixas
 
 
+class FaixaSlippageOpcao(ModeloRegra):
+    """Faixa de liquidez de uma série de opção: volume financeiro médio da série a partir de `volume_minimo` reais →
+    slippage de `k` (fração do prêmio; nunca menos de 1 tick)."""
+
+    volume_minimo: DecimalTexto = Field(ge=0)
+    k: Percentual = Field(alias="k_pct")
+
+
+class CfgOpcoes(ModeloRegra):
+    """Opções no motor: lote, slippage por faixa de liquidez da série e a malha do QuantLib na marcação por modelo."""
+
+    lote: int = Field(ge=1)
+    """Opções negociam em múltiplos de `lote` (sem fracionário)."""
+    slippage: tuple[FaixaSlippageOpcao, ...] = Field(min_length=1)
+    """`max(1 tick, k × prêmio)` contra a Ordem, com `k` da faixa do volume financeiro médio da série nos
+    `execucao.janela_liquidez_pregoes` pregões antes da execução. Faixas em ordem decrescente; a última começa em 0."""
+    passos_tempo: int = Field(ge=10)
+    """Malha da diferença finita do QuantLib (americana com provento até o vencimento) na marcação por modelo."""
+    passos_preco: int = Field(ge=20)
+
+    @field_validator("slippage")
+    @classmethod
+    def _faixas_ordenadas(cls, faixas: tuple[FaixaSlippageOpcao, ...]) -> tuple[FaixaSlippageOpcao, ...]:
+        minimos = [f.volume_minimo for f in faixas]
+        if minimos != sorted(minimos, reverse=True) or len(set(minimos)) != len(minimos):
+            raise ValueError("faixas de slippage de opções precisam vir em ordem estritamente decrescente de volume")
+        if minimos[-1] != 0:
+            raise ValueError("a última faixa de slippage de opções precisa começar em volume_minimo 0")
+        return faixas
+
+
 class CfgEventos(ModeloRegra):
     """Eventos da Conta simulada que não vêm de uma Ordem (deslistagem)."""
 
@@ -119,6 +150,7 @@ class CfgBacktest(ModeloRegra):
     lote: CfgLote
     execucao: CfgExecucao
     eventos: CfgEventos
+    opcoes: CfgOpcoes
 
 
 def carregar_cfg_backtest(arquivo: Path | None = None) -> CfgBacktest:
@@ -156,7 +188,8 @@ def _ler_com_base(arquivo: Path, vistos: tuple[Path, ...]) -> object:
     if not isinstance(herdada, dict) or not isinstance(herdada.get("versao"), str) or not herdada["versao"]:
         raise ValueError(f"{arquivo_base}: configuração base sem versao")
     mesclada = _mesclar(herdada, bruto)
-    assert isinstance(mesclada, dict)  # dicionário sobre dicionário
+    if not isinstance(mesclada, dict):  # dicionário sobre dicionário: não acontece com as duas validadas acima
+        raise RuntimeError(f"{arquivo}: a mescla com {arquivo_base} não deu um dicionário")
     mesclada["versao"] = f"{versao}+{herdada['versao']}"
     return mesclada
 

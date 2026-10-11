@@ -163,7 +163,7 @@ def test_exposicao_bruta_e_caixa_comprometidos_no_mesmo_pregao():
         (b.ordem("PETR4", P[3]), "sem stop"),
         (b.ordem("PETR4", P[3], stop=D("20.15")), "stop 20.15 não fica abaixo"),
         (b.ordem("PETR4", P[3], stop=D("19"), alvo=D("20.10")), "alvo 20.10 não fica acima"),
-        (b.ordem("PETR4", P[3], instrumento="call", series=["PETRC21"]), "ainda não é simulado"),
+        (b.ordem("PETR4", P[3], instrumento="call", series=["PETRC21"]), "Ordem de abertura sem stop"),
         (b.ordem("PETR4", P[3], acao="fechar"), "sem posição em PETR4 para fechar"),
         (b.ordem("PETR4", P[3], acao="ajustar", stop=D("19")), "sem posição em PETR4 para ajustar"),
     ],

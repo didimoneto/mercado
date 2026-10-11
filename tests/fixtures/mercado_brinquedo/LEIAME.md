@@ -37,8 +37,19 @@ executa com preço de D.
   abrir VALE3 em março é recusado). ITUB4 nunca está no brinquedo (os testes a usam como "fora do Universo").
   Cada mês é liberado no 1º pregão do mês. PETR4 é o objeto de opções.
 - Setor (FCA): PETR4 "Petróleo, Gás e Biocombustíveis", VALE3 "Extração Mineral"; BOVA11 sem setor.
-- Opções sobre PETR4 (vencimento 2012-03-19): call americana PETRC21 (strike 21, prêmio 0,80 + 0,01·i, só nos pregões
-  pares) e put europeia PETRO19 (strike 19, prêmio 0,60 − 0,005·i, todos os pregões até o vencimento).
+- Opções sobre PETR4 (vencimento 2012-03-19 = pregão 53, PETR4 a 22,65; `SERIES_OPCOES`), prêmio = abertura =
+  fechamento, máxima/mínima = prêmio ± 0,05, 20 negócios e 10.000 opções por pregão (volume < R$ 100 mil: k = 10%):
+
+  | Série | Tipo | Estilo | Strike | Prêmio | Negocia |
+  |---|---|---|---|---|---|
+  | PETRO19 | put | europeia | 19 | 0,60 − 0,005·i | todo pregão até o 53 |
+  | PETRC21 | call | americana | 21 | 0,80 + 0,01·i | só nos pregões pares (sem negócio no 53) |
+  | PETRC22 | call | americana | 22 | 0,40 + 0,008·i | todo pregão até o 53 |
+  | PETRO20 | put | europeia | 20 | 0,90 − 0,015·i | todo pregão até o 53 |
+  | PETRO23 | put | europeia | 23 | 3,10 − 0,045·i | todo pregão até o 53 |
+
+  A vol implícita de cada negócio (`opcoes_gregas`) sai do cálculo do PRD #1 (`calcular_gregas`) com o fechamento de
+  PETR4 e o CDI de i−1 (no pregão 0 não há CDI: `sem_taxa`); a marcação por modelo das séries sem negócio usa ela.
 - IBOV: 57.000 + 50·i.
 - CDI (% ao dia): jan 0,039270; fev 0,037430; mar 0,036680. O CDI do pregão i é liberado no pregão i+1.
 - Proventos (só BBDC4, `PROVENTOS_BBDC4` no gerador); data-ex = pregão
@@ -175,3 +186,38 @@ DARF de fevereiro (72,88) e o IRRF de março (1,16).
 Patrimônio de todos os pregões: `esperado.patrimonio_ir()` (as execuções no caixa, depois o CDI do pregão anterior
 sobre o caixa do fechamento anterior, depois a marcação; os débitos de IR saem depois da marcação, e o caixa do
 fechamento já sem eles rende o CDI do dia seguinte).
+
+## Opções (configuração padrão, `ordens_opcoes()`)
+
+Uma estrutura de cada tipo sobre PETR4, todas até o vencimento (pregão 53, PETR4 a 22,65). Taxas de 2012: opções
+0,134% sobre o prêmio; exercício = à vista comum, 0,0345% sobre strike × quantidade. Slippage de opções: abertura ±
+max(0,01; 10% × abertura) (todas as séries na faixa abaixo de R$ 100 mil), no tick contra a Ordem. Participação: 10% de
+10.000 = 1.000 opções por série e pregão. Execuções e custos em `esperado.OPCOES_EXECUCOES`.
+
+| Tese | Decisão | Instrumento | Execução | Dimensionamento |
+|---|---|---|---|---|
+| pc | 1 | put coberta PETRO23, stop pelo prêmio 3,20 | pregão 2: vende 800 a 3,01 − 0,301 = 2,709 → **2,70**; custo 2,89; reserva 800 × 23 = 18.400 | risco 1.000 / (3,20 − 3,055) = 6.896; teto por ativo 20.000 / 23 = 869 → **800** |
+| acoes-vc | 2 | ação PETR4, stop 19,00 | pregão 3: **907** a 20,21 | patrimônio do 2 já com a put vendida (−2.408) |
+| vc | 4 | venda coberta PETRC22 | pregão 5: vende **900** a 0,44 − 0,044 = 0,396 → **0,39** | as 907 ações livres → 900 |
+| call | 5 | call PETRC21, stop pelo objeto 19,50 | pregão 6 (par): 0,86 + 0,086 → **0,95**; 1.000 (participação) | 1.100 pedidas |
+| put | 6 | put PETRO19, stop 23,50 | pregão 7: 0,565 + 0,0565 → **0,63**; 1.000 | 1.700 pedidas |
+| ta | 7 | trava de alta: compra PETRC21, vende PETRC22 | pregão 8: **0,97** e **0,41**; 1.000 cada | 2.400 pedidas |
+| tb | 8 | trava de baixa: compra PETRO23, vende PETRO20 | pregão 9: **2,97** e **0,68**; 500 cada | débito 2,74 − 0,78 = 1,96: 1.000 / 1,96 → 500 |
+
+Vencimento (pregão 53, regra de 2012: exercício manual, modelado se ≥ R$ 0,01 dentro do dinheiro), na ordem das Teses:
+
+- **call**: PETRC21 (strike 21) 1,65 dentro → exercida: a perna sai a zero (resultado zero) e compra 1.000 PETR4 a
+  21,00 (21.000,00 + 7,25 de exercício); o custo médio leva o prêmio pago. PETRC21 não negocia no 53: o exercício
+  não precisa de negócio.
+- **pc**: PETRO23 (strike 23) 0,35 dentro → exercida: compra 800 PETR4 a 23,00 (18.400,00 + 6,35) com o caixa
+  reservado; o custo médio abate o prêmio recebido.
+- **put**: PETRO19 fora → pó (venda a zero, perde 630,84).
+- **ta**: as duas pernas liquidadas pelo intrínseco: vende PETRC21 a 1,65 (custo 2,21) e recompra PETRC22 a 0,65
+  (custo 0,87).
+- **tb**: PETRO23 liquidada a 0,35 (custo 0,23); PETRO20 vira pó (recompra a zero, o lançador fica com o prêmio).
+- **vc**: PETRC22 (strike 22) 0,65 dentro → exercida: a perna sai a zero e as 900 ações cobertas são vendidas a 22,00
+  (19.800,00 − 6,83), com o prêmio recebido (350,53) no preço de venda para o IR.
+
+PETR4 no fim: 907 + 1.000 + 800 − 900 = **1.807**. As entregas do exercício (compra e venda de PETR4 no 53) não são
+day trade. O caixa de cada pregão (execuções no passo 3, CDI no passo 5, vencimento no passo 6, IR no passo 9) é
+`esperado.caixa_opcoes`; as séries sem negócio são marcadas pelo modelo (o patrimônio não é calculado à mão).

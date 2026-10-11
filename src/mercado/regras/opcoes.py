@@ -25,6 +25,9 @@ Vencimento e exercício por época (`regra_vencimento`, pela data do vencimento;
   foi decidido caso a caso pela B3 (`_VENCIMENTOS_EXCEPCIONAIS`). Conferido em 2026-10-11 contra o DATVEN do
   vencimento principal (o de mais séries) de cada mês de jan/2010 a dez/2027 na base: 216 meses, nenhuma
   divergência.
+- Exercício antecipado por dividendo (`exercicio_antecipado_por_dividendo`): a call americana dentro do dinheiro
+  (≥ R$ 0,01) é exercida na data-com quando o provento em dinheiro por ação supera o valor extrínseco dela (preço −
+  intrínseco): o titular troca o tempo que ainda resta na opção pelo provento (PRD RF-15).
 - Último pregão de negociação (`ultimo_pregao_negociacao`): o próprio vencimento até mar/2013 e desde
   mai/2021; de abr/2013 a abr/2021, o pregão anterior ao vencimento. Inferido do COTAHIST ([?]): nenhum
   negócio de opção sobre ação com data = DATVEN de abr/2013 a abr/2021, ~70 séries por vencimento antes
@@ -219,3 +222,13 @@ def exercicio_no_vencimento(
         intrinseco=intrinseco,
         automatico=regra_vencimento(vencimento).exercicio_automatico,
     )
+
+
+def exercicio_antecipado_por_dividendo(
+    provento_por_acao: Decimal, preco_opcao: Decimal, strike: Decimal, fechamento_objeto: Decimal
+) -> bool:
+    """Se uma call americana vendida é exercida na data-com: dentro do dinheiro (≥ R$ 0,01) e o provento em dinheiro
+    por ação maior que o valor extrínseco (preço da call − intrínseco, nunca negativo)."""
+    intrinseco = valor_intrinseco("call", strike, fechamento_objeto)
+    extrinseco = max(preco_opcao - intrinseco, Decimal(0))
+    return intrinseco >= LIMIAR_EXERCICIO and provento_por_acao > extrinseco

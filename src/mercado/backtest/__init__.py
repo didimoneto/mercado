@@ -8,6 +8,9 @@
 - `risco`: validação e dimensionamento das Ordens pelas Regras de risco;
 - `execucao`: preenchimento no leilão de abertura do pregão seguinte, com slippage, participação e custo, e as
   saídas que não vêm de Ordem (gatilho, saída agendada, deslistagem);
+- `estruturas`, `risco_opcoes`, `execucao_opcoes`, `exercicio`, `motor_opcoes`: estruturas de opções (pernas e
+  cobertura), validação e dimensionamento delas, execução no leilão, vencimento/exercício/liquidação e os passos do
+  motor para elas;
 - `gatilhos`: stop, alvo (gap, prioridade do stop, objeto ou prêmio) e prazo;
 - `eventos`: desdobramento/grupamento/bonificação, direitos e créditos de proventos, deslistagem;
 - `motor`: o laço por pregão com a ordem fixa dos 10 passos da techspec.

@@ -16,7 +16,15 @@ só entrega o que estava liberado no pregão corrente:
 O que é carregado (techspec, "Riscos Conhecidos"): os pregões; os preços do lote padrão dos ativos do Universo dos
 meses do Split (ações/ETFs e objetos de opções) mais os `extras` (ativos com posição na Conta, BOVA11 de
 referência), desde `HISTORICO_DIAS` antes do início (janela de liquidez); o CDI; o Universo; o setor (FCA, por
-versão liberada); o IBOV; e os proventos desses ativos. As cadeias de opções entram com a simulação de opções.
+versão liberada); o IBOV; os proventos desses ativos; e as séries de opções sobre os objetos do Universo, com a vol
+implícita de cada negócio (`opcoes_gregas`, PRD #1; nula onde não foi calculada).
+
+Opções: a B3 reaproveita o ticker de uma série a cada ano (PETRC21 de 2012 e de 2013 são séries diferentes), então o
+painel identifica a série por ticker **e** vencimento (`SerieOpcao.chave`, "PETRC21@2012-03-19"), e
+`VisaoPregao.serie_opcao(ticker)` resolve o ticker de uma Ordem em t para a série viva (o vencimento mais próximo,
+não antes de t, com negócio até t). A negociação de uma série é uma `Barra` com classe "opcao", lida pela chave
+(`barra(chave)`, `ultima_barra(chave)`, `volume_medio(chave, n)`). As linhas das opções ficam num quadro ordenado e
+cada série vira `Barra`s só quando é lida pela primeira vez (são milhões de linhas por ano na base real).
 
 A lista de pregões e o `calendario` (o calendário da B3, `regras.calendario`) são a exceção declarada: o motor itera
 os pregões do Split e precisa saber qual é o pregão seguinte, inclusive depois do `fim` (o último pregão do mês vence
@@ -29,23 +37,49 @@ from __future__ import annotations
 
 import bisect
 from collections import defaultdict
-from collections.abc import Iterable, Sequence
+from collections.abc import Callable, Iterable, Iterator, Sequence
 from dataclasses import dataclass
 from datetime import date, timedelta
 from decimal import Decimal
-from typing import Any
+from typing import Any, NamedTuple
 
 import polars as pl
 
 from mercado.pit.base_em import BaseEm
+from mercado.regras.ajuste import TIPOS_EM_DINHEIRO
 from mercado.regras.calendario import Calendario, carregar_feriados
 from mercado.regras.classes import TPMERC_LOTE
+from mercado.regras.opcoes import Estilo, TipoOpcao
+from mercado.regras.tributacao import ClasseIR
 
 ATIVO_REFERENCIA = "BOVA11"
 """Carregado sempre (benchmark de buy & hold e curva de referência da Rodada)."""
 HISTORICO_DIAS = 60
 """Dias corridos de preços carregados antes do início da Rodada (cobre a janela de liquidez de 21 pregões)."""
 INDICE_REFERENCIA = "IBOV"
+CLASSE_OPCAO: ClasseIR = "opcao"
+"""Classe da `Barra` de uma série de opção e das `Execucao`s de perna (a classe do IR); a única definição."""
+SEPARADOR_CHAVE = "@"
+"""Separa o ticker do vencimento (ISO) na chave de uma série (`chave_opcao`, e a coluna `chave` do quadro)."""
+COLUNAS_OPCOES = (
+    "data",
+    "ticker",
+    "tipo",
+    "estilo",
+    "strike",
+    "vencimento",
+    "objeto_ticker",
+    "abertura",
+    "maxima",
+    "minima",
+    "fechamento",
+    "negocios",
+    "quantidade",
+    "vol_financeiro",
+    "liberado_em",
+    "iv",
+)
+"""Colunas das séries de opções no painel (`opcoes` mais a `iv` de `opcoes_gregas`, nula se não calculada)."""
 
 
 class AcessoFuturoError(LookupError):
@@ -100,6 +134,43 @@ class Provento:
         return max(self.data_ex, self.liberado_em)
 
 
+class ProventoEmDinheiro(NamedTuple):
+    """Um provento em dinheiro com o valor bruto por ação (o `Provento.valor`, que aqui nunca é nulo)."""
+
+    provento: Provento
+    valor: Decimal
+
+
+@dataclass(frozen=True)
+class SerieOpcao:
+    """Uma série de opção: ticker, vencimento (DATVEN), objeto, tipo, estilo e o strike da linha mais recente lida."""
+
+    ticker: str
+    vencimento: date
+    objeto: str
+    tipo: TipoOpcao
+    estilo: Estilo
+    strike: Decimal
+
+    @property
+    def chave(self) -> str:
+        """Identifica a série no painel e na Conta (o ticker sozinho se repete de um ano para o outro)."""
+        return chave_opcao(self.ticker, self.vencimento)
+
+
+def chave_opcao(ticker: str, vencimento: date) -> str:
+    return f"{ticker}{SEPARADOR_CHAVE}{vencimento.isoformat()}"
+
+
+@dataclass(frozen=True)
+class _LinhaOpcao:
+    """O que muda de um negócio para outro numa série além da `Barra`: o strike (ajustado pela B3) e a vol implícita
+    do negócio (None se o PRD #1 não a calculou)."""
+
+    serie: SerieOpcao
+    iv: float | None
+
+
 @dataclass(frozen=True)
 class _Datado[T]:
     """Valores com a data a que se referem e a data em que foram liberados, em ordem de data."""
@@ -144,6 +215,7 @@ class PainelPIT:
         empresas: pl.DataFrame | None = None,
         indices: pl.DataFrame | None = None,
         proventos: pl.DataFrame | None = None,
+        opcoes: pl.DataFrame | None = None,
         calendario: Calendario | None = None,
     ):
         todos = sorted(set(pregoes))
@@ -178,6 +250,27 @@ class PainelPIT:
         self._proventos = proventos
         self._proventos_por_efetivo = _proventos_por_efetivo(proventos)
         self._efetivos = tuple(p.efetivo_em for p in self._proventos_por_efetivo)
+        self._opcoes = _quadro_de_opcoes(opcoes)
+        self._faixas_opcoes: dict[str, tuple[int, int]] = {}
+        """Chave da série -> linhas [início, fim) no quadro `_opcoes` (ordenado por chave e data)."""
+        self._chaves_por_ticker: dict[str, tuple[tuple[date, str], ...]] = {}
+        if self._opcoes.height:
+            faixas = (
+                self._opcoes.with_row_index("_linha")
+                .group_by("chave", maintain_order=True)
+                .agg(
+                    pl.col("_linha").min().alias("de"),
+                    pl.col("_linha").max().alias("ate"),
+                    pl.col("ticker").first(),
+                    pl.col("vencimento").first(),
+                )
+            )
+            por_ticker: dict[str, list[tuple[date, str]]] = defaultdict(list)
+            for chave, de, ate, ticker, vencimento in faixas.iter_rows():
+                self._faixas_opcoes[chave] = (de, ate + 1)
+                por_ticker[ticker].append((vencimento, chave))
+            self._chaves_por_ticker = {t: tuple(sorted(v)) for t, v in por_ticker.items()}
+        self._series_opcoes: dict[str, tuple[_Datado[Barra], tuple[_LinhaOpcao, ...]]] = {}
 
     # --- calendário ---------------------------------------------------------------------------------------------
 
@@ -234,10 +327,15 @@ class PainelPIT:
         if self.maior_data_lida is None or mais_recente > self.maior_data_lida:
             self.maior_data_lida = mais_recente
 
+    def _entregue_anuncio(self, t: date, liberado: date) -> None:
+        """Conta a leitura de um anúncio liberado até `t` cujas datas (data-ex, pagamento) podem ser futuras: o dado
+        de `t` é o anúncio, então a guarda contra o futuro olha só a liberação (`_entregue(t, liberado, liberado)`)."""
+        self._entregue(t, liberado, liberado)
+
     def _barra(self, t: date, ticker: str, d: date) -> Barra | None:
         self._exigir_ate(t, d)
         self.acessos += 1
-        serie = self._series.get(ticker)
+        serie = self._serie(ticker)
         if serie is None:
             return None
         i = bisect.bisect_left(serie.datas, d)
@@ -249,7 +347,7 @@ class PainelPIT:
     def _ultima_barra(self, t: date, ticker: str, ate: date) -> Barra | None:
         self._exigir_ate(t, ate)
         self.acessos += 1
-        serie = self._series.get(ticker)
+        serie = self._serie(ticker)
         if serie is None:
             return None
         i = bisect.bisect_right(serie.datas, ate) - 1
@@ -259,6 +357,119 @@ class PainelPIT:
             return None
         self._entregue(t, serie.datas[i], serie.liberados[i])
         return serie.valores[i]
+
+    def _serie(self, ticker: str) -> _Datado[Barra] | None:
+        """A série de preços de uma ação/ETF (pelo ticker) ou de uma opção (pela chave)."""
+        serie = self._series.get(ticker)
+        if serie is not None or ticker not in self._faixas_opcoes:
+            return serie
+        return self._serie_opcao(ticker)[0]
+
+    def _serie_opcao(self, chave: str) -> tuple[_Datado[Barra], tuple[_LinhaOpcao, ...]]:
+        """As `Barra`s e as linhas (strike, iv) de uma série de opção, montadas na primeira leitura."""
+        pronta = self._series_opcoes.get(chave)
+        if pronta is not None:
+            return pronta
+        de, ate = self._faixas_opcoes[chave]
+        barras: list[tuple[date, date, Barra]] = []
+        linhas: list[_LinhaOpcao] = []
+        for r in self._opcoes.slice(de, ate - de).iter_rows(named=True):
+            barras.append(
+                (
+                    r["data"],
+                    r["liberado_em"],
+                    Barra(
+                        data=r["data"],
+                        abertura=r["abertura"],
+                        maxima=r["maxima"],
+                        minima=r["minima"],
+                        fechamento=r["fechamento"],
+                        negocios=r["negocios"],
+                        quantidade=r["quantidade"],
+                        vol_financeiro=r["vol_financeiro"],
+                        classe=CLASSE_OPCAO,
+                        liberado_em=r["liberado_em"],
+                    ),
+                )
+            )
+            serie = SerieOpcao(r["ticker"], r["vencimento"], r["objeto_ticker"], r["tipo"], r["estilo"], r["strike"])
+            linhas.append(_LinhaOpcao(serie, r["iv"]))
+        if len({d for d, _, _ in barras}) != len(barras):
+            raise ValueError(f"opção {chave} com pregão repetido")
+        pronta = (_datado(barras), tuple(linhas))  # já em ordem de data (o quadro é ordenado por chave e data)
+        self._series_opcoes[chave] = pronta
+        return pronta
+
+    def _linhas_liberadas(self, t: date, chave: str) -> Iterator[tuple[date, date, _LinhaOpcao]]:
+        """As linhas da série até `t` já liberadas em `t` (data, liberação, linha), da mais recente para trás; quem
+        usa uma registra a entrega (`_entregue`)."""
+        self._exigir_ate(t, t)
+        self.acessos += 1
+        if chave not in self._faixas_opcoes:
+            return iter(())
+        barras, linhas = self._serie_opcao(chave)
+        topo = bisect.bisect_right(barras.datas, t)
+        return (
+            (barras.datas[i], barras.liberados[i], linhas[i])
+            for i in range(topo - 1, -1, -1)
+            if barras.liberados[i] <= t
+        )
+
+    def _linha_opcao(self, t: date, chave: str) -> _LinhaOpcao | None:
+        """A linha mais recente da série até `t`, já liberada em `t`."""
+        for data, liberado, linha in self._linhas_liberadas(t, chave):
+            self._entregue(t, data, liberado)
+            return linha
+        return None
+
+    def _iv_ultimo_negocio(self, t: date, chave: str) -> tuple[date, float] | None:
+        """A vol implícita da linha mais recente da série até `t` que tem uma, já liberada em `t`, com a data."""
+        for data, liberado, linha in self._linhas_liberadas(t, chave):
+            if linha.iv is not None:
+                self._entregue(t, data, liberado)
+                return data, linha.iv
+        return None
+
+    def _resolver_opcao(self, t: date, ticker: str) -> SerieOpcao | None:
+        """A série viva de `ticker` em `t`: vencimento não antes de `t` e algum negócio até `t` (o mais próximo)."""
+        for vencimento, chave in self._chaves_por_ticker.get(ticker, ()):
+            if vencimento < t:
+                continue
+            linha = self._linha_opcao(t, chave)
+            if linha is not None:
+                return linha.serie
+        return None
+
+    def _proventos_em_dinheiro(
+        self, t: date, ticker: str, condicao: Callable[[Provento], bool]
+    ) -> tuple[ProventoEmDinheiro, ...]:
+        """Proventos em dinheiro (com valor) de `ticker` já liberados em `t` que satisfazem `condicao` (quem chama
+        conta a entrega, que difere: a data-com ou o anúncio)."""
+        self._exigir_ate(t, t)
+        self.acessos += 1
+        return tuple(
+            ProventoEmDinheiro(p, valor)
+            for p in self._proventos_por_efetivo
+            if (valor := p.valor) is not None
+            and p.ticker == ticker
+            and p.liberado_em <= t
+            and p.tipo in TIPOS_EM_DINHEIRO
+            and condicao(p)
+        )
+
+    def _proventos_na_data_com(self, t: date, ticker: str) -> tuple[ProventoEmDinheiro, ...]:
+        """Proventos em dinheiro de `ticker` com data-com `t`, já liberados em `t` (exercício antecipado)."""
+        saida = self._proventos_em_dinheiro(t, ticker, lambda p: p.data_com == t)
+        for provento, _ in saida:
+            self._entregue(t, provento.data_com, provento.liberado_em)
+        return saida
+
+    def _proventos_ate_vencimento(self, t: date, ticker: str, vencimento: date) -> tuple[ProventoEmDinheiro, ...]:
+        """Proventos em dinheiro de `ticker` liberados até `t` com data-ex em (t, vencimento] (precificação)."""
+        saida = self._proventos_em_dinheiro(t, ticker, lambda p: t < p.data_ex <= vencimento)
+        for provento, _ in saida:
+            self._entregue_anuncio(t, provento.liberado_em)
+        return saida
 
     def _valor_datado[T](self, t: date, datado: _Datado[T], d: date) -> T | None:
         self._exigir_ate(t, d)
@@ -308,7 +519,7 @@ class PainelPIT:
             return pl.DataFrame()
         visiveis = self._proventos.filter(pl.col("liberado_em") <= t)
         for liberado in visiveis["liberado_em"].unique():
-            self._entregue(t, liberado, liberado)
+            self._entregue_anuncio(t, liberado)
         return visiveis
 
     def _proventos_efetivos(self, t: date, depois_de: date | None) -> tuple[Provento, ...]:
@@ -381,6 +592,34 @@ class VisaoPregao:
         """Proventos e eventos liberados até `t` dos ativos carregados."""
         return self._painel._proventos_visiveis(self.t)
 
+    def dias_uteis_ate(self, d: date) -> int:
+        """Pregões depois de `t` até `d` pelo calendário da B3 (a exceção declarada: o vencimento de uma série é
+        publicado com ela)."""
+        return self._painel.calendario.dias_uteis(self.t, d)
+
+    def serie_opcao(self, ticker: str) -> SerieOpcao | None:
+        """A série de opção viva com esse ticker em `t` (vencimento não antes de `t`, algum negócio até `t`; o
+        vencimento mais próximo), com o strike da linha mais recente; None se não há."""
+        return self._painel._resolver_opcao(self.t, ticker)
+
+    def opcao(self, chave: str) -> SerieOpcao | None:
+        """A série de opção da `chave`, com o strike da linha mais recente até `t` (None sem linha até `t`)."""
+        linha = self._painel._linha_opcao(self.t, chave)
+        return None if linha is None else linha.serie
+
+    def iv_ultimo_negocio(self, chave: str) -> tuple[date, float] | None:
+        """A vol implícita (ao ano, base 252) do último negócio da série até `t` que tem uma (`opcoes_gregas`), com a
+        data do negócio; None se nenhum negócio até `t` tem vol implícita."""
+        return self._painel._iv_ultimo_negocio(self.t, chave)
+
+    def proventos_na_data_com(self, ticker: str) -> tuple[ProventoEmDinheiro, ...]:
+        """Proventos em dinheiro (dividendo, JCP, rendimento) de `ticker` com data-com em `t`, já liberados."""
+        return self._painel._proventos_na_data_com(self.t, ticker)
+
+    def proventos_ate_vencimento(self, ticker: str, vencimento: date) -> tuple[ProventoEmDinheiro, ...]:
+        """Proventos em dinheiro de `ticker` já liberados em `t` com data-ex depois de `t` e até `vencimento`."""
+        return self._painel._proventos_ate_vencimento(self.t, ticker, vencimento)
+
     def proventos_efetivos(self, depois_de: date | None) -> tuple[Provento, ...]:
         """Proventos e eventos com data-ex e liberação até `t` que ficaram aplicáveis (`efetivo_em`) depois de
         `depois_de` (None: todos até `t`), em ordem de `efetivo_em`, data-ex, ticker e tipo. Pedido a cada pregão com
@@ -412,6 +651,20 @@ def _series_de_precos(precos: pl.DataFrame) -> dict[str, _Datado[Barra]]:
         if len(set(serie.datas)) != len(serie.datas):
             raise ValueError(f"preços de {ticker} com pregão repetido no lote padrão")
     return series
+
+
+def _quadro_de_opcoes(opcoes: pl.DataFrame | None) -> pl.DataFrame:
+    """As linhas das opções nas `COLUNAS_OPCOES` (`iv` nula se não veio), com a chave da série, ordenadas por chave e
+    data."""
+    if opcoes is None or opcoes.is_empty():
+        return pl.DataFrame()
+    if "iv" not in opcoes.columns:
+        opcoes = opcoes.with_columns(pl.lit(None, pl.Float64).alias("iv"))
+    return (
+        opcoes.select(COLUNAS_OPCOES)
+        .with_columns((pl.col("ticker") + SEPARADOR_CHAVE + pl.col("vencimento").cast(pl.String)).alias("chave"))
+        .sort("chave", "data")
+    )
 
 
 def _proventos_por_efetivo(proventos: pl.DataFrame | None) -> tuple[Provento, ...]:
@@ -500,6 +753,14 @@ def painel_da_base(
         set(universo.filter(pl.col("acoes_etfs") | pl.col("objeto_opcoes"))["ticker"].to_list()) | set(extras)
     )
     parametros: dict[str, Any] = {"tickers": tickers}
+    objetos = sorted(set(universo.filter(pl.col("objeto_opcoes"))["ticker"].to_list()))
+    opcoes = base.sql(
+        "SELECT o.data, o.ticker, o.tipo, o.estilo, o.strike, o.vencimento, o.objeto_ticker, o.abertura, o.maxima, "
+        "o.minima, o.fechamento, o.negocios, o.quantidade, o.vol_financeiro, o.liberado_em, g.iv "
+        "FROM opcoes o LEFT JOIN opcoes_gregas g ON g.data = o.data AND g.ticker = o.ticker "
+        "WHERE list_contains($objetos, o.objeto_ticker) AND o.data >= $desde",
+        {"objetos": objetos, "desde": desde},
+    )
     empresas = base.sql(
         "SELECT ticker, liberado_em, id_documento, setor FROM empresas_versoes WHERE list_contains($tickers, ticker)",
         parametros,
@@ -514,6 +775,7 @@ def painel_da_base(
         empresas=empresas,
         indices=base.sql("SELECT * FROM indices WHERE indice = ? AND data >= ?", [INDICE_REFERENCIA, desde]),
         proventos=base.proventos(tickers),
+        opcoes=opcoes,
         calendario=calendario,
     )
 

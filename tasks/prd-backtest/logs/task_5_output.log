@@ -1,0 +1,49 @@
+# Log da Tarefa 5 - Opções: compra, marcação por modelo, exercício, estruturas e exercício antecipado
+Data: 2026-10-11T00:00:00-03:00
+Status: completed
+
+## Resumo da Execucao
+- Etapa 0: sem conflito PRD/techspec/ADRs; dependência (Tarefa 3) completed. Context7 indisponível (ToolSearch sem
+  resultado): usada a precificação instalada do PRD #1.
+- PainelPIT carrega as séries de opções dos objetos do Universo com a iv de `opcoes_gregas` (chave ticker@vencimento,
+  resolução do ticker em t, Barras sob demanda); acessores de proventos na data-com e até o vencimento.
+- `backtest/estruturas.py` (pernas casadas, cobertura, reserva de caixa, perda máxima, invariantes) e Conta com
+  estruturas, caixa livre e ações travadas.
+- `backtest/marcacao.py`: negócio do pregão; modelo do PRD #1 com a iv do último negócio (Black-Scholes / QuantLib
+  com provento); intrínseco no vencimento; último negócio sem iv/CDI/calendário.
+- Execução de estruturas no leilão (só com negócio em todas as pernas; slippage max(tick, k × prêmio) por faixa;
+  taxa de opções; lote 100; participação; caixa livre; ações livres).
+- Risco das estruturas (resolução das séries, desenho, gatilhos objeto/prêmio, dimensionamento, recusas).
+- Vencimento/exercício pela regra da época, entrega do objeto com prêmio no custo/preço, liquidação pelo intrínseco
+  (travas e falta de caixa/ações), exercício antecipado por dividendo, liquidação na deslistagem do objeto, ajuste
+  das pernas por razão do objeto.
+- Motor: passos 3/4/6/7/8 com opções; encerramento agendado por Tese até haver negócio; invariante de cobertura no
+  fechamento de todo pregão; novos eventos e `fatos_opcoes`/`marcacoes_por_modelo`.
+- IR: abertura de perna vendida sem resultado (prêmio no IRRF), realização do lançador no encerramento, exercício
+  fora do day trade; DARF/IRRF só do caixa livre.
+- Brinquedo: séries PETRC22/PETRO20/PETRO23, `opcoes_gregas` pelo PRD #1, `ordens_opcoes()`, esperado e LEIAME.
+- Pendências do usuário: 6 itens `[prd-backtest #5]` em tasks/PENDENCIAS.md.
+
+## Arquivos Modificados
+- Criados: src/mercado/backtest/estruturas.py, src/mercado/backtest/marcacao.py,
+  tests/unit/backtest/{test_estruturas,test_marcacao,test_execucao_opcoes,test_vencimento_opcoes,test_risco_opcoes,
+  test_motor_opcoes}.py, tests/integracao/backtest/test_backtest_opcoes.py, tasks/prd-backtest/5_task_verification.md,
+  tasks/prd-backtest/memory/task_5.md, tasks/prd-backtest/logs/task_5_output.log
+- Modificados: src/mercado/backtest/{painel,conta,config,execucao,risco,eventos,ir,motor}.py,
+  src/mercado/regras/opcoes.py, config/backtest.yaml, tests/fixtures/mercado_brinquedo/{__init__.py,esperado.py,
+  LEIAME.md}, tests/unit/backtest/{test_cfg_backtest,test_risco,test_ir,test_painel}.py,
+  tests/unit/regras/test_regras_opcoes.py, tests/integracao/backtest/test_backtest_cli.py, tasks/PENDENCIAS.md,
+  tasks/prd-backtest/{5_task.md,tasks.md,memory/MEMORY.md}
+
+## Testes Executados
+- Baseline: uv run pytest -q → 2169 passed, 5 failed (Vault real, pré-existentes).
+- Final: uv run pytest -q -p no:cacheprovider → 2291 passed, 5 failed (as mesmas 5), 35 deselected.
+- ruff check / ruff format --check / mypy: limpos.
+- Smoke na base real (não apta, permitir_nao_apta): 2012 e 2020–2022 com venda coberta/call de PETR4.
+
+## Erros Encontrados
+- Entregas do exercício no mesmo pregão pareavam como day trade → execuções sem abertura fora do pareamento FIFO.
+- Strike com 10 casas da base nos preços → quantizado ao centavo.
+- (advisor) `fechar` com encerramento já agendado sumia → NaoExecutada; trava de prêmio líquido zero quebrava o risco
+  → recusada e perda máxima pelo desenho da trava; marcação sem calendário → último negócio.
+- Etapa 7 (review) pulada por instrução do orquestrador; commit não feito.

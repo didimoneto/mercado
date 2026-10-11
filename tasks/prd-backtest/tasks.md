@@ -20,7 +20,7 @@
 - [x] 2.0 Motor mínimo: PainelPIT, Conta, Ordens, risco, execução de ações e benchmarks
 - [x] 3.0 Gatilhos, eventos corporativos, proventos e deslistagem
 - [x] 4.0 IR mensal completo
-- [ ] 5.0 Opções: compra, marcação por modelo, exercício, estruturas e exercício antecipado
+- [x] 5.0 Opções: compra, marcação por modelo, exercício, estruturas e exercício antecipado
 - [ ] 6.0 Métricas por Split, persistência e visão do revisor
 - [ ] 7.0 Estratégias de referência e sanidade do motor
 - [ ] 8.0 Dashboard HTML por Rodada e comparativo

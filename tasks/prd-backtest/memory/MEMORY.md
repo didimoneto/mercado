@@ -9,6 +9,8 @@ Manter apenas contexto duravel e cross-task. Nao duplicar fatos obvios do reposi
   `execucao.py`, passos 2, 4, 5 (proventos) e 7 do motor; seção `eventos` em `config/backtest.yaml` (`padrao-2`).
 - Tarefa 4.0 concluída (2026-10-11): `backtest/ir.py` (classificação comum/day trade, apuração mensal, DARF), passo 9
   do motor, `ResultadoRodada.apuracoes_ir/pagamentos_ir`, Rodada `b.ordens_ir()` no brinquedo.
+- Tarefa 5.0 concluída (2026-10-11): `backtest/{estruturas,marcacao}.py`, opções no painel/conta/risco/execução/
+  eventos/IR/motor, `config/backtest.yaml` seção `opcoes` (`padrao-3`), `b.ordens_opcoes()` no brinquedo.
 
 ## Decisoes Compartilhadas
 - Dinheiro das regras em `Decimal`; números dos YAML de regras como texto (float recusado). `custo(...)` arredonda ao centavo (ROUND_HALF_UP) por operação.
@@ -32,6 +34,14 @@ Manter apenas contexto duravel e cross-task. Nao duplicar fatos obvios do reposi
   Último pregão do mês é injetável (`Motor(..., ultimo_pregao_do_mes=)`). `Execucao.classe` é obrigatório. Ganchos de
   opções: venda com `motivo_saida` em `ir.MOTIVOS_EXERCICIO` = venda por exercício; pó = venda a zero (`"po"`);
   `ir.valor_com_premio`. `ir.gravar_ir` existe, mas só a Tarefa 6 grava `runs/<rodada>/ir.parquet`.
+- Opções: série = `SerieOpcao.chave` "TICKER@vencimento" (ticker se repete por ano); `visao.serie_opcao(ticker)`
+  resolve a série viva; preços da perna em `precos[chave]`. Posições em opções só em `Conta.estruturas` (uma por
+  Tese; pernas casadas; vendida com sinal −1); venda coberta trava ações **já na carteira**; put coberta/trava de
+  crédito reservam caixa (`Conta.caixa_livre` é o que paga compras e IR). Invariantes em todo fechamento
+  (`estruturas.verificar_cobertura`).
+- Execução de opção: só com negócio em todas as pernas; encerramento sem negócio vira saída agendada por Tese
+  (`Motor.opcoes.saidas`, `backtest.motor_opcoes`). Abertura de vendida = `Execucao` venda sem `resultado`; encerramento de vendida =
+  compra com `resultado`; exercício/pó/liquidação têm `abertura=None` (não pareiam em day trade no IR).
 
 ## Aprendizados Compartilhados
 - Mercado de brinquedo: `from fixtures import mercado_brinquedo as b` (`b.quadros()`, `b.painel(...)` em memória, `b.gravar_base(dir, tabelas, apta=)` para `BaseEm`, `b.adulterar(quadros, depois_de=t)`, `b.ordem(ativo, data, **campos)`); resultados à mão em `fixtures/mercado_brinquedo/esperado.py` e `LEIAME.md`. Tarefas seguintes acrescentam proventos/eventos ao gerador sem mudar os números existentes (ou atualizam `esperado.py` + LEIAME junto).

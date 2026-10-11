@@ -179,3 +179,24 @@ def test_deslistagem_precisa_de_pelo_menos_um_pregao(tmp_path: Path):
     arquivo.write_text(yaml.safe_dump(bruto), encoding="utf-8")
     with pytest.raises(ValueError, match="deslistagem_pregoes_sem_negocio"):
         carregar_cfg_backtest(arquivo)
+
+
+def test_config_padrao_tem_a_secao_de_opcoes():
+    opcoes = cfg_backtest_padrao().opcoes
+    assert opcoes.lote == 100
+    assert [(f.volume_minimo, f.k) for f in opcoes.slippage] == [
+        (Decimal(1_000_000), Decimal("0.02")),
+        (Decimal(100_000), Decimal("0.05")),
+        (Decimal(0), Decimal("0.10")),
+    ]
+    assert (opcoes.passos_tempo, opcoes.passos_preco) == (50, 100)
+    assert carregar_cfg_backtest(BENCHMARK).opcoes == opcoes
+
+
+def test_faixas_de_slippage_de_opcoes_precisam_terminar_em_zero(tmp_path: Path):
+    bruto = yaml.safe_load(ARQUIVO_CFG_BACKTEST.read_text(encoding="utf-8"))
+    bruto["opcoes"]["slippage"] = [{"volume_minimo": "100", "k_pct": "5"}]
+    arquivo = tmp_path / "backtest.yaml"
+    arquivo.write_text(yaml.safe_dump(bruto), encoding="utf-8")
+    with pytest.raises(ValueError, match="volume_minimo 0"):
+        carregar_cfg_backtest(arquivo)

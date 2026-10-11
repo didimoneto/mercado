@@ -1,7 +1,7 @@
 # Parâmetros do motor de backtest (PRD backtest; techspec "Modelos de Dados"). Regras de risco editáveis pelo
 # revisor (ADR 0004): troque `versao` ao editar, porque cada Rodada registra a configuração usada.
 # Números como texto (float do YAML é recusado); `*_pct` em % (viram fração na carga).
-versao: "padrao-2"
+versao: "padrao-3"
 capital_inicial: "100000"   # Conta simulada de R$ 100 mil (CONTEXT.md)
 risco:
   risco_por_operacao_pct: "1"          # perda até o stop <= 1% do patrimônio (convicção 5)
@@ -26,3 +26,11 @@ execucao:
     - {volume_minimo: "0", bps: "50"}
 eventos:
   deslistagem_pregoes_sem_negocio: 21   # 21 pregões seguidos sem negócio: posição liquidada pelo último preço negociado
+opcoes:
+  lote: 100             # opções em múltiplos de 100 (sem fracionário)
+  slippage:             # max(1 tick, k × prêmio) contra a Ordem, por faixa do volume financeiro médio da série (R$)
+    - {volume_minimo: "1000000", k_pct: "2"}   # faixas de volume: pendência do usuário (tasks/PENDENCIAS.md)
+    - {volume_minimo: "100000", k_pct: "5"}
+    - {volume_minimo: "0", k_pct: "10"}
+  passos_tempo: 50      # malha do QuantLib (americana com provento) na marcação por modelo, como em dados.yaml
+  passos_preco: 100

@@ -9,6 +9,7 @@ por categoria). Cada teste traz a conta; os valores são comparados centavo a ce
 
 from __future__ import annotations
 
+from dataclasses import replace
 from datetime import date
 from decimal import Decimal
 from pathlib import Path
@@ -503,3 +504,80 @@ def test_quadro_ir_vazio_tem_o_schema():
 def test_mes_seguinte_vira_o_ano():
     assert ir.mes_seguinte(date(2025, 12, 1)) == date(2026, 1, 1)
     assert ir.mes_seguinte(date(2025, 1, 1)) == date(2025, 2, 1)
+
+
+# --- lançador de opções (Tarefa 5) ------------------------------------------------------------------------------------
+
+
+def test_abertura_de_opcao_vendida_nao_realiza_e_o_premio_entra_no_irrf():
+    # Vende 1.000 calls a 0,60 (abertura do lançador, sem resultado): nenhuma operação no mês, mas o prêmio de 600,00
+    # entra na soma dos prêmios do pregão (600,00 × 0,005% = 0,03).
+    abertura = _exec("venda", 1000, "0.60", ativo="ABCDA10", classe="opcao", motivo=None)
+    pregao = ir.classificar_pregao(DIA, [abertura])
+    assert pregao.operacoes == () and pregao.irrf["comum"] == D("0.03")
+
+
+def test_venda_de_acao_sem_resultado_continua_sendo_erro():
+    with pytest.raises(ValueError, match="sem resultado"):
+        ir.classificar_pregao(DIA, [_exec("venda", 100, "10.00", motivo=None)])
+
+
+def test_recompra_do_lancador_realiza_o_resultado_na_compra():
+    # Recompra 1.000 calls a 0,20 (vendidas antes a 0,60 líquido de custos): ganho 400,00 − 0,27 de custo = 399,73,
+    # operação comum de opções; a compra sai da soma dos prêmios (sem IRRF).
+    recompra = replace(
+        _exec("compra", 1000, "0.20", "0.27", ativo="ABCDA10", classe="opcao", resultado="399.73"),
+        motivo_saida="fechamento",
+    )
+    pregao = ir.classificar_pregao(DIA, [recompra])
+    (op,) = pregao.operacoes
+    assert (op.classe, op.categoria, op.venda, op.resultado) == ("opcao", "comum", D(0), D("399.73"))
+    assert pregao.irrf["comum"] == 0
+    apuracao = ir.apurar_mes(JAN, [pregao], prejuizos=SEM_PREJUIZO, credito_irrf=D(0))
+    assert apuracao.categorias["comum"].imposto == D("59.96")  # 15% de 399,73
+
+
+def test_po_da_opcao_vendida_e_ganho_do_lancador():
+    po = replace(_exec("compra", 1000, "0", ativo="ABCDA10", classe="opcao", resultado="598.40"), motivo_saida="po")
+    (op,) = ir.classificar_pregao(DIA, [po]).operacoes
+    assert (op.resultado, op.venda_por_exercicio) == (D("598.40"), False)
+
+
+def test_venda_e_recompra_da_opcao_no_mesmo_pregao_e_day_trade():
+    # Abre vendida a 0,60 e recompra a 0,50 no mesmo pregão: 1.000 pareadas, day trade de 600,00 − 500,00 = 100,00.
+    abertura = _exec("venda", 1000, "0.60", ativo="ABCDA10", classe="opcao", motivo=None)
+    recompra = _exec("compra", 1000, "0.50", ativo="ABCDA10", classe="opcao", resultado="100")
+    pregao = ir.classificar_pregao(DIA, [abertura, recompra])
+    (op,) = pregao.operacoes
+    assert (op.categoria, op.resultado) == ("day_trade", D("100.00"))
+    assert pregao.irrf["day_trade"] == D("1.00")
+
+
+def test_darf_nao_usa_o_caixa_reservado():
+    conta = _conta_com_apuracao(caixa="400.00")
+    conta.estruturas["pc"] = _put_coberta_reservando(D("300"))
+    (irrf,) = ir.pagar_ir(conta, JAN, ultimo_pregao_do_mes=True)
+    (darf,) = ir.pagar_ir(conta, FEV, ultimo_pregao_do_mes=True)
+    assert (darf.pago, darf.restante) == (D("400.00") - irrf.pago - D("300"), D("298.75") - (D("98.75")))
+    assert conta.caixa == D("300") == conta.caixa_reservado
+
+
+def _put_coberta_reservando(valor: Decimal):  # type: ignore[no-untyped-def]
+    from mercado.backtest.estruturas import Estrutura, Perna
+    from mercado.backtest.painel import SerieOpcao
+
+    serie = SerieOpcao("ABCDM30", date(2025, 3, 21), "ABCD3", "put", "europeia", valor / 100)
+    return Estrutura("pc", "put_coberta", "ABCD3", (Perna(serie, -1, D("0.10")),), 100, DIA, 3, Gatilhos(), valor / 100)
+
+
+def test_entregas_do_exercicio_no_mesmo_dia_nao_sao_day_trade():
+    # Compra 1.000 ABCD3 pelo exercício de uma call e vende 900 pelo exercício de uma venda coberta no mesmo pregão:
+    # nada é negociado no pregão (abertura None), então nada pareia em day trade (IN 1.585, art. 65).
+    compra = replace(_exec("compra", 1000, "21.00"), abertura=None, tipo_custo="exercicio")
+    venda = replace(
+        _exec("venda", 900, "22.00", resultado="1200", motivo="exercicio"), abertura=None, tipo_custo="exercicio"
+    )
+    pregao = ir.classificar_pregao(DIA, [compra, venda])
+    (op,) = pregao.operacoes
+    assert (op.categoria, op.resultado, op.venda_por_exercicio) == ("comum", D("1200"), True)
+    assert pregao.irrf["day_trade"] == 0

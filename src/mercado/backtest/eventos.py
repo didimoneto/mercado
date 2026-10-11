@@ -29,6 +29,8 @@ cada fechamento).
   pregões seguidos sem negócio (`config/backtest.yaml`) e liquidada pelo último preço negociado, sem custo, no
   pregão em que isso é detectado (`deslistagem`).
 
+Vencimento, exercício e liquidação das opções ficam em `backtest.exercicio`.
+
 `aplicar_grupo` reúne a política de um grupo (direito ou não, subscrição, ajuste ou evento sem efeito) e devolve
 fatos tipados (`FatoEvento`) que o motor só registra na trilha. Quem decide o direito em dinheiro é a quantidade no
 fechamento da data-com; quem decide se a razão se aplica à posição atual é a data em que ela foi aberta (`aberta_em`

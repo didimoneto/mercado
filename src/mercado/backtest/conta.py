@@ -11,6 +11,10 @@ Desdobramento, grupamento e bonificação (`aplicar_razao`) multiplicam a quanti
 o custo total (o custo médio é dividido pela razão); a fração de ação é liquidada em dinheiro. Direitos a proventos
 são criados e creditados por `backtest.eventos`. O estado do IR (prejuízos a compensar por categoria, crédito de
 IRRF e débitos a pagar) é escrito pela apuração mensal (`backtest.ir`).
+
+Opções vivem em `estruturas` (`backtest.estruturas`, uma por Tese): o valor delas entra no patrimônio (perna vendida
+negativa) pelos preços indexados pela chave da série. As ações cobertas por uma venda coberta ficam travadas (`vender`
+recusa vendê-las) e o caixa reservado de uma put coberta ou trava de crédito não paga compras (`caixa_livre`).
 """
 
 from __future__ import annotations
@@ -19,11 +23,14 @@ from collections.abc import Mapping
 from dataclasses import dataclass, field, replace
 from datetime import date
 from decimal import ROUND_FLOOR, ROUND_HALF_UP, Decimal
-from typing import Literal
+from typing import TYPE_CHECKING, Literal
 
 from mercado.backtest.ordens import CONVICCOES, Gatilhos
 from mercado.regras.custos import CENTAVO
 from mercado.regras.tributacao import Categoria
+
+if TYPE_CHECKING:
+    from mercado.backtest.estruturas import Estrutura
 
 ZERO = Decimal(0)
 CASAS_QUANTIDADE = Decimal("0.000001")
@@ -138,6 +145,8 @@ class Conta:
     """IRRF retido que ainda não foi abatido de IR devido (crédito para os meses seguintes)."""
     prejuizos: dict[Categoria, Decimal] = field(default_factory=lambda: {"comum": ZERO, "day_trade": ZERO})
     """Prejuízo acumulado por categoria, transportado sem prazo."""
+    estruturas: dict[str, Estrutura] = field(default_factory=dict)
+    """Posições em opções, por Tese (`backtest.estruturas`)."""
 
     def __post_init__(self) -> None:
         if self.caixa < 0:
@@ -146,6 +155,24 @@ class Conta:
     @classmethod
     def nova(cls, capital: Decimal) -> Conta:
         return cls(caixa=capital)
+
+    @property
+    def caixa_reservado(self) -> Decimal:
+        """Caixa que garante as puts cobertas e as travas de crédito (não paga compras nem IR)."""
+        return sum((e.reserva for e in self.estruturas.values()), ZERO)
+
+    @property
+    def caixa_livre(self) -> Decimal:
+        return self.caixa - self.caixa_reservado
+
+    def acoes_cobertas(self, ativo: str) -> int:
+        """Ações de `ativo` travadas como cobertura de vendas cobertas."""
+        return sum((e.acoes_cobertas for e in self.estruturas.values() if e.objeto == ativo), 0)
+
+    def acoes_livres(self, ativo: str) -> int:
+        """Ações de `ativo` na carteira que não cobrem nenhuma venda coberta."""
+        posicao = self.posicoes.get(ativo)
+        return 0 if posicao is None else posicao.quantidade - self.acoes_cobertas(ativo)
 
     @property
     def ir_a_pagar(self) -> Decimal:
@@ -180,12 +207,17 @@ class Conta:
         aberta_em: date,
         conviccao: int,
         gatilhos: Gatilhos,
+        ajuste_custo: Decimal = ZERO,
     ) -> Decimal:
         """Compra `quantidade` de `ativo` a `preco` com `custo`; abre a posição ou aumenta a existente (custo médio
-        ponderado com os custos; Tese, convicção e gatilhos da compra nova). Devolve o total debitado do caixa."""
+        ponderado com os custos; Tese, convicção e gatilhos da compra nova). Devolve o total debitado do caixa, que
+        não pode passar do caixa livre. `ajuste_custo` entra só no custo médio (o prêmio da opção exercida, IN 1.585
+        art. 60), não no caixa."""
         if quantidade <= 0:
             raise ValueError(f"compra de {quantidade} {ativo}")
         total = financeiro(quantidade, preco) + custo
+        if total > self.caixa_livre:
+            raise CaixaInsuficiente(f"compra de {total} com caixa livre de {self.caixa_livre}")
         self.debitar(total)
         atual = self.posicoes.get(ativo)
         somada = quantidade if atual is None else atual.quantidade + quantidade
@@ -193,7 +225,7 @@ class Conta:
         self.posicoes[ativo] = Posicao(
             ativo=ativo,
             quantidade=somada,
-            custo_medio=(custo_anterior + total) / somada,
+            custo_medio=(custo_anterior + total + ajuste_custo) / somada,
             classe=classe,
             id_tese=id_tese,
             aberta_em=aberta_em,
@@ -208,6 +240,10 @@ class Conta:
         if quantidade <= 0 or atual is None or quantidade > atual.quantidade:
             tem = 0 if atual is None else atual.quantidade
             raise PosicaoInsuficiente(f"venda de {quantidade} {ativo} com posição de {tem}")
+        if quantidade > self.acoes_livres(ativo):
+            raise PosicaoInsuficiente(
+                f"venda de {quantidade} {ativo}: {self.acoes_cobertas(ativo)} ações cobrem venda coberta"
+            )
         bruto = financeiro(quantidade, preco)
         if custo > bruto:
             raise ValueError(f"custo ({custo}) maior que o financeiro da venda ({bruto})")
@@ -250,6 +286,54 @@ class Conta:
             resultado_fracao=valor_fracao - fracao * custo_medio,
         )
 
+    # --- opções -------------------------------------------------------------------------------------------------
+
+    def abrir_estrutura(self, estrutura: Estrutura, fluxo: Decimal) -> None:
+        """Abre `estrutura` com o `fluxo` líquido de caixa das pernas (negativo = débito): a cobertura (ações livres e
+        caixa livre para o débito e a reserva) precisa existir antes."""
+        if estrutura.id_tese in self.estruturas:
+            raise ValueError(f"já há estrutura da Tese {estrutura.id_tese}")
+        if estrutura.acoes_cobertas > self.acoes_livres(estrutura.objeto):
+            raise PosicaoInsuficiente(
+                f"venda coberta de {estrutura.acoes_cobertas} {estrutura.objeto} com "
+                f"{self.acoes_livres(estrutura.objeto)} ações livres"
+            )
+        if self.caixa_livre + fluxo < estrutura.reserva:
+            raise CaixaInsuficiente(
+                f"estrutura {estrutura.id_tese}: caixa livre {self.caixa_livre}, fluxo {fluxo}, "
+                f"reserva {estrutura.reserva}"
+            )
+        self._movimentar(fluxo)
+        self.estruturas[estrutura.id_tese] = estrutura
+
+    def reduzir_estrutura(self, id_tese: str, quantidade: int, fluxo: Decimal) -> None:
+        """Tira `quantidade` de cada perna da estrutura (todas, se for a quantidade inteira) com o `fluxo` líquido de
+        caixa do encerramento; a reserva liberada pode pagar o encerramento."""
+        atual = self.estruturas.get(id_tese)
+        if atual is None or not 0 < quantidade <= atual.quantidade:
+            raise PosicaoInsuficiente(f"encerramento de {quantidade} da estrutura {id_tese}")
+        if quantidade == atual.quantidade:
+            del self.estruturas[id_tese]
+        else:
+            self.estruturas[id_tese] = replace(atual, quantidade=atual.quantidade - quantidade)
+        try:
+            self._movimentar(fluxo)
+        except CaixaInsuficiente:
+            self.estruturas[id_tese] = atual
+            raise
+
+    def substituir_estrutura(self, estrutura: Estrutura) -> None:
+        """Troca a estrutura da mesma Tese (ajuste de gatilhos ou de quantidade por evento do objeto)."""
+        if estrutura.id_tese not in self.estruturas:
+            raise PosicaoInsuficiente(f"sem estrutura da Tese {estrutura.id_tese}")
+        self.estruturas[estrutura.id_tese] = estrutura
+
+    def _movimentar(self, fluxo: Decimal) -> None:
+        if fluxo >= 0:
+            self.creditar(fluxo)
+        else:
+            self.debitar(-fluxo)
+
     def ajustar_gatilhos(self, ativo: str, gatilhos: Gatilhos) -> None:
         atual = self.posicoes.get(ativo)
         if atual is None:
@@ -259,8 +343,10 @@ class Conta:
     # --- valor --------------------------------------------------------------------------------------------------
 
     def valor_posicoes(self, precos: Mapping[str, Decimal]) -> Decimal:
-        """Valor de mercado das posições aos `precos` (um por ativo com posição; falta = `KeyError`)."""
-        return sum((p.quantidade * precos[p.ativo] for p in self.posicoes.values()), ZERO)
+        """Valor de mercado das posições aos `precos` (um por ativo com posição e um por chave de série das
+        estruturas, perna vendida negativa; falta = `KeyError`)."""
+        acoes = sum((p.quantidade * precos[p.ativo] for p in self.posicoes.values()), ZERO)
+        return acoes + sum((e.valor(precos) for e in self.estruturas.values()), ZERO)
 
     def patrimonio(self, precos: Mapping[str, Decimal]) -> Decimal:
         return self.caixa + self.valor_posicoes(precos)

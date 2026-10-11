@@ -30,6 +30,18 @@ Saídas que não vêm de uma Ordem (`gatilhos`, passos 4 e 7 do motor):
   (diferente de uma Ordem, uma saída não se perde);
 - **fechamento por Ordem**: sempre a posição inteira no pregão da execução (um desdobramento no data-ex muda a
   quantidade decidida em D).
+
+Ações cobertas por uma venda coberta (`Conta.acoes_cobertas`) nunca saem por essas vendas: o fechamento, o gatilho e
+a saída agendada vendem só as ações livres; enquanto cobertas, saem só pelo exercício (`backtest.exercicio`). Uma
+saída agendada (ou um gatilho) que só encontra ações cobertas não executa nada e fica agendada (o motor), até a
+cobertura acabar (pó, encerramento da venda coberta) ou o exercício levar as ações; o gatilho de uma posição em parte
+coberta vende as livres e as cobertas entram no `resta` dele, que o motor agenda como qualquer sobra.
+
+A compra de ação tem uma única fábrica, `comprar_posicao` (o leilão e a entrega do objeto no exercício), como a venda
+tem `vender_posicao`.
+
+**Opções**: a execução das estruturas no leilão fica em `backtest.execucao_opcoes`; o vencimento e o exercício, em
+`backtest.exercicio`. Daqui saem a `Execucao`, as taxas e as fábricas comuns.
 """
 
 from __future__ import annotations
@@ -42,9 +54,9 @@ from typing import Literal, NamedTuple
 from mercado.backtest.config import CfgBacktest, FaixaSlippage
 from mercado.backtest.conta import ZERO, Conta, Posicao, financeiro
 from mercado.backtest.gatilhos import Disparo
-from mercado.backtest.ordens import Ordem
+from mercado.backtest.ordens import Gatilhos, Ordem
 from mercado.backtest.painel import Barra, VisaoPregao
-from mercado.backtest.risco import Abertura, Fechamento, NaFila, arredondar_ao_lote
+from mercado.backtest.risco import Abertura, Fechamento, arredondar_ao_lote
 from mercado.regras.custos import CENTAVO, TipoCusto, custo
 from mercado.regras.tributacao import ClasseIR, classe_ir
 
@@ -54,7 +66,10 @@ MotivoSaida = Literal["stop", "alvo", "prazo", "fechamento", "exercicio", "po", 
 TIPO_CUSTO_ABERTURA: TipoCusto = "leilao"
 TIPO_CUSTO_INTRADIARIO: TipoCusto = "vista"
 TIPO_CUSTO_DAY_TRADE: TipoCusto = "vista_day_trade"
-_BPS = Decimal(10_000)
+TIPO_CUSTO_OPCAO: TipoCusto = "opcao"
+TIPO_CUSTO_OPCAO_DAY_TRADE: TipoCusto = "opcao_day_trade"
+TIPO_CUSTO_EXERCICIO: TipoCusto = "exercicio"
+BPS = Decimal(10_000)
 
 
 @dataclass(frozen=True)
@@ -70,7 +85,8 @@ class Execucao:
     quantidade: int
     preco: Decimal
     abertura: Decimal | None
-    """Abertura do pregão (None na liquidação por deslistagem, sem negócio no pregão)."""
+    """Abertura do pregão. Flag semântica do IR: None no que não foi negociado no pregão (deslistagem, exercício,
+    pó, liquidação pelo intrínseco), que não pareia em day trade (`ir._parear`)."""
     slippage_bps: Decimal
     financeiro: Decimal
     custo: Decimal
@@ -80,11 +96,24 @@ class Execucao:
     """Classe do ativo para o IR (`regras.tributacao.ClasseIR`; base da isenção e do IRRF), validada na execução."""
     ordem: Ordem | None = None
     resultado: Decimal | None = None
-    """Ganho da venda sobre o custo médio, líquido dos custos (None na compra)."""
+    """Ganho realizado, líquido dos custos. Flag semântica do IR (`backtest.ir`): None na compra que abre uma posição
+    e na venda que abre uma perna de opção vendida (o prêmio só realiza no encerramento); preenchido em toda venda
+    de ação e em todo encerramento de perna, inclusive a recompra (compra com resultado) de uma vendida."""
     motivo_parcial: str | None = None
     motivo_saida: MotivoSaida | None = None
     day_trade: bool = False
     """Venda de uma posição aberta no mesmo pregão."""
+
+    @property
+    def valor_liquido(self) -> Decimal:
+        """O valor com os custos: o que a compra custou (financeiro + custo) ou o que a venda rendeu (financeiro −
+        custo); sempre ≥ 0."""
+        return self.financeiro + self.custo if self.lado == "compra" else self.financeiro - self.custo
+
+    @property
+    def fluxo(self) -> Decimal:
+        """O efeito no caixa: a venda entra (+), a compra sai (−)."""
+        return self.valor_liquido if self.lado == "venda" else -self.valor_liquido
 
 
 @dataclass(frozen=True)
@@ -128,8 +157,8 @@ def slippage_bps(volume_medio: Decimal, faixas: tuple[FaixaSlippage, ...]) -> De
 def preco_com_slippage(abertura: Decimal, bps: Decimal, lado: Lado) -> Decimal:
     """Abertura ± slippage, no tick de R$ 0,01 desfavorável à Ordem."""
     if lado == "compra":
-        return (abertura * (1 + bps / _BPS)).quantize(CENTAVO, rounding=ROUND_CEILING)
-    return (abertura * (1 - bps / _BPS)).quantize(CENTAVO, rounding=ROUND_FLOOR)
+        return (abertura * (1 + bps / BPS)).quantize(CENTAVO, rounding=ROUND_CEILING)
+    return (abertura * (1 - bps / BPS)).quantize(CENTAVO, rounding=ROUND_FLOOR)
 
 
 def limite_participacao(quantidade_negociada: int, cfg: CfgBacktest) -> int:
@@ -150,7 +179,7 @@ def _total_compra(quantidade: int, preco: Decimal, t: date) -> Decimal:
     return bruto + custo(t, TIPO_CUSTO_ABERTURA, bruto)
 
 
-def executar(aceita: NaFila, visao: VisaoPregao, conta: Conta, cfg: CfgBacktest) -> ResultadoExecucao:
+def executar(aceita: Abertura | Fechamento, visao: VisaoPregao, conta: Conta, cfg: CfgBacktest) -> ResultadoExecucao:
     """Executa no pregão `visao.t` (o seguinte à decisão) uma `Abertura` (compra) ou um `Fechamento` (venda da
     posição inteira de agora, como uma saída com motivo `fechamento`)."""
     ordem, t = aceita.ordem, visao.t
@@ -174,41 +203,86 @@ def _comprar_no_leilao(aceita: Abertura, visao: VisaoPregao, conta: Conta, cfg: 
     preco = preco_com_slippage(barra.abertura, bps, "compra")
     quantidade, corte = _quantidade_na_participacao(pedida, barra, cfg, "sem execução")
     motivos = [corte] if corte else []
-    pelo_caixa = maximo_pelo_caixa(conta.caixa, preco, t, cfg)
+    pelo_caixa = maximo_pelo_caixa(conta.caixa_livre, preco, t, cfg)
     if pelo_caixa < quantidade:
         motivos.append(f"caixa insuficiente: {quantidade - pelo_caixa} sem execução")
         quantidade = pelo_caixa
     parcial = "; ".join(motivos) or None
     if quantidade < cfg.lote.minimo:
         return NaoExecutada(t, ordem, pedida, parcial or "abaixo do lote mínimo")
-    bruto = financeiro(quantidade, preco)
-    taxa = custo(t, TIPO_CUSTO_ABERTURA, bruto)
-    classe = classe_ir(barra.classe)  # antes de mexer na Conta: classe desconhecida falha sem compra pela metade
-    conta.comprar(
+    return comprar_posicao(
         ordem.ativo,
         quantidade,
         preco,
-        taxa,
-        classe=classe,
+        t,
+        conta,
+        classe=barra.classe,
         id_tese=ordem.id_tese,
         aberta_em=t,
         conviccao=ordem.conviccao,
         gatilhos=ordem.gatilhos,
+        abertura=barra.abertura,
+        bps=bps,
+        tipo_custo=TIPO_CUSTO_ABERTURA,
+        pedida=pedida,
+        ordem=ordem,
+        parcial=parcial,
+    )
+
+
+def comprar_posicao(
+    ativo: str,
+    quantidade: int,
+    preco: Decimal,
+    t: date,
+    conta: Conta,
+    *,
+    classe: str,
+    id_tese: str,
+    aberta_em: date,
+    conviccao: int,
+    gatilhos: Gatilhos,
+    abertura: Decimal | None,
+    tipo_custo: TipoCusto,
+    bps: Decimal = ZERO,
+    pedida: int | None = None,
+    ordem: Ordem | None = None,
+    parcial: str | None = None,
+    ajuste_custo: Decimal = ZERO,
+) -> Execucao:
+    """A única fábrica de `Execucao` de compra de ação: compra `quantidade` de `ativo` a `preco` no pregão `t` com os
+    emolumentos de `tipo_custo` (`Conta.comprar`, com a Tese, a abertura, a convicção e os gatilhos que a posição
+    passa a ter e o `ajuste_custo` que entra só no custo médio, como o prêmio da opção exercida). Também a entrega do
+    objeto no exercício (`backtest.exercicio`, `abertura=None`). `pedida` é a quantidade pedida (padrão: a comprada)."""
+    bruto = financeiro(quantidade, preco)
+    taxa = custo(t, tipo_custo, bruto)
+    validada = classe_ir(classe)  # antes de mexer na Conta: classe desconhecida falha sem compra pela metade
+    conta.comprar(
+        ativo,
+        quantidade,
+        preco,
+        taxa,
+        classe=validada,
+        id_tese=id_tese,
+        aberta_em=aberta_em,
+        conviccao=conviccao,
+        gatilhos=gatilhos,
+        ajuste_custo=ajuste_custo,
     )
     return Execucao(
         data=t,
-        ativo=ordem.ativo,
-        id_tese=ordem.id_tese,
+        ativo=ativo,
+        id_tese=id_tese,
         lado="compra",
-        quantidade_pedida=pedida,
+        quantidade_pedida=quantidade if pedida is None else pedida,
         quantidade=quantidade,
         preco=preco,
-        abertura=barra.abertura,
+        abertura=abertura,
         slippage_bps=bps,
         financeiro=bruto,
         custo=taxa,
-        tipo_custo=TIPO_CUSTO_ABERTURA,
-        classe=classe,
+        tipo_custo=tipo_custo,
+        classe=validada,
         ordem=ordem,
         motivo_parcial=parcial,
     )
@@ -233,15 +307,19 @@ def _quantidade_na_participacao(
 # --- vendas: Ordem de fechamento e saídas que não vêm de uma Ordem -------------------------------------------------
 
 
-def _quantidade_da_saida(posicao: Posicao, barra: Barra, cfg: CfgBacktest, excedente: str) -> tuple[int, str | None]:
-    """Quanto da posição inteira sai no pregão: os lotes inteiros limitados ao teto de participação, mais (sem
-    fracionário) o resto abaixo do lote, que vai junto no fracionário (ver o módulo)."""
-    resto = 0 if cfg.lote.fracionario else posicao.quantidade % cfg.lote.padrao
-    quantidade, parcial = _quantidade_na_participacao(posicao.quantidade - resto, barra, cfg, excedente)
+def _quantidade_da_saida(
+    posicao: Posicao, barra: Barra, conta: Conta, cfg: CfgBacktest, excedente: str
+) -> tuple[int, str | None]:
+    """Quanto da posição inteira sai no pregão: das ações livres (as cobertas por venda coberta ficam), os lotes
+    inteiros limitados ao teto de participação, mais (sem fracionário) o resto abaixo do lote, que vai junto no
+    fracionário (ver o módulo)."""
+    livres = conta.acoes_livres(posicao.ativo)
+    resto = 0 if cfg.lote.fracionario else livres % cfg.lote.padrao
+    quantidade, parcial = _quantidade_na_participacao(livres - resto, barra, cfg, excedente)
     return quantidade + resto, parcial
 
 
-def _vender(
+def vender_posicao(
     posicao: Posicao,
     quantidade: int,
     preco: Decimal,
@@ -256,8 +334,9 @@ def _vender(
     day_trade: bool = False,
     parcial: str | None = None,
 ) -> Execucao:
-    """A única fábrica de `Execucao` de venda: vende `quantidade` da `posicao` a `preco` no pregão `t`, com os
-    emolumentos de `tipo_custo` (None: sem custo, como na deslistagem)."""
+    """A única fábrica de `Execucao` de venda de ação: vende `quantidade` da `posicao` a `preco` no pregão `t`, com os
+    emolumentos de `tipo_custo` (None: sem custo, como na deslistagem). Também a entrega do objeto no exercício
+    (`backtest.exercicio`)."""
     bruto = financeiro(quantidade, preco)
     taxa = ZERO if tipo_custo is None else custo(t, tipo_custo, bruto)
     classe = classe_ir(posicao.classe)  # antes de mexer na Conta (Posicao.classe ainda é `str`)
@@ -300,11 +379,13 @@ def _vender_no_leilao(
     barra = visao.barra(posicao.ativo)
     if barra is None or barra.negocios <= 0:
         return f"{posicao.ativo} sem negócio em {visao.t}"
-    quantidade, parcial = _quantidade_da_saida(posicao, barra, cfg, excedente)
+    quantidade, parcial = _quantidade_da_saida(posicao, barra, conta, cfg, excedente)
     if quantidade <= 0:
+        if conta.acoes_livres(posicao.ativo) <= 0:
+            return f"as {posicao.quantidade} ações de {posicao.ativo} cobrem venda coberta"
         return parcial or "abaixo do lote mínimo"
     bps = _bps_do_ativo(posicao.ativo, visao, cfg)
-    return _vender(
+    return vender_posicao(
         posicao,
         quantidade,
         preco_com_slippage(barra.abertura, bps, "venda"),
@@ -320,8 +401,10 @@ def _vender_no_leilao(
 
 
 class ResultadoGatilho(NamedTuple):
-    """O que a venda pelo gatilho fez no pregão: a `execucao` (None se a participação não deixou vender nem o lote
-    mínimo) e o que `resta` da posição. Quem agenda a saída do resto para o leilão seguinte é o motor."""
+    """O que a venda pelo gatilho fez no pregão: a `execucao` (None se nada vendeu: a participação não deixou vender
+    nem o lote mínimo, ou todas as ações cobrem venda coberta) e o que `resta` da posição (as ações livres que a
+    participação cortou e as cobertas). Quem agenda a saída do resto para o leilão seguinte é o motor: uma saída não
+    se perde."""
 
     execucao: Execucao | None
     resta: int
@@ -331,9 +414,10 @@ def executar_gatilho(
     posicao: Posicao, disparo: Disparo, barra: Barra, visao: VisaoPregao, conta: Conta, cfg: CfgBacktest
 ) -> ResultadoGatilho:
     """Vende a posição de ação pelo `disparo` de stop ou alvo sobre a própria `barra` dela no pregão `visao.t` (ver o
-    módulo). `resta` > 0 quando a participação cortou: o resto é da saída agendada (motor)."""
+    módulo; só as ações livres). `resta` > 0 quando a participação cortou ou há ações cobertas: o resto é da saída
+    agendada (motor)."""
     day_trade = posicao.aberta_em == visao.t
-    quantidade, parcial = _quantidade_da_saida(posicao, barra, cfg, "ficam agendadas")
+    quantidade, parcial = _quantidade_da_saida(posicao, barra, conta, cfg, "ficam agendadas")
     if quantidade <= 0:
         return ResultadoGatilho(None, posicao.quantidade)
     bps = ZERO
@@ -347,7 +431,7 @@ def executar_gatilho(
     else:
         tipo = TIPO_CUSTO_DAY_TRADE if day_trade else TIPO_CUSTO_INTRADIARIO
     resta = posicao.quantidade - quantidade
-    execucao = _vender(
+    execucao = vender_posicao(
         posicao,
         quantidade,
         preco,
@@ -379,7 +463,7 @@ def executar_saida(saida: Saida, visao: VisaoPregao, conta: Conta, cfg: CfgBackt
 def liquidar_deslistado(posicao: Posicao, preco: Decimal, t: date, conta: Conta) -> Execucao:
     """Liquida a posição inteira de um ativo deslistado pelo último preço negociado (no tick), sem custo
     (`backtest.eventos`)."""
-    return _vender(
+    return vender_posicao(
         posicao,
         posicao.quantidade,
         preco.quantize(CENTAVO),

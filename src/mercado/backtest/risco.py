@@ -11,11 +11,16 @@ patrimônio e os preços de fechamento de D (a execução é no pregão seguinte
   arredondamento ao lote (padrão + fracionário); abaixo do lote mínimo a Ordem é recusada com o motivo.
 
 Sem stop: recusada se `exigir_stop` (o padrão); senão (configuração de benchmark), só os tetos e o caixa limitam.
-Instrumento fora de `instrumentos_permitidos` é recusado; os de opções ainda não são simulados e também são
-recusados, com esse motivo (as proibições do contrato, como venda a descoberto, já barram na leitura da Ordem).
+Instrumento fora de `instrumentos_permitidos` é recusado (as proibições do contrato, como venda a descoberto e opção
+vendida descoberta, já barram na leitura da Ordem). Ações cobertas por uma venda coberta não entram num fechamento
+(só as livres) e o caixa reservado não conta como caixa livre.
 
-`avaliar_ordem` devolve uma variante por desfecho: `Abertura` e `Fechamento` vão para a fila do pregão seguinte,
-`Ajuste` traz os gatilhos finais da posição (o motor os aplica já em D) e `Recusada` traz o motivo.
+**Opções**: a validação e o dimensionamento das estruturas ficam em `backtest.risco_opcoes`; os tipos e o
+`Comprometido` são os deste módulo.
+
+`avaliar_ordem` devolve uma variante por desfecho: `Abertura`, `Fechamento`, `AberturaEstrutura` e
+`FechamentoEstrutura` vão para a fila do pregão seguinte, `Ajuste` (posição em ação) e `AjusteEstrutura` (estrutura
+de opções) trazem os gatilhos finais (o motor os aplica já em D) e `Recusada` traz o motivo.
 
 Ajuste (`ajustar`): campo nulo **mantém** o gatilho atual da posição (um ajuste só de stop não apaga alvo nem
 prazo; não há como remover um gatilho por ajuste). Os gatilhos resultantes passam pelas mesmas Regras da abertura,
@@ -28,18 +33,16 @@ convicção da **abertura** (`Posicao.conviccao`, RF-09): a convicção de um `a
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field, replace
 from decimal import ROUND_FLOOR, Decimal
 from typing import NamedTuple
 
 from mercado.backtest.config import CfgBacktest, CfgLote
 from mercado.backtest.conta import ZERO, Conta, Posicao
+from mercado.backtest.estruturas import Sinal
 from mercado.backtest.ordens import Gatilhos, Ordem
-from mercado.backtest.painel import VisaoPregao
-
-INSTRUMENTOS_SIMULADOS = frozenset({"acao"})
-"""Instrumentos que o motor já simula; os de opções entram com a simulação de opções."""
+from mercado.backtest.painel import SerieOpcao, VisaoPregao
 
 
 @dataclass(frozen=True)
@@ -76,9 +79,40 @@ class Recusada:
     motivo: str
 
 
-NaFila = Abertura | Fechamento
+@dataclass(frozen=True)
+class AberturaEstrutura:
+    """Abertura de uma estrutura de opções aceita no passo 10 (`backtest.estruturas`), na fila para o leilão do
+    pregão seguinte: as pernas (série, sinal), a quantidade de cada uma e os prêmios de referência (a marcação de D)."""
+
+    ordem: Ordem
+    quantidade: int
+    pernas: tuple[tuple[SerieOpcao, Sinal], ...]
+    referencias: tuple[Decimal, ...]
+    """Prêmio de referência de cada perna (na ordem de `pernas`)."""
+    reserva_unitaria: Decimal = ZERO
+    ajustes: tuple[str, ...] = ()
+
+
+@dataclass(frozen=True)
+class FechamentoEstrutura:
+    """Encerramento de todas as pernas da estrutura da Tese da Ordem, na fila para o leilão do pregão seguinte."""
+
+    ordem: Ordem
+    quantidade: int
+
+
+@dataclass(frozen=True)
+class AjusteEstrutura:
+    """Gatilhos finais da estrutura da Tese da Ordem depois de um `ajustar` aceito (o motor os aplica já em D, pelo
+    orquestrador de opções)."""
+
+    ordem: Ordem
+    gatilhos: Gatilhos
+
+
+NaFila = Abertura | Fechamento | AberturaEstrutura | FechamentoEstrutura
 """O que vai para o leilão do pregão seguinte."""
-Avaliacao = Abertura | Fechamento | Ajuste | Recusada
+Avaliacao = Abertura | Fechamento | AberturaEstrutura | FechamentoEstrutura | Ajuste | AjusteEstrutura | Recusada
 
 
 class Compra(NamedTuple):
@@ -98,6 +132,14 @@ class Comprometido:
     """Ativo → compra aceita (setor, valor comprometido)."""
     fechando: dict[str, Decimal] = field(default_factory=dict)
     """Ativo → valor liberado."""
+    caixa_opcoes: Decimal = ZERO
+    """Caixa que as aberturas de estruturas aceitas no pregão tomam (débito e reserva, nas referências de D)."""
+    premios: Decimal = ZERO
+    """Débito em prêmios das estruturas aceitas no pregão (para o teto de prêmios)."""
+    cobertas: dict[str, int] = field(default_factory=dict)
+    """Objeto → ações que as vendas cobertas aceitas no pregão vão travar."""
+    estruturas: set[str] = field(default_factory=set)
+    """Teses com abertura ou fechamento de estrutura aceito no pregão."""
 
     @property
     def total(self) -> Decimal:
@@ -106,6 +148,10 @@ class Comprometido:
     @property
     def liberado(self) -> Decimal:
         return sum(self.fechando.values(), ZERO)
+
+    def caixa_livre(self, conta: Conta) -> Decimal:
+        """O caixa livre da Conta com o que os fechamentos aceitos liberam e as compras e estruturas aceitas tomam."""
+        return conta.caixa_livre + self.liberado - self.total - self.caixa_opcoes
 
     def no_setor(self, setor: str) -> Decimal:
         return sum((compra.valor for compra in self.compras.values() if compra.setor == setor), ZERO)
@@ -117,6 +163,39 @@ def arredondar_ao_lote(quantidade: Decimal | int, lote: CfgLote) -> int:
     if inteira <= 0:
         return 0
     return inteira if lote.fracionario else inteira - inteira % lote.padrao
+
+
+def arredondar_ao_lote_de_opcoes(quantidade: Decimal | int, lote: int) -> int:
+    """Maior múltiplo do `lote` de opções até `quantidade` (0 se não chega a um lote)."""
+    inteira = int(Decimal(quantidade).to_integral_value(rounding=ROUND_FLOOR))
+    return max(inteira - inteira % lote, 0)
+
+
+RISCO_DA_OPERACAO = "risco da operação"
+"""O limite do dimensionamento que vem do stop e da convicção (os demais são tetos)."""
+
+
+class _Dimensionada(NamedTuple):
+    quantidade: int
+    """Já arredondada ao lote."""
+    limite: str
+    """O limite que decidiu a quantidade (o menor)."""
+    ajustes: tuple[str, ...]
+    """A redução pelo teto, se um teto ficou abaixo do risco da operação."""
+
+
+def dimensionar(limites: Mapping[str, Decimal], arredondar: Callable[[Decimal], int]) -> _Dimensionada:
+    """A quantidade pelo menor dos `limites` (nome → quantidade máxima; negativo vale zero), arredondada ao lote; se
+    há `RISCO_DA_OPERACAO` e um teto o cortou, o ajuste com a quantidade que o risco daria. Em empate, vale o limite
+    que veio primeiro."""
+    if not limites:
+        raise ValueError("dimensionar precisa de pelo menos um limite")
+    nome, maxima = min(((n, max(v, ZERO)) for n, v in limites.items()), key=lambda par: par[1])
+    final = arredondar(maxima)
+    ajustes: tuple[str, ...] = ()
+    if RISCO_DA_OPERACAO in limites and nome != RISCO_DA_OPERACAO:
+        ajustes = (f"reduzida pelo {nome}: de {arredondar(limites[RISCO_DA_OPERACAO])} para {final}",)
+    return _Dimensionada(final, nome, ajustes)
 
 
 def risco_da_operacao(patrimonio: Decimal, conviccao: int, cfg: CfgBacktest) -> Decimal:
@@ -137,23 +216,16 @@ def dimensionar_acao(
     `limites` são os tetos em reais ainda livres (nome do teto → valor); o menor deles limita a quantidade."""
     if not limites:
         raise ValueError("dimensionar_acao precisa de pelo menos um limite (o caixa livre)")
-    bruta: Decimal | None = None
+    em_acoes: dict[str, Decimal] = {}
     if ordem.stop is not None:
-        bruta = risco_da_operacao(patrimonio, ordem.conviccao, cfg) / (preco_referencia - ordem.stop)
-    nome_limite, maxima = min(
-        ((nome, max(livre, ZERO) / preco_referencia) for nome, livre in limites.items()), key=lambda par: par[1]
-    )
-    if bruta is None or maxima < bruta:
-        quantidade, limitada = maxima, True
-    else:
-        quantidade, limitada = bruta, False
-    final = arredondar_ao_lote(quantidade, cfg.lote)
+        em_acoes[RISCO_DA_OPERACAO] = risco_da_operacao(patrimonio, ordem.conviccao, cfg) / (
+            preco_referencia - ordem.stop
+        )
+    em_acoes.update((nome, livre / preco_referencia) for nome, livre in limites.items())
+    final, limite, ajustes = dimensionar(em_acoes, lambda q: arredondar_ao_lote(q, cfg.lote))
     if final < cfg.lote.minimo:
         motivo = f"abaixo do lote mínimo ({cfg.lote.minimo})"
-        return Recusada(ordem, f"{motivo}, limitada pelo {nome_limite}" if limitada else motivo)
-    ajustes: tuple[str, ...] = ()
-    if bruta is not None and limitada:
-        ajustes = (f"reduzida pelo {nome_limite}: de {arredondar_ao_lote(bruta, cfg.lote)} para {final}",)
+        return Recusada(ordem, motivo if limite == RISCO_DA_OPERACAO else f"{motivo}, limitada pelo {limite}")
     return Abertura(ordem, final, preco_referencia, ajustes)
 
 
@@ -172,8 +244,11 @@ def avaliar_ordem(
     `comprometido`."""
     if ordem.instrumento not in cfg.risco.instrumentos_permitidos:
         return Recusada(ordem, f"instrumento {ordem.instrumento} não permitido pelas Regras de risco")
-    if ordem.instrumento not in INSTRUMENTOS_SIMULADOS:
-        return Recusada(ordem, f"instrumento {ordem.instrumento} ainda não é simulado pelo motor")
+    if ordem.instrumento != "acao":
+        # Import tardio: `risco_opcoes` usa os tipos e os limites deste módulo (o ciclo fica só aqui).
+        from mercado.backtest.risco_opcoes import avaliar_estrutura
+
+        return avaliar_estrutura(ordem, visao, conta, cfg, precos=precos, comprometido=comprometido)
     posicao = conta.posicoes.get(ordem.ativo)
     match ordem.acao:
         case "abrir":
@@ -183,19 +258,31 @@ def avaliar_ordem(
                 return Recusada(ordem, f"sem posição em {ordem.ativo} para fechar")
             if ordem.ativo in comprometido.fechando:
                 return Recusada(ordem, f"já há fechamento de {ordem.ativo} na fila")
-            comprometido.fechando[ordem.ativo] = posicao.quantidade * precos[ordem.ativo]
-            return Fechamento(ordem, posicao.quantidade)
+            livres = conta.acoes_livres(ordem.ativo)
+            if livres <= 0:
+                return Recusada(ordem, f"as {posicao.quantidade} ações de {ordem.ativo} cobrem venda coberta")
+            comprometido.fechando[ordem.ativo] = livres * precos[ordem.ativo]
+            return Fechamento(ordem, livres)
         case "ajustar":
             if posicao is None:
                 return Recusada(ordem, f"sem posição em {ordem.ativo} para ajustar")
             return _avaliar_ajuste(ordem, posicao, conta, cfg, precos=precos)
 
 
-def _gatilhos_fora_da_referencia(stop: Decimal | None, alvo: Decimal | None, referencia: Decimal) -> str | None:
-    if stop is not None and stop >= referencia:
-        return f"stop {stop} não fica abaixo do preço de referência {referencia}"
-    if alvo is not None and alvo <= referencia:
-        return f"alvo {alvo} não fica acima do preço de referência {referencia}"
+def gatilhos_fora_da_referencia(
+    stop: Decimal | None, alvo: Decimal | None, referencia: Decimal, *, alta: bool = True
+) -> str | None:
+    """Stop e alvo do lado certo da referência: quem ganha com a alta tem o stop abaixo e o alvo acima."""
+    if alta:
+        if stop is not None and stop >= referencia:
+            return f"stop {stop} não fica abaixo do preço de referência {referencia}"
+        if alvo is not None and alvo <= referencia:
+            return f"alvo {alvo} não fica acima do preço de referência {referencia}"
+        return None
+    if stop is not None and stop <= referencia:
+        return f"stop {stop} não fica acima do preço de referência {referencia}"
+    if alvo is not None and alvo >= referencia:
+        return f"alvo {alvo} não fica abaixo do preço de referência {referencia}"
     return None
 
 
@@ -222,7 +309,7 @@ def _avaliar_ajuste(
                 f"stop afrouxado de {atual.stop} para {stop}: perda até o stop ({perda:.2f}) passa do risco da "
                 f"operação da convicção da abertura ({posicao.conviccao}: {risco:.2f})",
             )
-    fora = _gatilhos_fora_da_referencia(stop, gatilhos.alvo, referencia)
+    fora = gatilhos_fora_da_referencia(stop, gatilhos.alvo, referencia)
     if fora is not None:
         return Recusada(ordem, fora)
     return Ajuste(ordem, gatilhos)
@@ -247,7 +334,7 @@ def _avaliar_abertura(
     referencia = barra.fechamento
     if ordem.stop is None and cfg.risco.exigir_stop:
         return Recusada(ordem, "Ordem de abertura sem stop (as Regras de risco exigem stop)")
-    fora = _gatilhos_fora_da_referencia(ordem.stop, ordem.alvo, referencia)
+    fora = gatilhos_fora_da_referencia(ordem.stop, ordem.alvo, referencia)
     if fora is not None:
         return Recusada(ordem, fora)
     patrimonio = conta.patrimonio(precos)
@@ -258,7 +345,7 @@ def _avaliar_abertura(
         # Uma posição por ativo (a de cima recusa a segunda): o teto por ativo é o do ativo inteiro.
         "teto por ativo": patrimonio * cfg.risco.teto_ativo,
         "teto de exposição bruta": patrimonio * cfg.risco.exposicao_bruta_max - exposicao - comprometido.total,
-        "caixa livre": conta.caixa + comprometido.liberado - comprometido.total,
+        "caixa livre": comprometido.caixa_livre(conta),
     }
     if setor is not None:
         no_setor = sum((p.quantidade * precos[p.ativo] for p in ficam if visao.setor(p.ativo) == setor), ZERO)

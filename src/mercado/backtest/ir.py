@@ -41,9 +41,12 @@ cobrir o que falta (registrado). O débito que vence no pregão tem prioridade s
 inteiro (`pagar_ir`).
 Não há DARF mínimo nem multa/juros de atraso (simplificações registradas).
 
-**Opções (ganchos para a Tarefa 5).** `valor_com_premio` incorpora o prêmio ao custo ou ao preço do objeto no
-exercício (art. 60); uma venda com `motivo_saida` de exercício é `venda_por_exercicio` (fora da isenção e do IRRF);
-a opção que vira pó é uma venda a zero (`motivo_saida="po"`), cujo `resultado` é a perda do titular.
+**Opções.** O titular realiza na venda da opção (ou no pó: venda a zero, `motivo_saida="po"`, com a perda). O
+lançador abre com uma venda sem `resultado` (o prêmio recebido entra na soma dos prêmios do IRRF do pregão, mas nada
+realiza ainda) e realiza no encerramento: a recompra, o pó (compra a zero, com o ganho do prêmio) ou o exercício,
+uma compra com `resultado` (operação comum de valor de alienação zero). No exercício o prêmio vai para o custo ou o
+preço do objeto (`valor_com_premio`, art. 60), a perna sai com resultado zero e a venda do objeto com `motivo_saida`
+de exercício é `venda_por_exercicio` (fora da isenção e do IRRF).
 
 `quadro_ir`/`gravar_ir` dão o registro mensal (`ir.parquet` da Rodada).
 """
@@ -63,6 +66,7 @@ import polars as pl
 from mercado.backtest.conta import ZERO, Conta, DebitoIR, ao_centavo
 from mercado.backtest.eventos import AjusteCorporativo
 from mercado.backtest.execucao import Execucao, Lado, MotivoSaida
+from mercado.backtest.painel import CLASSE_OPCAO
 from mercado.regras.tributacao import Categoria, ClasseIR, RegrasIR, regras_ir
 from mercado.regras.vigencia import TabelaVigencias
 
@@ -121,18 +125,22 @@ class _Perna:
         """Valor de `quantidade` unidades com os custos, proporcional: custo da compra (financeiro + custo) ou valor
         líquido da venda (financeiro − custo). Multiplica antes de dividir: a perna inteira dá o valor exato."""
         x = self.execucao
-        liquido = x.financeiro + x.custo if x.lado == "compra" else x.financeiro - x.custo
-        return liquido * quantidade / x.quantidade
+        return x.valor_liquido * quantidade / x.quantidade
 
 
 def _parear(execucoes: Sequence[Execucao]) -> list[_Perna]:
     """Pareia em FIFO as compras e vendas de um ativo no pregão (na ordem dada); devolve todas as pernas, na mesma
-    ordem (`livre` é o que ficou sem par: a parte comum)."""
+    ordem (`livre` é o que ficou sem par: a parte comum). O que não foi negociado no pregão (`abertura` None: a
+    entrega do objeto e o encerramento da opção no exercício, o pó, a liquidação pelo intrínseco e a deslistagem)
+    não pareia: a negociação de um ativo e o exercício da opção sobre ele no mesmo dia não são day trade (IN 1.585,
+    art. 65)."""
     filas: dict[Lado, list[_Perna]] = {"compra": [], "venda": []}
     pernas: list[_Perna] = []
     for execucao in execucoes:
         perna = _Perna(execucao, execucao.quantidade)
         pernas.append(perna)
+        if execucao.abertura is None:
+            continue
         oposta = filas["venda" if execucao.lado == "compra" else "compra"]
         while perna.livre > 0 and oposta:
             outra = oposta[0]
@@ -151,7 +159,8 @@ def _parear(execucoes: Sequence[Execucao]) -> list[_Perna]:
 
 def _operacoes_da_venda(perna: _Perna, t: date) -> list[OperacaoIR]:
     x = perna.execucao
-    if x.resultado is None:
+    # `resultado` None numa venda só na abertura de uma opção vendida (ver `Execucao.resultado`).
+    if x.resultado is None and x.classe != CLASSE_OPCAO:
         raise ValueError(f"venda de {x.ativo} em {x.data} sem resultado")
     por_exercicio = x.motivo_saida in MOTIVOS_EXERCICIO
     operacoes: list[OperacaoIR] = []
@@ -169,7 +178,7 @@ def _operacoes_da_venda(perna: _Perna, t: date) -> list[OperacaoIR]:
             )
         )
     comum = x.quantidade - perna.pareada
-    if comum:
+    if comum and x.resultado is not None:  # a abertura de uma opção vendida só realiza no encerramento
         operacoes.append(
             OperacaoIR(
                 t,
@@ -183,6 +192,26 @@ def _operacoes_da_venda(perna: _Perna, t: date) -> list[OperacaoIR]:
             )
         )
     return operacoes
+
+
+def _operacoes_do_encerramento(perna: _Perna, t: date) -> list[OperacaoIR]:
+    """A recompra (ou o pó, ou o exercício) de uma opção vendida: o resultado do lançador realiza aqui, na parte
+    comum; a parte pareada em day trade já entrou pela venda do mesmo pregão."""
+    x = perna.execucao
+    if x.resultado is None or perna.livre == 0:
+        return []
+    return [
+        OperacaoIR(
+            t,
+            x.ativo,
+            x.classe,
+            "comum",
+            Decimal(perna.livre),
+            ZERO,
+            x.resultado * perna.livre / x.quantidade,
+            x.motivo_saida in MOTIVOS_EXERCICIO,
+        )
+    ]
 
 
 def classificar_pregao(
@@ -208,7 +237,12 @@ def classificar_pregao(
             x = perna.execucao
             if x.lado == "venda":
                 operacoes.extend(_operacoes_da_venda(perna, t))
-            elif x.classe == "opcao":
+                if x.resultado is None:
+                    # Abertura de opção vendida: o prêmio da parte comum entra na soma dos prêmios do pregão.
+                    premios += x.financeiro * perna.livre / x.quantidade
+                continue
+            operacoes.extend(_operacoes_do_encerramento(perna, t))
+            if x.classe == "opcao":
                 # A parte comum (não pareada em day trade) da compra de opção sai da soma dos prêmios do pregão.
                 premios -= x.financeiro * perna.livre / x.quantidade
     for op in operacoes:
@@ -411,8 +445,9 @@ class PagamentoIR:
 
 
 def pagar_ir(conta: Conta, t: date, *, ultimo_pregao_do_mes: bool) -> list[PagamentoIR]:
-    """Debita do caixa os débitos de IR vencidos em `t`, na ordem de `conta.ir_pendente`. No vencimento (último pregão
-    do mês do débito, `ultimo_pregao_do_mes`), paga o que o caixa der e registra o pagamento, parcial ou total (ou a
+    """Debita do caixa livre (o caixa reservado de puts cobertas e travas de crédito não paga IR) os débitos de IR
+    vencidos em `t`, na ordem de `conta.ir_pendente`. No vencimento (último pregão do mês do débito,
+    `ultimo_pregao_do_mes`), paga o que o caixa der e registra o pagamento, parcial ou total (ou a
     falta de caixa). Um débito atrasado (de mês anterior) é pago inteiro no primeiro pregão em que o caixa o cobre,
     sem pagamentos picados a cada pregão.
 
@@ -427,10 +462,10 @@ def pagar_ir(conta: Conta, t: date, *, ultimo_pregao_do_mes: bool) -> list[Pagam
         if not (atrasado or (debito.vencimento == mes and ultimo_pregao_do_mes)):
             pendentes.append(debito)
             continue
-        if atrasado and conta.caixa < debito.valor:
+        if atrasado and conta.caixa_livre < debito.valor:
             pendentes.append(debito)
             continue
-        pago = min(debito.valor, conta.caixa)
+        pago = min(debito.valor, max(conta.caixa_livre, ZERO))
         if pago > 0:
             conta.debitar(pago)
         restante = debito.valor - pago

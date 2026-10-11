@@ -16,6 +16,7 @@ from mercado.regras.opcoes import (
     anos_uteis,
     dias_uteis_ate_vencimento,
     dividendo_ate_vencimento,
+    exercicio_antecipado_por_dividendo,
     exercicio_no_vencimento,
     expr_eh_opcao_de_acao,
     expr_estilo,
@@ -269,3 +270,21 @@ def test_exercicio_no_vencimento(tipo: TipoOpcao, strike: str, objeto: str, intr
 def test_exercicio_recusa_tipo_desconhecido() -> None:
     with pytest.raises(ValueError, match="tipo"):
         valor_intrinseco("futuro", Decimal(1), Decimal(1))  # type: ignore[arg-type]
+
+
+@pytest.mark.parametrize(
+    ("provento", "preco", "strike", "objeto", "exerce"),
+    [
+        ("0.50", "3.20", "28.00", "31.00", True),  # extrínseco 0,20 < 0,50
+        ("0.50", "3.60", "28.00", "31.00", False),  # extrínseco 0,60 > 0,50
+        ("0.60", "3.60", "28.00", "31.00", False),  # igual não exerce
+        ("1.00", "0.40", "31.00", "30.00", False),  # fora do dinheiro nunca
+        ("0.50", "0.00", "30.00", "30.00", False),  # no dinheiro (intrínseco 0) não exerce
+        ("0.50", "2.90", "28.00", "31.00", True),  # preço abaixo do intrínseco: extrínseco 0
+    ],
+)
+def test_exercicio_antecipado_por_dividendo(provento: str, preco: str, strike: str, objeto: str, exerce: bool):
+    assert (
+        exercicio_antecipado_por_dividendo(Decimal(provento), Decimal(preco), Decimal(strike), Decimal(objeto))
+        is exerce
+    )

@@ -33,12 +33,16 @@ Todos os componentes são novos. Reusa do PRD #1: `BaseEm`, `regras/{calendario,
 | `backtest/conta.py` | Estado: caixa, posições (lotes com custo médio para IR; FIFO intradiário para day trade), estruturas, direitos a proventos, IR a pagar, prejuízos acumulados por categoria |
 | `backtest/estruturas.py` | Trava de alta/baixa, venda coberta, put coberta por caixa: pernas, invariantes de cobertura, fechamento consistente |
 | `backtest/risco.py` | Dimensionamento por stop e convicção, tetos de exposição, lote mínimo, recusa de instrumentos proibidos |
-| `backtest/execucao.py` | Preenchimento na abertura de D+1, slippage por faixa de liquidez, limite de participação, regra "opção só com negócio" |
+| `backtest/risco_opcoes.py` | Regras de risco das estruturas de opções: validação das séries e das pernas, gatilhos pelo objeto ou pelo prêmio, dimensionamento por perda, prêmio, caixa/reserva e limites do instrumento |
+| `backtest/execucao.py` | Preenchimento na abertura de D+1, slippage por faixa de liquidez, limite de participação; `Execucao` e as fábricas de compra/venda de ação |
+| `backtest/execucao_opcoes.py` | Execução das estruturas de opções no leilão: regra "opção só com negócio", slippage por faixa da série, lote de opções, caixa livre e reserva |
 | `backtest/gatilhos.py` | Stop, alvo e prazo sobre o objeto ou o prêmio; gap; prioridade do stop |
-| `backtest/eventos.py` | Desdobramento/grupamento/bonificação, direitos e créditos de proventos, deslistagem, vencimento, exercício (inclusive antecipado) |
+| `backtest/eventos.py` | Desdobramento/grupamento/bonificação, direitos e créditos de proventos, deslistagem |
+| `backtest/exercicio.py` | Vencimento das opções, exercício (inclusive antecipado por dividendo), pó e liquidação pelo intrínseco |
 | `backtest/marcacao.py` | Marcação no fechamento; opção sem negócio por modelo (IV do último negócio, mesmos modelos do PRD #1) |
 | `backtest/ir.py` | Apuração mensal, compensação, IRRF, DARF no último pregão do mês seguinte |
 | `backtest/motor.py` | Laço por pregão, ordem dos passos, registro de eventos |
+| `backtest/motor_opcoes.py` | Os passos do motor para as estruturas de opções (`OrquestradorOpcoes`): encerramentos agendados, gatilhos, prazos, vencimentos, eventos do objeto, marcação, ajuste de gatilhos |
 | `backtest/metricas.py` | Métricas por Split e qualidade da Tese por trade |
 | `backtest/estrategias/` | `bh_bova11`, `cdi`, `momentum`, `venda_coberta`, `aleatoria` → Ordens JSONL |
 | `backtest/persistencia.py` | Artefatos da Rodada, manifesto, estado persistente para o Paper trading |

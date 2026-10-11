@@ -199,3 +199,77 @@ def patrimonio_ir() -> list[Decimal]:
                 caixa -= valor
         saida.append(caixa + sum((q * fechamento(a, i) for a, q in posicoes.items()), Decimal(0)))
     return saida
+
+
+# --- Rodada de opções (`ordens_opcoes()`; contas no LEIAME, "Opções") ------------------------------------------------
+
+TAXA_OPCAO_2012 = Decimal("0.00134")  # 0,134% sobre o prêmio
+TAXA_EXERCICIO_2012 = TAXA_LEILAO_2012  # exercício = à vista comum (0,0345%) sobre strike × quantidade
+
+
+def _taxa(valor: Decimal, taxa: Decimal) -> Decimal:
+    return (valor * taxa).quantize(Decimal("0.01"), rounding="ROUND_HALF_UP")
+
+
+def _opc(pregao: int, tese: str, ativo: str, lado: str, q: int, preco: str, taxa: Decimal = TAXA_OPCAO_2012):
+    valor = q * Decimal(preco)
+    return (pregao, tese, ativo, lado, q, Decimal(preco), _taxa(valor, taxa) if valor else Decimal(0))
+
+
+V = 53  # vencimento 2012-03-19: PETR4 a 22,65
+OPCOES_EXECUCOES: list[tuple[int, str, str, str, int, Decimal, Decimal]] = [
+    _opc(2, "pc", "PETRO23", "venda", 800, "2.70"),  # 3,01 − 10% = 2,709 ↓ (série < R$ 100 mil/dia: k = 10%)
+    _opc(3, "acoes-vc", "PETR4", "compra", 907, "20.21", TAXA_LEILAO_2012),  # 20,18 × 1,001 ↑
+    _opc(5, "vc", "PETRC22", "venda", 900, "0.39"),  # 0,44 − 0,044 = 0,396 ↓ (907 livres → 900)
+    _opc(6, "call", "PETRC21", "compra", 1000, "0.95"),  # 0,86 + 0,086 = 0,946 ↑ (participação 1.000)
+    _opc(7, "put", "PETRO19", "compra", 1000, "0.63"),  # 0,565 + 0,0565 = 0,6215 ↑
+    _opc(8, "ta", "PETRC21", "compra", 1000, "0.97"),  # 0,88 + 0,088 ↑
+    _opc(8, "ta", "PETRC22", "venda", 1000, "0.41"),  # 0,464 − 0,0464 = 0,4176 ↓
+    _opc(9, "tb", "PETRO23", "compra", 500, "2.97"),  # 2,695 + 0,2695 = 2,9645 ↑
+    _opc(9, "tb", "PETRO20", "venda", 500, "0.68"),  # 0,765 − 0,0765 = 0,6885 ↓
+    # Vencimento (pregão 53), na ordem das Teses: call, pc, put, ta, tb, vc.
+    _opc(V, "call", "PETRC21", "venda", 1000, "0"),  # exercida: a perna sai a zero
+    _opc(V, "call", "PETR4", "compra", 1000, "21.00", TAXA_EXERCICIO_2012),  # 22,65 − 21 = 1,65 ITM
+    _opc(V, "pc", "PETRO23", "compra", 800, "0"),
+    _opc(V, "pc", "PETR4", "compra", 800, "23.00", TAXA_EXERCICIO_2012),  # 23 − 22,65 = 0,35 ITM
+    _opc(V, "put", "PETRO19", "venda", 1000, "0"),  # pó (19 < 22,65)
+    _opc(V, "ta", "PETRC21", "venda", 1000, "1.65"),  # trava: liquidada pelo intrínseco
+    _opc(V, "ta", "PETRC22", "compra", 1000, "0.65"),
+    _opc(V, "tb", "PETRO23", "venda", 500, "0.35"),
+    _opc(V, "tb", "PETRO20", "compra", 500, "0"),  # pó
+    _opc(V, "vc", "PETRC22", "compra", 900, "0"),
+    _opc(V, "vc", "PETR4", "venda", 900, "22.00", TAXA_EXERCICIO_2012),  # entrega as 900 cobertas
+]
+OPCOES_PETR4_FINAL = 907 + 1000 + 800 - 900
+OPCOES_DESFECHOS = {
+    "call": ["exercicio"],
+    "pc": ["exercicio"],
+    "put": ["po"],
+    "ta": ["liquidada", "liquidada"],
+    "tb": ["liquidada", "po"],
+    "vc": ["exercicio"],
+}
+
+
+def caixa_opcoes(debitos_ir: dict[int, Decimal]) -> list[Decimal]:
+    """Caixa no fechamento de cada pregão da Rodada de opções: as execuções (na ordem do motor), o CDI do pregão
+    anterior sobre o caixa do fechamento anterior e os débitos de IR (`debitos_ir`: pregão → total)."""
+    caixa = CAPITAL
+    saida: list[Decimal] = []
+    for i in range(len(PREGOES)):
+        anterior = caixa
+
+        def executar(no_vencimento: bool, i: int = i) -> Decimal:
+            fluxo = Decimal(0)
+            for pregao, _, _, lado, q, preco, custo in OPCOES_EXECUCOES:
+                if pregao == i and (pregao == V) is no_vencimento:
+                    fluxo += -(q * preco + custo) if lado == "compra" else q * preco - custo
+            return fluxo
+
+        caixa += executar(False)  # passo 3 (leilão)
+        if i > 0:
+            caixa += anterior * cdi(i - 1) / 100  # passo 5
+        caixa += executar(True)  # passo 6 (vencimento)
+        caixa -= debitos_ir.get(i, Decimal(0))  # passo 9
+        saida.append(caixa)
+    return saida

@@ -65,14 +65,19 @@ PERNAS_NA_ABERTURA: dict[Instrumento, int] = {
 """Séries de opção (pernas) que uma Ordem `abrir` de cada instrumento traz."""
 
 
-def ganha_com_alta(instrumento: Instrumento, referencia: ReferenciaGatilho) -> bool:
+def ganha_com_alta(instrumento: Instrumento, referencia: ReferenciaGatilho, *, credito: bool = False) -> bool:
     """Se a posição ganha quando o preço de referência do gatilho sobe (aí o stop fica abaixo do alvo).
 
     Pelo objeto: ação, call, trava de alta, venda coberta e put vendida coberta ganham com a alta; put e trava de
-    baixa, com a queda. Pelo prêmio: as opções compradas (e o prêmio líquido das travas) ganham com a alta; a venda
-    coberta e a put coberta, cujo prêmio de referência é o da opção vendida, ganham com a queda dele."""
+    baixa, com a queda. Pelo prêmio: as opções compradas e a trava de débito (o prêmio líquido, compradas − vendidas)
+    ganham com a alta; a venda coberta, a put coberta (o prêmio da opção vendida) e a trava de crédito (`credito`:
+    alta com puts, baixa com calls; a referência é o custo de recompra, vendidas − compradas) ganham com a queda.
+    Numa trava pelo prêmio o sentido depende do tipo das séries, que só o risco conhece
+    (`estruturas.alta_do_gatilho`)."""
     if referencia == "objeto":
         return instrumento not in ("put", "trava_baixa")
+    if instrumento in ("trava_alta", "trava_baixa"):
+        return not credito
     return instrumento not in ("venda_coberta", "put_coberta")
 
 
@@ -115,7 +120,10 @@ class Ordem(BaseModel):
             raise ValueError("séries repetidas")
         if self.instrumento == "acao" and self.referencia_gatilho == "premio":
             raise ValueError("gatilho pelo prêmio só vale para opções")
-        if self.stop is not None and self.alvo is not None:
+        # Trava pelo prêmio: débito ou crédito depende do tipo das séries, que a Ordem não traz; o risco confere o
+        # sentido contra a referência de D (`risco.gatilhos_fora_da_referencia`).
+        trava_pelo_premio = self.instrumento in ("trava_alta", "trava_baixa") and self.referencia_gatilho == "premio"
+        if self.stop is not None and self.alvo is not None and not trava_pelo_premio:
             alta = ganha_com_alta(self.instrumento, self.referencia_gatilho)
             if alta and self.stop >= self.alvo:
                 raise ValueError(f"stop incoerente: {self.stop} precisa ficar abaixo do alvo {self.alvo}")

@@ -12,8 +12,10 @@ Ativos (i = índice do pregão, 0 a 59):
 - PETR4 (ação, objeto das opções): fechamento 20,00 + 0,05·i; abertura = fechamento + 0,03; volume R$ 30 mi (10 bps).
 - VALE3 (ação): fechamento 40,00 − 0,04·i; abertura = fechamento + 0,02; volume R$ 3 mi (50 bps) e só 5.000 ações
   por pregão (participação de 10% = 500); sem negócio no pregão 10 (2012-01-16); fora do Universo de março.
-- Opções sobre PETR4: call PETRC21 (strike 21, vencimento 2012-03-19) nos pregões pares até o vencimento e put
-  PETRO19 (strike 19) em todos os pregões até o vencimento.
+- Opções sobre PETR4, vencimento 2012-03-19 (pregão 53; PETR4 fecha a 22,65 nele): call americana PETRC21 (strike
+  21) só nos pregões pares; call americana PETRC22 (strike 22), puts europeias PETRO19 (strike 19), PETRO20 (strike
+  20) e PETRO23 (strike 23) em todos os pregões até o vencimento (`SERIES_OPCOES`). A vol implícita de cada negócio
+  (`opcoes_gregas`) é calculada pelo próprio PRD #1 (`derivados.opcoes_gregas.calcular_gregas`).
 - BBDC4 (ação, eventos): fechamento 30,00 + 0,10·i até o pregão 39 e metade disso desde o data-ex do desdobramento
   1:2 (pregão 40): 15,00 + 0,05·i; abertura = fechamento + 0,02 (+ 0,01 depois do desdobramento); volume R$ 50 mi
   (10 bps). Proventos (`PROVENTOS_BBDC4`): dividendo de 0,50 e JCP de 0,40 com data-com no pregão 14 (dividendo
@@ -215,14 +217,39 @@ def _linha_preco(ticker: str, i: int) -> dict[str, Any]:
     }
 
 
+@dataclass(frozen=True)
+class SerieBrinquedo:
+    """Uma série de opção sobre PETR4 do brinquedo: prêmio (fechamento = abertura) = `base` + `passo`·i."""
+
+    ticker: str
+    tipo: str
+    strike: Decimal
+    base: Decimal
+    passo: Decimal
+    so_pares: bool = False
+
+    def premio(self, i: int) -> Decimal:
+        return self.base + self.passo * i
+
+    def negocia(self, i: int) -> bool:
+        return PREGOES[i] <= VENCIMENTO and (not self.so_pares or i % 2 == 0)
+
+
+SERIES_OPCOES = (
+    SerieBrinquedo("PETRO19", "put", _d("19.00"), _d("0.60"), _d("-0.005")),
+    SerieBrinquedo("PETRC21", "call", _d("21.00"), _d("0.80"), _d("0.01"), so_pares=True),
+    SerieBrinquedo("PETRC22", "call", _d("22.00"), _d("0.40"), _d("0.008")),
+    SerieBrinquedo("PETRO20", "put", _d("20.00"), _d("0.90"), _d("-0.015")),
+    SerieBrinquedo("PETRO23", "put", _d("23.00"), _d("3.10"), _d("-0.045")),
+)
+SERIE = {s.ticker: s for s in SERIES_OPCOES}
+PREGAO_VENCIMENTO = PREGOES.index(VENCIMENTO)
+
+
 def _linhas_opcoes() -> list[dict[str, Any]]:
     linhas = []
     for i, d in enumerate(PREGOES):
-        if d > VENCIMENTO:
-            break
-        series = [("PETRO19", "put", _d("19.00"), _d("0.60") - _d("0.005") * i)]
-        if i % 2 == 0:
-            series.append(("PETRC21", "call", _d("21.00"), _d("0.80") + _d("0.01") * i))
+        series = [(s.ticker, s.tipo, s.strike, s.premio(i)) for s in SERIES_OPCOES if s.negocia(i)]
         for ticker, tipo, strike, premio in series:
             linhas.append(
                 {
@@ -253,6 +280,33 @@ def _linhas_opcoes() -> list[dict[str, Any]]:
                 }
             )
     return linhas
+
+
+def _opcoes_gregas(opcoes: pl.DataFrame) -> pl.DataFrame:
+    """A vol implícita e as gregas de cada negócio das opções, pelo cálculo do PRD #1 (`calcular_gregas`), com os
+    insumos de `BaseEm(d)` do brinquedo: o fechamento de PETR4 em d, o CDI de d−1 (o último liberado em d) e nenhum
+    provento de PETR4."""
+    from mercado.config import GregasConfig
+    from mercado.derivados.opcoes_gregas import InsumosDoPregao, Spot, Taxa, calcular_gregas
+
+    proventos = pl.DataFrame(
+        schema={"isin": pl.String, "data_ex": pl.Date, "valor": pl.Decimal(24, 12), "qualidade": pl.String}
+    )
+    partes = []
+    colunas = ["ticker", "objeto_ticker", "tipo", "estilo", "strike", "vencimento", "fechamento", "negocios"]
+    for i, d in enumerate(PREGOES):
+        do_dia = opcoes.filter(pl.col("data") == d)
+        if do_dia.is_empty():
+            continue
+        insumos = InsumosDoPregao(
+            d,
+            do_dia.select(*colunas, pl.col("qualidade").cast(pl.String), "carga_id").sort("ticker"),
+            {"PETR4": Spot(fechamento("PETR4", i), ISIN["PETR4"], "original")},
+            Taxa(cdi(i - 1), PREGOES[i - 1], "original") if i > 0 else None,
+            proventos,
+        )
+        partes.append(calcular_gregas(insumos, CALENDARIO, GregasConfig()))
+    return pl.concat(partes).cast(REGISTRO["opcoes_gregas"].schema)
 
 
 def quadros() -> dict[str, pl.DataFrame]:
@@ -301,10 +355,12 @@ def quadros() -> dict[str, pl.DataFrame]:
     indices = [
         {"indice": "IBOV", "data": d, "valor": _d("57000.00") + 50 * i, **_comuns(d)} for i, d in enumerate(PREGOES)
     ]
+    opcoes = _quadro("opcoes", _linhas_opcoes())
     return {
         "pregoes": _quadro("pregoes", [{"data": d, **_comuns(d)} for d in PREGOES]),
         "precos": _quadro("precos", precos),
-        "opcoes": _quadro("opcoes", _linhas_opcoes()),
+        "opcoes": opcoes,
+        "opcoes_gregas": _opcoes_gregas(opcoes),
         "macro": _quadro("macro", macro),
         "universo": _quadro("universo", universo),
         "empresas": _quadro("empresas", empresas),
@@ -358,6 +414,10 @@ def adulterar(tabelas: Mapping[str, pl.DataFrame], depois_de: date) -> dict[str,
     saida["universo"] = universo.with_columns(
         pl.when(futuro).then(False).otherwise(pl.col("acoes_etfs")).alias("acoes_etfs")
     ).cast(REGISTRO["universo"].schema)
+    gregas = tabelas["opcoes_gregas"]
+    saida["opcoes_gregas"] = gregas.with_columns(
+        pl.when(futuro | (pl.col("data") > depois_de)).then(pl.col("iv") * 1000).otherwise(pl.col("iv")).alias("iv")
+    ).cast(REGISTRO["opcoes_gregas"].schema)
     proventos = tabelas["proventos"]
     saida["proventos"] = proventos.with_columns(
         pl.when(futuro).then(pl.col("valor") * 1000).otherwise(pl.col("valor")).alias("valor"),
@@ -402,8 +462,15 @@ def painel(
         empresas=t["empresas"].filter(pl.col("liberado_em") <= fim),
         indices=t["indices"].filter(pl.col("liberado_em") <= fim),
         proventos=t["proventos"].filter(pl.col("liberado_em") <= fim),
+        opcoes=opcoes_com_iv(t).filter(pl.col("liberado_em") <= fim),
         calendario=calendario if calendario is not None else CALENDARIO,
     )
+
+
+def opcoes_com_iv(tabelas: Mapping[str, pl.DataFrame]) -> pl.DataFrame:
+    """As linhas de `opcoes` com a `iv` de `opcoes_gregas` do mesmo pregão (o que `painel_da_base` lê da base)."""
+    gregas = tabelas["opcoes_gregas"].select("data", "ticker", "iv")
+    return tabelas["opcoes"].join(gregas, on=["data", "ticker"], how="left")
 
 
 def ordens_eventos() -> list[Ordem]:
@@ -430,6 +497,29 @@ def ordens_ir() -> list[Ordem]:
         ordem("PETR4", p[25], stop=_d("21.24")),  # entra no 26 e sai no stop no mesmo pregão: day trade com perda
         ordem("BBDC4", p[42], stop=_d("16.00"), prazo_pregoes=10),  # vende no 53 com ganho, isento
         ordem("PETR4", p[45], stop=_d("22.05"), alvo=_d("22.50")),  # entra no 46 e sai no alvo: day trade com ganho
+    ]
+
+
+def ordens_opcoes() -> list[Ordem]:
+    """As Ordens da Rodada de opções (configuração padrão): uma estrutura de cada tipo sobre PETR4, todas até o
+    vencimento de 2012-03-19 (pregão 53, PETR4 a 22,65); contas no LEIAME ("Opções")."""
+    p = PREGOES
+    return [
+        ordem(
+            "PETR4",
+            p[1],
+            instrumento="put_coberta",
+            series=("PETRO23",),
+            stop=_d("3.20"),
+            referencia_gatilho="premio",
+            id_tese="pc",
+        ),  # exercida: compra PETR4 a 23 com o caixa reservado
+        ordem("PETR4", p[2], stop=_d("19.00"), id_tese="acoes-vc"),  # as ações que cobrem a venda coberta
+        ordem("PETR4", p[4], instrumento="venda_coberta", series=("PETRC22",), stop=_d("19.00"), id_tese="vc"),
+        ordem("PETR4", p[5], instrumento="call", series=("PETRC21",), stop=_d("19.50"), id_tese="call"),
+        ordem("PETR4", p[6], instrumento="put", series=("PETRO19",), stop=_d("23.50"), id_tese="put"),  # pó
+        ordem("PETR4", p[7], instrumento="trava_alta", series=("PETRC21", "PETRC22"), stop=_d("19.00"), id_tese="ta"),
+        ordem("PETR4", p[8], instrumento="trava_baixa", series=("PETRO23", "PETRO20"), stop=_d("23.50"), id_tese="tb"),
     ]
 
 

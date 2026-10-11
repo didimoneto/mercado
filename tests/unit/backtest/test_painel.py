@@ -271,3 +271,30 @@ def test_provento_tardio_nao_aparece_antes_da_liberacao():
     (tardio,) = painel.em(P[45]).proventos_efetivos(P[44])
     assert (tardio.data_ex, tardio.liberado_em, tardio.efetivo_em) == (P[43], P[45], P[45])
     assert painel.maior_data_lida is not None and painel.maior_data_lida <= P[45]
+
+
+def test_opcoes_no_painel_pela_chave_com_classe_opcao_e_iv_do_ultimo_negocio():
+    painel = b.painel()
+    visao = painel.em(b.PREGOES[5])
+    serie = visao.serie_opcao("PETRC21")
+    assert serie is not None and (serie.tipo, serie.estilo, serie.vencimento) == ("call", "americana", b.VENCIMENTO)
+    assert visao.barra(serie.chave) is None  # PETRC21 não negocia nos pregões ímpares
+    ultima = visao.ultima_barra(serie.chave)
+    assert ultima is not None and (ultima.data, ultima.classe) == (b.PREGOES[4], "opcao")
+    iv = visao.iv_ultimo_negocio(serie.chave)
+    assert iv is not None and iv[0] == b.PREGOES[4]
+    assert painel.maior_data_lida is not None and painel.maior_data_lida <= b.PREGOES[5]
+    assert visao.serie_opcao("NAOEXISTE") is None
+
+
+def test_proventos_na_data_com_so_os_liberados():
+    painel = b.painel()
+    for i in range(14):
+        painel.em(b.PREGOES[i])
+    visao = painel.em(b.PREGOES[14])  # data-com do dividendo e do JCP de BBDC4 (liberados no 6)
+    assert sorted(p.provento.tipo for p in visao.proventos_na_data_com("BBDC4")) == ["dividendo", "jcp"]
+    assert visao.proventos_na_data_com("PETR4") == ()
+    tardio = b.painel()
+    for i in range(42):
+        tardio.em(b.PREGOES[i])
+    assert tardio.em(b.PREGOES[42]).proventos_na_data_com("BBDC4") == ()  # o de data-com 42 só sai no 45

@@ -1,5 +1,5 @@
 ---
-status: pending
+status: completed
 title: "Tarefa 5.0: Opções — compra, marcação por modelo, exercício, estruturas e exercício antecipado"
 type: backtest
 complexity: high
@@ -26,13 +26,13 @@ Adicionar ao motor todos os Instrumentos permitidos com opções: call e put com
 
 ## Subtarefas
 
-- [ ] 5.1 Compra de call/put com execução, custos e testes
-- [ ] 5.2 Marcação por modelo com testes (reuso do PRD #1)
-- [ ] 5.3 Vencimento e exercício (pré e pós 2021) com testes
-- [ ] 5.4 Estruturas e invariantes com testes (travas, venda coberta, put coberta)
-- [ ] 5.5 Exercício antecipado por dividendo com testes
-- [ ] 5.6 Integração no brinquedo: uma estrutura de cada tipo até o vencimento
-- [ ] 5.7 Rodar todos os testes
+- [x] 5.1 Compra de call/put com execução, custos e testes
+- [x] 5.2 Marcação por modelo com testes (reuso do PRD #1)
+- [x] 5.3 Vencimento e exercício (pré e pós 2021) com testes
+- [x] 5.4 Estruturas e invariantes com testes (travas, venda coberta, put coberta)
+- [x] 5.5 Exercício antecipado por dividendo com testes
+- [x] 5.6 Integração no brinquedo: uma estrutura de cada tipo até o vencimento
+- [x] 5.7 Rodar todos os testes
 
 ## Detalhes de Implementação
 
@@ -46,8 +46,8 @@ Ver techspec: "Visão Geral dos Componentes" (`estruturas`, `marcacao`, `eventos
 
 ## Testes da Tarefa
 
-- [ ] Testes de unidade: compra, marcação, vencimento, estruturas, exercício antecipado
-- [ ] Testes de integração: estruturas completas no brinquedo; invariantes verificadas em todo pregão
+- [x] Testes de unidade: compra, marcação, vencimento, estruturas, exercício antecipado
+- [x] Testes de integração: estruturas completas no brinquedo; invariantes verificadas em todo pregão
 
 <critical>SEMPRE CRIE E EXECUTE OS TESTES DA TAREFA ANTES DE CONSIDERÁ-LA FINALIZADA</critical>
 
