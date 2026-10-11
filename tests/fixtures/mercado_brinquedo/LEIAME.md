@@ -9,6 +9,13 @@ Base sintética pequena com resultados calculados à mão, usada por todas as ta
 60 pregões de 2012-01-02 a 2012-03-27 (dias de semana, menos o carnaval de 2012-02-20 e 2012-02-21), todos no Split
 Treino. `i` é o índice do pregão (0 a 59).
 
+O calendário da B3 do brinquedo (`CALENDARIO`, que `painel` usa) são esses pregões e, depois deles, a projeção sem
+os dias fictícios 2012-03-28 a 2012-03-30 (`FERIADOS_2012`): o pregão seguinte ao 59 é 2012-04-02, então o 59 é o
+último pregão de março (vence o DARF de fevereiro). O último pregão do mês vem só do calendário, nunca do fim do
+painel: um painel truncado no 45 (07/03) sabe que o 46 vem em março e não vence nada no 45. A base gravada em disco
+não leva esse calendário (`config/feriados.yaml` não tem 2012): a Rodada pela base recebe
+`executar_rodada(..., calendario=CALENDARIO)`; sem ele, o último pregão não vence nada (aviso no log).
+
 ## Ativos (preços por unidade, lote padrão)
 
 | Ativo | Classe | Fechamento | Abertura | Volume financeiro | Quantidade | Faixa de slippage |
@@ -109,3 +116,62 @@ Variação (`test_compra_decidida_na_data_com_do_desdobramento_e_cancelada`): a 
 (data-com do 1:2), com stop 30,00, em vez do pregão 2. No data-ex (40) a oferta é cancelada (`NaoExecutada`,
 "evento corporativo no pregão de execução"), como a B3 faz com as ofertas em aberto: sem o cancelamento, ela compraria
 260 a 17,03 (quantidade e stop na escala de antes) e sairia no stop no mesmo pregão, como day trade.
+
+## IR mensal (configuração padrão, `ordens_ir()`)
+
+Seis Ordens (Regras de risco padrão). Taxas de 2012: leilão = à vista = 0,0345%, day trade 0,025%. IR
+(`config/regras/tributacao.yaml`): 15% comum, 20% day trade, isenção do ganho de ações à vista se as vendas
+dessas operações no mês ficam até R$ 20.000,00, IRRF de 0,005% sobre as vendas comuns e de 1% sobre o resultado
+positivo do day trade do pregão, dispensado se o total do mês (por categoria) for ≤ R$ 1,00. Apuração no último
+pregão do mês (31/01 = pregão 21, 29/02 = 40 e, por ser o último da Rodada, 27/03 = 59); o IRRF retido sai do caixa
+na apuração e o DARF no último pregão do mês seguinte. Resultado de venda = financeiro − custo − quantidade × custo
+médio (com o custo de compra).
+
+**Janeiro: prejuízo comum, sem isenção.** Decididas no pregão 0 (patrimônio 100.000; caixa folgado):
+
+1. **VALE3**, stop 39,00, prazo 5: risco 1.000 / (40,00 − 39,00) = 1.000; teto por ativo 20.000 / 40,00 = **500**
+   (a participação também deixa 500). Pregão 1: 39,98 × 1,005 = 40,1799 → **40,18**; 20.090,00 + custo **6,93**.
+   O prazo conta os pregões 1 a 5; sai no leilão do 6: 39,78 × 0,995 = 39,5811 → **39,58**; 19.790,00 − **6,83**.
+   Resultado: 19.783,17 − 20.096,93 = **−313,76**.
+2. **OGXP3**, stop 4,00, prazo 5: risco 1.000 / 1,00 = **1.000** (teto 4.000). Pregão 1: 4,99 × 1,0025 = 5,002475 →
+   **5,01**; 5.010,00 + **1,73**. Sai no 6: 4,89 × 0,9975 = 4,877775 → **4,87**; 4.870,00 − **1,68**. Resultado:
+   4.868,32 − 5.011,73 = **−143,41**.
+3. **BOVA11**, stop 59,00, prazo 30: teto 20.000 / 60,00 = **333**. Pregão 1: **60,09**; 20.009,97 + **6,90**.
+
+Vendas de ações no mês: 19.790,00 + 4.870,00 = **24.660,00** > 20.000 → sem isenção. Comum: −313,76 − 143,41 =
+**−457,17** → prejuízo comum de 457,17. IRRF: 24.660,00 × 0,005% = 1,233 → **1,23** (> R$ 1: retido), debitado no
+pregão 21 sem IR a abater → crédito de IRRF de 1,23. DARF zero.
+
+**Fevereiro: ETF tributado depois do prejuízo; day trade com perda.**
+
+4. BOVA11 sai no leilão do pregão 31 (prazo 30: pregões 1 a 30): 63,05 × 0,9995 = 63,018475 → **63,01**;
+   20.982,33 − **7,24**. Resultado: 20.975,09 − 20.016,87 = **958,22** (ETF: sem isenção; IRRF 1,049 → **1,05**).
+5. **PETR4**, decidida no pregão 25, stop 21,24 (fechamento 21,25). Patrimônio no fechamento do 25 =
+   **101.076,55** (caixa rendendo CDI + 333 × 62,50; `esperado.patrimonio_ir`): teto 20.215,31 / 21,25 = 951,3 →
+   **951** (o risco daria 101 mil ações). Pregão 26: 21,33 × 1,001 = 21,35133 → **21,36**; 20.313,36 + **7,01**. A
+   mínima (21,10) toca o stop no mesmo pregão: 21,24 × 0,999 = 21,21876 → **21,21**, taxa de day trade:
+   20.170,71 − **5,04**. Day trade: 20.165,67 − 20.320,37 = **−154,70**.
+
+Comum: 958,22 − prejuízo 457,17 = **501,05** × 15% = 75,1575 → **75,16**. O prejuízo de day trade (154,70) não abate o
+ganho comum: fica para o day trade. IRRF: 1,05 (> R$ 1, retido no pregão 40) + crédito 1,23 = 2,28 abatidos → DARF
+**72,88**, pago no último pregão de março (27/03, pregão 59).
+
+**Março: ações isentas; day trade com ganho compensado.**
+
+6. **BBDC4** (depois do desdobramento), decidida no pregão 42, stop 16,00, prazo 10. Patrimônio no 42 =
+   **101.680,48** (só caixa): risco 1.016,80 / (17,10 − 16,00) = 924,4 → **924** (teto 1.189). Pregão 43:
+   17,16 × 1,001 = 17,17716 → **17,18**; 15.874,32 + **5,48**. Sai no 53: 17,66 × 0,999 = 17,64234 → **17,64**;
+   16.299,36 − **5,62**. Resultado **413,94**. O dividendo tardio (data-com 42) não é dela (aberta no 43).
+7. **PETR4**, decidida no pregão 45, stop 22,05, alvo 22,50. Patrimônio no 45 = **101.839,96**: teto
+   20.367,99 / 22,25 = 915,4 → **915**. Pregão 46: 22,33 × 1,001 = 22,35233 → **22,36**; 20.459,40 + **7,06**; a
+   máxima (22,53) alcança o alvo: **22,50** (ordem limitada), taxa de day trade: 20.587,50 − **5,15**. Day trade:
+   20.582,35 − 20.466,46 = **115,89**.
+
+Vendas de ações no mês (BBDC4): **16.299,36** ≤ 20.000 → ganho de **413,94 isento** (IRRF 0,81 dispensado). Day trade:
+115,89 abate o prejuízo de day trade de fevereiro (154,70 → **38,81**), base zero. IRRF de day trade:
+115,89 × 1% = 1,1589 → **1,16** (> R$ 1: retido no pregão 59) sem IR a abater → crédito 1,16. No pregão 59 saem o
+DARF de fevereiro (72,88) e o IRRF de março (1,16).
+
+Patrimônio de todos os pregões: `esperado.patrimonio_ir()` (as execuções no caixa, depois o CDI do pregão anterior
+sobre o caixa do fechamento anterior, depois a marcação; os débitos de IR saem depois da marcação, e o caixa do
+fechamento já sem eles rende o CDI do dia seguinte).

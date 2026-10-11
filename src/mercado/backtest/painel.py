@@ -18,8 +18,11 @@ meses do Split (ações/ETFs e objetos de opções) mais os `extras` (ativos com
 referência), desde `HISTORICO_DIAS` antes do início (janela de liquidez); o CDI; o Universo; o setor (FCA, por
 versão liberada); o IBOV; e os proventos desses ativos. As cadeias de opções entram com a simulação de opções.
 
-A lista de pregões (o calendário) é a exceção declarada: o motor itera os pregões do Split e precisa saber qual é o
-pregão seguinte, o que o calendário da B3 já projeta com antecedência (`regras.calendario`).
+A lista de pregões e o `calendario` (o calendário da B3, `regras.calendario`) são a exceção declarada: o motor itera
+os pregões do Split e precisa saber qual é o pregão seguinte, inclusive depois do `fim` (o último pregão do mês vence
+os débitos de IR), o que o calendário da B3 já publica com antecedência. Em produção o calendário vem de
+`calendario_da_base` (os pregões gravados, até depois do Split, mais a projeção pelos feriados); sem ele, o painel usa
+os próprios pregões mais a projeção de `config/feriados.yaml`, que não cobre anos passados.
 """
 
 from __future__ import annotations
@@ -35,6 +38,7 @@ from typing import Any
 import polars as pl
 
 from mercado.pit.base_em import BaseEm
+from mercado.regras.calendario import Calendario, carregar_feriados
 from mercado.regras.classes import TPMERC_LOTE
 
 ATIVO_REFERENCIA = "BOVA11"
@@ -125,7 +129,7 @@ class PainelPIT:
 
     O construtor recebe os quadros já lidos (no schema canônico das tabelas, só as colunas usadas); em produção quem
     os lê é `painel_da_base`, de uma `BaseEm(fim)` aberta por `rodada.executar_rodada`. `inicio` e `fim` precisam ser
-    pregões da lista `pregoes`.
+    pregões da lista `pregoes` e do `calendario` (padrão: os `pregoes` mais a projeção pelos feriados cadastrados).
     """
 
     def __init__(
@@ -140,12 +144,17 @@ class PainelPIT:
         empresas: pl.DataFrame | None = None,
         indices: pl.DataFrame | None = None,
         proventos: pl.DataFrame | None = None,
+        calendario: Calendario | None = None,
     ):
         todos = sorted(set(pregoes))
         if inicio not in todos or fim not in todos or fim < inicio:
             raise ValueError(f"início ({inicio}) e fim ({fim}) precisam ser pregões da base, nessa ordem")
         if todos[-1] > fim:
             raise ValueError(f"pregões depois do fim ({fim}) não podem entrar no painel (a base é aberta em fim)")
+        self.calendario = calendario if calendario is not None else Calendario(todos, carregar_feriados())
+        """O calendário da B3 (exceção declarada da guarda): diz o pregão seguinte, inclusive depois do `fim`."""
+        if not (self.calendario.eh_pregao(inicio) and self.calendario.eh_pregao(fim)):
+            raise ValueError(f"início ({inicio}) e fim ({fim}) precisam ser pregões do calendário")
         self.inicio = inicio
         self.fim = fim
         self._todos_pregoes = tuple(todos)
@@ -460,11 +469,18 @@ def _setores(empresas: pl.DataFrame | None) -> dict[str, tuple[tuple[date, int, 
     return {ticker: tuple(versoes) for ticker, versoes in por_ticker.items()}
 
 
-def painel_da_base(base: BaseEm, inicio: date, *, fim: date | None = None, extras: Iterable[str] = ()) -> PainelPIT:
+def painel_da_base(
+    base: BaseEm,
+    inicio: date,
+    *,
+    fim: date | None = None,
+    extras: Iterable[str] = (),
+    calendario: Calendario | None = None,
+) -> PainelPIT:
     """O painel lido de uma `BaseEm` aberta, do primeiro ao último pregão da base entre `inicio` e `fim` (padrão:
     `base.d`; nunca depois dele). As datas não precisam ser pregões (um Split vai de 1/jan a 31/dez); `SemPregoes`
     se não há nenhum pregão no período. É o único ponto de entrada (em produção, `rodada.executar_rodada` abre a
-    `BaseEm` no fim do Split e chama esta função)."""
+    `BaseEm` no fim do Split e chama esta função, com o `calendario` da base)."""
     fim = base.d if fim is None else fim
     if fim > base.d:
         raise AcessoFuturoError(f"painel até {fim} numa base aberta em {base.d}")
@@ -498,6 +514,7 @@ def painel_da_base(base: BaseEm, inicio: date, *, fim: date | None = None, extra
         empresas=empresas,
         indices=base.sql("SELECT * FROM indices WHERE indice = ? AND data >= ?", [INDICE_REFERENCIA, desde]),
         proventos=base.proventos(tickers),
+        calendario=calendario,
     )
 
 

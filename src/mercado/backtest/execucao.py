@@ -46,6 +46,7 @@ from mercado.backtest.ordens import Ordem
 from mercado.backtest.painel import Barra, VisaoPregao
 from mercado.backtest.risco import Abertura, Fechamento, NaFila, arredondar_ao_lote
 from mercado.regras.custos import CENTAVO, TipoCusto, custo
+from mercado.regras.tributacao import ClasseIR, classe_ir
 
 Lado = Literal["compra", "venda"]
 MotivoSaida = Literal["stop", "alvo", "prazo", "fechamento", "exercicio", "po", "deslistagem", "exercicio_antecipado"]
@@ -75,6 +76,8 @@ class Execucao:
     custo: Decimal
     tipo_custo: TipoCusto | None
     """Taxa de emolumentos aplicada (None na liquidação por deslistagem, sem custo)."""
+    classe: ClasseIR
+    """Classe do ativo para o IR (`regras.tributacao.ClasseIR`; base da isenção e do IRRF), validada na execução."""
     ordem: Ordem | None = None
     resultado: Decimal | None = None
     """Ganho da venda sobre o custo médio, líquido dos custos (None na compra)."""
@@ -180,12 +183,13 @@ def _comprar_no_leilao(aceita: Abertura, visao: VisaoPregao, conta: Conta, cfg: 
         return NaoExecutada(t, ordem, pedida, parcial or "abaixo do lote mínimo")
     bruto = financeiro(quantidade, preco)
     taxa = custo(t, TIPO_CUSTO_ABERTURA, bruto)
+    classe = classe_ir(barra.classe)  # antes de mexer na Conta: classe desconhecida falha sem compra pela metade
     conta.comprar(
         ordem.ativo,
         quantidade,
         preco,
         taxa,
-        classe=barra.classe,
+        classe=classe,
         id_tese=ordem.id_tese,
         aberta_em=t,
         conviccao=ordem.conviccao,
@@ -204,6 +208,7 @@ def _comprar_no_leilao(aceita: Abertura, visao: VisaoPregao, conta: Conta, cfg: 
         financeiro=bruto,
         custo=taxa,
         tipo_custo=TIPO_CUSTO_ABERTURA,
+        classe=classe,
         ordem=ordem,
         motivo_parcial=parcial,
     )
@@ -255,6 +260,7 @@ def _vender(
     emolumentos de `tipo_custo` (None: sem custo, como na deslistagem)."""
     bruto = financeiro(quantidade, preco)
     taxa = ZERO if tipo_custo is None else custo(t, tipo_custo, bruto)
+    classe = classe_ir(posicao.classe)  # antes de mexer na Conta (Posicao.classe ainda é `str`)
     venda = conta.vender(posicao.ativo, quantidade, preco, taxa)
     return Execucao(
         data=t,
@@ -269,6 +275,7 @@ def _vender(
         financeiro=venda.financeiro,
         custo=taxa,
         tipo_custo=tipo_custo,
+        classe=classe,
         ordem=ordem,
         resultado=venda.resultado,
         motivo_parcial=parcial,

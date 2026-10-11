@@ -49,6 +49,13 @@ ClasseIR = Classe | Literal["opcao"]
 
 _CLASSE_IR: TypeAdapter[ClasseIR] = TypeAdapter(ClasseIR)
 
+
+def classe_ir(classe: str) -> ClasseIR:
+    """A classe do ativo (`str` da base ou da posição) como `ClasseIR`; `ValueError` se não existir (uma classe
+    errada não pode virar "não isento" em silêncio)."""
+    return _CLASSE_IR.validate_python(classe)
+
+
 PorCategoria = Annotated[Mapping[Categoria, Percentual], MapaCompleto()]
 """Uma taxa (fração) para cada categoria de IR."""
 
@@ -92,7 +99,7 @@ class RegrasIR(Vigencia):
     def isencao_aplica(self, classe: ClasseIR, *, day_trade: bool, venda_por_exercicio: bool) -> bool:
         """Se o ganho dessa venda pode ser isento quando as vendas do mês ficam no limite (`ValueError` se a
         classe não existir: uma classe errada não pode virar "não isento" em silêncio)."""
-        _CLASSE_IR.validate_python(classe)
+        classe_ir(classe)
         if day_trade and not self.isencao.vale_em_day_trade:
             return False
         if venda_por_exercicio and not self.isencao.vale_na_venda_por_exercicio:

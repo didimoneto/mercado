@@ -13,9 +13,12 @@
 5. créditos de proventos com data de crédito até t e rendimento do CDI sobre o caixa do fechamento de t−1;
 6. vencimentos e exercícios de opções (no-op explícito: entra com as opções);
 7. prazos vencidos → saída agendada para a abertura de t+1;
-8. marcação a mercado no fechamento de t, registro do patrimônio e da quantidade de cada posição (a posição da
-   data-com dos proventos);
-9. apuração e pagamento de IR (no-op explícito: entra com o IR mensal);
+8. marcação a mercado no fechamento de t: o preço de fechamento de cada posição e o registro da quantidade de cada
+   posição (a posição da data-com dos proventos);
+9. IR (`backtest.ir`): as alienações do pregão classificadas em comum e day trade (FIFO intradiário) com o IRRF do
+   pregão; no último pregão do mês (ou no `fim` da Rodada), a apuração (isenção, compensação de prejuízos por
+   categoria, IRRF abatido); no último pregão do mês, o débito do IRRF retido; no último pregão do mês seguinte, o
+   DARF (sem caixa, paga-se o que der e o resto fica em atraso, pago no primeiro pregão com caixa);
 10. recebimento das Ordens com `data_decisao = t`: validação e dimensionamento (`risco.avaliar_ordem`), aberturas e
     fechamentos na fila para t+1 e ajustes de gatilhos aplicados já em t, depois de validados pelas Regras de risco
     (fechamentos e ajustes antes das aberturas, para a abertura contar com o caixa que o fechamento libera; no leilão
@@ -23,13 +26,26 @@
 
 Os passos são métodos `_passo_<nome>`: os 1–9, na ordem, em `Motor.PASSOS_ATE_FECHAMENTO` (todos `(motor, t)`) e o
 10º é `_passo_ordens(t, ordens)`; `PASSOS` são os nomes dos 10. `processar_ate_fechamento(t)` roda os passos 1–9 e
-`receber_ordens(t, ordens)` o passo 10 (as duas fases do ADR 0011). `rodar` encadeia as duas por todos os pregões
+`receber_ordens(t, ordens)` o passo 10 (as duas fases do ADR 0011). O registro do patrimônio do fechamento de t
+(caixa + posições pelos preços do passo 8) e do caixa que rende o CDI em t+1 é escrito uma única vez, no fim da
+primeira fase, depois dos passos 1–9: todo movimento de caixa da fase (débitos de IR do passo 9 inclusive) já está
+nele. `rodar` encadeia as duas por todos os pregões
 da Rodada; no fim, as Ordens que ficaram na fila viram `NaoExecutada` e as saídas que ficaram agendadas são
 registradas como `saida_adiada` (a Rodada terminou antes do leilão de execução). CDI: o caixa no fechamento de t−1
 rende o CDI de t−1 (% ao dia, liberado em t), creditado no passo 5 de t sem arredondar; no primeiro pregão da Rodada
 não há rendimento. Se o CDI de t−1 faltar na base, vale o último liberado (registrado como `cdi_ausente`).
 
 `resultado()` leva uma cópia da Conta (não muda quando o motor avança, como no Paper trading).
+
+IR no passo 9, dois critérios separados. O último pregão do mês (`ultimo_pregao_do_mes`; por padrão, o pregão
+seguinte a t no calendário da B3 do painel, `painel.calendario`, é de outro mês: o fim do painel não é fim de mês; se
+o calendário não sabe o pregão seguinte, t não vence nada e o motor avisa no log) apura o mês
+**e** vence os débitos do mês (IRRF retido do mês, DARF do mês anterior). O `fim` pedido a `rodar` também apura o
+mês dele, mas não vence nada: numa Rodada que termina no meio do mês, o DARF do mês anterior que venceria no fim do
+mês e o IRRF retido do mês apurado ficam em `conta.ir_pendente` (`conta.ir_a_pagar`) no `resultado()`, sem
+pagamento. O DARF do último mês apurado vence no mês seguinte (RF-24), fora da Rodada, e também fica a pagar. Quem
+avança pregão a pregão (Paper trading) passa outro critério em `ultimo_pregao_do_mes`. Um `Motor` roda uma Rodada
+só: um segundo `rodar` (ou `rodar` depois de pregões processados à mão) é recusado.
 
 Retorno da Rodada: sobre `capital_inicial`, que é o de `cfg` numa Conta nova, o caixa de uma Conta recebida sem
 posições ou, se a Conta recebida tem posições, o valor informado no construtor (obrigatório nesse caso).
@@ -48,6 +64,7 @@ from decimal import Decimal
 from typing import ClassVar, Literal
 
 from mercado.backtest import eventos as ev
+from mercado.backtest import ir
 from mercado.backtest.config import CfgBacktest
 from mercado.backtest.conta import ZERO, Conta, Posicao
 from mercado.backtest.eventos import AjusteCorporativo, Credito
@@ -66,6 +83,7 @@ from mercado.backtest.gatilhos import prazo_vencido, verificar
 from mercado.backtest.ordens import CONTRATO_ORDEM, Ordem
 from mercado.backtest.painel import PainelPIT, VisaoPregao
 from mercado.backtest.risco import Abertura, Ajuste, Comprometido, Fechamento, NaFila, Recusada, avaliar_ordem
+from mercado.regras.calendario import CalendarioIndisponivel
 
 log = logging.getLogger(__name__)
 
@@ -92,9 +110,11 @@ TipoEvento = Literal[
     "evento_sem_efeito",
     "subscricao_ignorada",
     "deslistagem",
+    "ir_apuracao",
+    "ir_pagamento",
+    "ir_em_atraso",
 ]
-"""Os tipos de fato da trilha de auditoria (as métricas filtram por eles); exercícios e IR entram com as tarefas que
-os simulam."""
+"""Os tipos de fato da trilha de auditoria (as métricas filtram por eles); exercícios entram com as opções."""
 
 
 @dataclass(frozen=True)
@@ -136,6 +156,10 @@ class ResultadoRodada:
     """Proventos creditados no caixa (bruto, IR retido no JCP, líquido)."""
     ajustes_corporativos: tuple[AjusteCorporativo, ...]
     """Desdobramentos, grupamentos e bonificações aplicados (com a fração em dinheiro)."""
+    apuracoes_ir: tuple[ir.ApuracaoMensal, ...]
+    """Uma por mês apurado (o registro de `ir.parquet`, `ir.quadro_ir`)."""
+    pagamentos_ir: tuple[ir.PagamentoIR, ...]
+    """Débitos de IR no caixa (IRRF na apuração, DARF no mês seguinte, atrasados)."""
     conta: Conta
     """Cópia da Conta no último pregão processado (não acompanha o motor depois de `resultado()`)."""
     acessos_painel: int
@@ -161,6 +185,12 @@ class _Estado:
     quantidades: list[dict[str, int]] = field(default_factory=list)
     """Quantidade de cada posição no fechamento de cada pregão (`fechamentos`), para a data-com dos proventos."""
     caixa_fechamento_anterior: Decimal | None = None
+    execucoes_antes_do_pregao: int = 0
+    """Índice, em `Motor.execucoes`, da primeira execução do pregão corrente (as do pregão vão para o IR)."""
+    fracoes_do_pregao: list[ir.OperacaoIR] = field(default_factory=list)
+    """Frações de ação liquidadas em eventos no pregão corrente (alienações para o IR)."""
+    pregoes_ir_do_mes: list[ir.PregaoIR] = field(default_factory=list)
+    """Os pregões já classificados do mês ainda não apurado."""
     ultimo_fechamento: date | None = None
     ultimo_recebimento: date | None = None
     precos_fechamento: dict[str, Decimal] = field(default_factory=dict)
@@ -178,8 +208,10 @@ class Motor:
         conta: Conta | None = None,
         *,
         capital_inicial: Decimal | None = None,
+        ultimo_pregao_do_mes: Callable[[date], bool] | None = None,
     ):
         self.painel = painel
+        self.ultimo_pregao_do_mes = ultimo_pregao_do_mes or self._ultimo_pregao_do_mes_no_calendario
         self.cfg = cfg
         self.conta = conta if conta is not None else Conta.nova(cfg.capital_inicial)
         self.capital_inicial = _capital_inicial(conta, cfg, capital_inicial)
@@ -190,19 +222,28 @@ class Motor:
         self.eventos: list[Evento] = []
         self.creditos: list[Credito] = []
         self.ajustes_corporativos: list[AjusteCorporativo] = []
+        self.apuracoes_ir: list[ir.ApuracaoMensal] = []
+        self.pagamentos_ir: list[ir.PagamentoIR] = []
         self._estado = _Estado()
+        self._fim_da_rodada: date | None = None
+        """Último pregão pedido a `rodar` (apura o mês dele no IR, sem vencer débitos); definido uma vez (um `rodar`
+        por Motor)."""
         self._quantidades_iniciais = {a: p.quantidade for a, p in self.conta.posicoes.items()}
         self._visao: VisaoPregao | None = None
 
     # --- Rodada -------------------------------------------------------------------------------------------------
 
     def rodar(self, ordens: Iterable[Ordem], inicio: date | None = None, fim: date | None = None) -> ResultadoRodada:
-        """Simula de `inicio` a `fim` (padrão: o período do painel) com as Ordens dadas (de qualquer data)."""
+        """Simula de `inicio` a `fim` (padrão: o período do painel) com as Ordens dadas (de qualquer data). Uma vez por
+        Motor, num Motor sem pregões processados."""
+        if self._fim_da_rodada is not None or self._estado.ultimo_fechamento is not None:
+            raise ValueError("rodar só uma vez, num Motor sem pregões processados (crie um Motor por Rodada)")
         inicio = inicio or self.painel.inicio
         fim = fim or self.painel.fim
         pregoes = [t for t in self.painel.pregoes if inicio <= t <= fim]
         if not pregoes or pregoes[0] != inicio or pregoes[-1] != fim:
             raise ValueError(f"início ({inicio}) e fim ({fim}) precisam ser pregões do painel")
+        self._fim_da_rodada = fim
         por_data: dict[date, list[Ordem]] = defaultdict(list)
         dentro = set(pregoes)
         for ordem in ordens:
@@ -247,6 +288,8 @@ class Motor:
             eventos=tuple(self.eventos),
             creditos=tuple(self.creditos),
             ajustes_corporativos=tuple(self.ajustes_corporativos),
+            apuracoes_ir=tuple(self.apuracoes_ir),
+            pagamentos_ir=tuple(self.pagamentos_ir),
             conta=copy.deepcopy(self.conta),
             acessos_painel=self.painel.acessos,
         )
@@ -254,7 +297,7 @@ class Motor:
     # --- as duas fases do pregão (ADR 0011) ---------------------------------------------------------------------
 
     def processar_ate_fechamento(self, t: date) -> Conta:
-        """Passos 1–9 do pregão `t`; devolve a Conta no fechamento de `t`."""
+        """Passos 1–9 do pregão `t` e o registro do fechamento; devolve a Conta no fechamento de `t`."""
         if self._estado.ultimo_fechamento is not None and t <= self._estado.ultimo_fechamento:
             raise ValueError(f"o pregão {t} já foi processado (último: {self._estado.ultimo_fechamento})")
         if (
@@ -264,6 +307,7 @@ class Motor:
             raise ValueError(f"receba as Ordens de {self._estado.ultimo_fechamento} antes de processar {t}")
         for passo in self.PASSOS_ATE_FECHAMENTO:
             passo(self, t)
+        self._registrar_fechamento(t)
         self._estado.ultimo_fechamento = t
         return self.conta
 
@@ -280,6 +324,8 @@ class Motor:
         self._visao = self.painel.em(t)
         self._estado.cdi_do_dia = None
         self._estado.rendimento_do_dia = ZERO
+        self._estado.execucoes_antes_do_pregao = len(self.execucoes)
+        self._estado.fracoes_do_pregao = []
 
     def _passo_eventos_corporativos(self, t: date) -> None:
         visao = self._visao_de(t)
@@ -372,6 +418,8 @@ class Motor:
                     )
                 case ev.AjusteAplicado(ajuste=ajuste):
                     self.ajustes_corporativos.append(ajuste)
+                    if (fracao := ir.operacao_da_fracao(ajuste)) is not None:
+                        self._estado.fracoes_do_pregao.append(fracao)
                     self._fato(t, "evento_corporativo", ativo, id_tese, _detalhe_do_ajuste(ajuste) + tardio)
 
     def _quantidade_no_fechamento(self, ativo: str, d: date) -> int:
@@ -533,26 +581,58 @@ class Motor:
             self._estado.ultimo_negocio[ativo] = barra.data
         self._estado.fechamentos.append(t)
         self._estado.quantidades.append({a: p.quantidade for a, p in self.conta.posicoes.items()})
-        valor = self.conta.valor_posicoes(precos)
-        if self.conta.caixa < 0:
-            raise RuntimeError(f"{t}: invariante da Conta quebrada (caixa {self.conta.caixa} negativo)")
-        patrimonio = self.conta.caixa + valor
         self._estado.precos_fechamento = precos
-        self._estado.caixa_fechamento_anterior = self.conta.caixa
+
+    def _passo_ir(self, t: date) -> None:
+        estado = self._estado
+        do_pregao = self.execucoes[estado.execucoes_antes_do_pregao :]
+        estado.pregoes_ir_do_mes.append(ir.classificar_pregao(t, do_pregao, estado.fracoes_do_pregao))
+        # Dois critérios: o último pregão do mês (calendário) apura o mês e vence os débitos do mês; o último pregão
+        # da Rodada só apura (um `fim` no meio do mês não antecipa o vencimento de nada: RF-24).
+        vence = self.ultimo_pregao_do_mes(t)
+        if vence or t == self._fim_da_rodada:
+            apuracao = ir.apurar_mes(
+                t, estado.pregoes_ir_do_mes, prejuizos=self.conta.prejuizos, credito_irrf=self.conta.saldo_irrf
+            )
+            estado.pregoes_ir_do_mes = []
+            ir.registrar_apuracao(self.conta, apuracao)
+            self.apuracoes_ir.append(apuracao)
+            if apuracao.houve_movimento:
+                self.eventos.append(Evento(t, "ir_apuracao", None, None, _detalhe_da_apuracao(apuracao)))
+        for pagamento in ir.pagar_ir(self.conta, t, ultimo_pregao_do_mes=vence):
+            self.pagamentos_ir.append(pagamento)
+            self.eventos.append(_evento_do_pagamento(pagamento))
+
+    def _registrar_fechamento(self, t: date) -> None:
+        """O fechamento de `t`, escrito uma vez depois dos passos 1–9: o patrimônio (caixa + posições pelos preços do
+        passo 8) e o caixa que rende o CDI em t+1."""
+        caixa = self.conta.caixa
+        if caixa < 0:
+            raise RuntimeError(f"{t}: invariante da Conta quebrada (caixa {caixa} negativo)")
+        valor = self.conta.valor_posicoes(self._estado.precos_fechamento)
+        self._estado.caixa_fechamento_anterior = caixa
         self.patrimonio.append(
             PatrimonioDia(
                 data=t,
-                caixa=self.conta.caixa,
+                caixa=caixa,
                 valor_posicoes=valor,
-                patrimonio=patrimonio,
+                patrimonio=caixa + valor,
                 cdi=self._estado.cdi_do_dia,
                 rendimento_cdi=self._estado.rendimento_do_dia,
-                ibov=visao.ibov(),
+                ibov=self._visao_de(t).ibov(),
             )
         )
 
-    def _passo_ir(self, t: date) -> None:
-        log.debug("%s passo 9 (apuração de IR): ainda não simulado", t)
+    def _ultimo_pregao_do_mes_no_calendario(self, t: date) -> bool:
+        """Se o pregão seguinte a `t` no calendário da B3 (`painel.calendario`) é de outro mês. Só o calendário, nunca
+        o fim do painel nem o `fim` pedido a `rodar` (este apura o mês em `_passo_ir`, sem vencer nada). Se o
+        calendário não sabe o pregão seguinte (ano sem feriados cadastrados e sem pregões gravados depois de `t`),
+        `t` não é tratado como fim de mês: os débitos que venceriam ficam em `conta.ir_pendente`, com aviso no log."""
+        try:
+            return self.painel.calendario.proximo_pregao(t).month != t.month
+        except CalendarioIndisponivel as erro:
+            log.warning("%s: não dá para saber se é o último pregão do mês (%s); nada vence nele", t, erro)
+            return False
 
     def _passo_ordens(self, t: date, ordens: list[Ordem]) -> None:
         visao = self._visao_de(t)
@@ -599,8 +679,8 @@ class Motor:
         _passo_marcacao,
         _passo_ir,
     )
-    """Os passos 1–9 de cada pregão, na ordem (a fase `processar_ate_fechamento`; o 10º, `_passo_ordens`, é a fase
-    `receber_ordens`)."""
+    """Os passos 1–9 de cada pregão, na ordem (a fase `processar_ate_fechamento`, que termina com
+    `_registrar_fechamento`; o 10º, `_passo_ordens`, é a fase `receber_ordens`)."""
 
     # --- registro -----------------------------------------------------------------------------------------------
 
@@ -670,6 +750,29 @@ def _detalhe_do_ajuste(ajuste: AjusteCorporativo) -> str:
     if frac.fracao > 0:
         detalhe += f"; fração {_num(frac.fracao)} em dinheiro: {frac.valor_fracao}"
     return detalhe
+
+
+def _detalhe_da_apuracao(apuracao: ir.ApuracaoMensal) -> str:
+    partes = [
+        f"IR de {apuracao.mes:%Y-%m}: vendas para a isenção {apuracao.vendas_isencao}"
+        + (f" (isento: ganho de {apuracao.ganho_isento})" if apuracao.isento else " (sem isenção)")
+    ]
+    for cat in apuracao.categorias.values():
+        partes.append(
+            f"{cat.categoria}: resultado {cat.resultado}, prejuízo usado {cat.prejuizo_usado}, base {cat.base}, "
+            f"imposto {cat.imposto}, prejuízo acumulado {cat.prejuizo_acumulado}, IRRF {cat.irrf}"
+        )
+    partes.append(f"IRRF abatido {apuracao.irrf_abatido}; DARF {apuracao.darf} em {apuracao.vencimento_darf:%Y-%m}")
+    return "; ".join(partes)
+
+
+def _evento_do_pagamento(pagamento: ir.PagamentoIR) -> Evento:
+    o_que = f"{pagamento.tipo.upper()} de {pagamento.mes_apuracao:%Y-%m}"
+    if pagamento.restante > 0:
+        detalhe = f"{o_que}: pago {pagamento.pago}, faltam {pagamento.restante} (caixa insuficiente)"
+        return Evento(pagamento.data, "ir_em_atraso", None, None, detalhe)
+    atraso = " (em atraso)" if pagamento.em_atraso else ""
+    return Evento(pagamento.data, "ir_pagamento", None, None, f"{o_que}: pago {pagamento.pago}{atraso}")
 
 
 def _capital_inicial(conta: Conta | None, cfg: CfgBacktest, informado: Decimal | None) -> Decimal:

@@ -39,6 +39,7 @@ from mercado.backtest.ordens import Ordem
 from mercado.backtest.painel import PainelPIT
 from mercado.config import Config, carregar_config
 from mercado.qualidade.estado import Estado, gravar_estado
+from mercado.regras.calendario import Calendario, Feriados
 from mercado.tabelas.escrita import escrever_tabelas
 from mercado.tabelas.registro import REGISTRO
 
@@ -59,6 +60,13 @@ def _pregoes() -> tuple[date, ...]:
 
 PREGOES = _pregoes()
 INICIO, FIM = PREGOES[0], PREGOES[-1]
+FERIADOS_2012 = frozenset({date(2012, 3, 28), date(2012, 3, 29), date(2012, 3, 30)})
+"""Os dias sem pregão do calendário do brinquedo depois do último pregão (fictícios: março acaba no 59, 27/03)."""
+CALENDARIO = Calendario(PREGOES, Feriados({2012: FERIADOS_2012}))
+"""O calendário da B3 do brinquedo: os 60 pregões e, depois deles, a projeção sem os `FERIADOS_2012` (o pregão seguinte
+ao 59 é 02/04, então o 59 é o último pregão de março). É o que `painel` usa e o que a Rodada pela base em disco precisa
+receber (`executar_rodada(..., calendario=b.CALENDARIO)`: `config/feriados.yaml` não tem 2012)."""
+
 VENCIMENTO = date(2012, 3, 19)
 SEM_NEGOCIO_VALE3 = PREGOES[10]
 CDI_POR_MES = {1: Decimal("0.039270"), 2: Decimal("0.037430"), 3: Decimal("0.036680")}
@@ -373,8 +381,16 @@ def gravar_base(data_dir: Path, tabelas: Mapping[str, pl.DataFrame] | None = Non
     return cfg
 
 
-def painel(tabelas: Mapping[str, pl.DataFrame] | None = None, *, inicio: date = INICIO, fim: date = FIM) -> PainelPIT:
-    """`PainelPIT` em memória sobre o brinquedo (ou `tabelas`), sem passar por disco."""
+def painel(
+    tabelas: Mapping[str, pl.DataFrame] | None = None,
+    *,
+    inicio: date = INICIO,
+    fim: date = FIM,
+    calendario: Calendario | None = None,
+) -> PainelPIT:
+    """`PainelPIT` em memória sobre o brinquedo (ou `tabelas`), sem passar por disco, com o `calendario` dado ou o
+    `CALENDARIO` do brinquedo (um painel truncado em `fim` ainda sabe o pregão seguinte: o fim do painel não é fim
+    de mês)."""
     t = tabelas if tabelas is not None else quadros()
     return PainelPIT(
         inicio=inicio,
@@ -386,6 +402,7 @@ def painel(tabelas: Mapping[str, pl.DataFrame] | None = None, *, inicio: date = 
         empresas=t["empresas"].filter(pl.col("liberado_em") <= fim),
         indices=t["indices"].filter(pl.col("liberado_em") <= fim),
         proventos=t["proventos"].filter(pl.col("liberado_em") <= fim),
+        calendario=calendario if calendario is not None else CALENDARIO,
     )
 
 
@@ -398,6 +415,21 @@ def ordens_eventos() -> list[Ordem]:
         ordem("OGXP3", p[3], stop=_d("4.00")),  # para de negociar no 25: deslistada no 47
         ordem("PETR4", p[5], stop=_d("19.00"), alvo=_d("21.00")),  # alvo no pregão 16
         ordem("PETR4", p[20], stop=_d("20.90")),  # entra no 21 e sai no stop no mesmo pregão: day trade
+    ]
+
+
+def ordens_ir() -> list[Ordem]:
+    """As Ordens da Rodada do IR mensal (configuração padrão; esperado em `esperado.py`, contas no LEIAME): jan com
+    prejuízo comum (vendas de ações > R$ 20 mil), fev com ETF tributado depois de compensar o prejuízo e um day trade
+    com perda, mar com ações isentas e um day trade com ganho compensado pelo prejuízo de day trade de fev."""
+    p = PREGOES
+    return [
+        ordem("VALE3", p[0], stop=_d("39.00"), prazo_pregoes=5),  # vende no 6 com perda
+        ordem("OGXP3", p[0], stop=_d("4.00"), prazo_pregoes=5),  # vende no 6 com perda
+        ordem("BOVA11", p[0], stop=_d("59.00"), prazo_pregoes=30),  # vende no 31 (fev) com ganho
+        ordem("PETR4", p[25], stop=_d("21.24")),  # entra no 26 e sai no stop no mesmo pregão: day trade com perda
+        ordem("BBDC4", p[42], stop=_d("16.00"), prazo_pregoes=10),  # vende no 53 com ganho, isento
+        ordem("PETR4", p[45], stop=_d("22.05"), alvo=_d("22.50")),  # entra no 46 e sai no alvo: day trade com ganho
     ]
 
 

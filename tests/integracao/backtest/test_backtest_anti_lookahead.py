@@ -99,9 +99,9 @@ def test_adulteracao_com_ordens_fixas_pela_base_em_disco(tmp_path: Path, corte: 
         *b.ordens_eventos(),
     ]
     pedido = PedidoRodada("treino")
-    original = executar_rodada(ordens, pedido, CFG, cfg_dados=b.gravar_base(tmp_path / "o"))
+    original = executar_rodada(ordens, pedido, CFG, cfg_dados=b.gravar_base(tmp_path / "o"), calendario=b.CALENDARIO)
     base_adulterada = b.gravar_base(tmp_path / "a", b.adulterar(b.quadros(), depois_de=t))
-    adulterado = executar_rodada(ordens, pedido, CFG, cfg_dados=base_adulterada)
+    adulterado = executar_rodada(ordens, pedido, CFG, cfg_dados=base_adulterada, calendario=b.CALENDARIO)
     assert (original.inicio, original.fim) == (b.INICIO, b.FIM)
     assert original.execucoes, "a Rodada precisa operar para o teste ter valor"
     assert _ate(original, t) == _ate(adulterado, t)

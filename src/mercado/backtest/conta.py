@@ -9,8 +9,8 @@ descoberto é proibida) e patrimônio = caixa + valor de mercado das posições.
 de compra (base do IR, regra brasileira do custo médio ponderado); a venda não muda o custo médio do que sobra.
 Desdobramento, grupamento e bonificação (`aplicar_razao`) multiplicam a quantidade pela razão do evento e preservam
 o custo total (o custo médio é dividido pela razão); a fração de ação é liquidada em dinheiro. Direitos a proventos
-são criados e creditados por `backtest.eventos`. IR a pagar e prejuízos são só estado nesta etapa (o IR entra com a
-apuração mensal).
+são criados e creditados por `backtest.eventos`. O estado do IR (prejuízos a compensar por categoria, crédito de
+IRRF e débitos a pagar) é escrito pela apuração mensal (`backtest.ir`).
 """
 
 from __future__ import annotations
@@ -19,6 +19,7 @@ from collections.abc import Mapping
 from dataclasses import dataclass, field, replace
 from datetime import date
 from decimal import ROUND_FLOOR, ROUND_HALF_UP, Decimal
+from typing import Literal
 
 from mercado.backtest.ordens import CONVICCOES, Gatilhos
 from mercado.regras.custos import CENTAVO
@@ -113,13 +114,30 @@ class Venda:
     resultado: Decimal
 
 
+@dataclass(frozen=True)
+class DebitoIR:
+    """IR apurado e ainda não pago: o IRRF retido (vence no próprio mês da apuração) ou o DARF (no mês seguinte);
+    paga-se no último pregão do mês do `vencimento`, ou no primeiro pregão com caixa se atrasou (`backtest.ir`)."""
+
+    mes_apuracao: date
+    tipo: Literal["irrf", "darf"]
+    valor: Decimal
+    """O que falta pagar."""
+    vencimento: date
+    """O mês do pagamento (primeiro dia)."""
+
+
 @dataclass
 class Conta:
     caixa: Decimal
     posicoes: dict[str, Posicao] = field(default_factory=dict)
     direitos: list[Direito] = field(default_factory=list)
-    ir_a_pagar: Decimal = ZERO
+    ir_pendente: list[DebitoIR] = field(default_factory=list)
+    """Débitos de IR apurados e ainda não pagos, na ordem da apuração."""
+    saldo_irrf: Decimal = ZERO
+    """IRRF retido que ainda não foi abatido de IR devido (crédito para os meses seguintes)."""
     prejuizos: dict[Categoria, Decimal] = field(default_factory=lambda: {"comum": ZERO, "day_trade": ZERO})
+    """Prejuízo acumulado por categoria, transportado sem prazo."""
 
     def __post_init__(self) -> None:
         if self.caixa < 0:
@@ -128,6 +146,11 @@ class Conta:
     @classmethod
     def nova(cls, capital: Decimal) -> Conta:
         return cls(caixa=capital)
+
+    @property
+    def ir_a_pagar(self) -> Decimal:
+        """Total de IR apurado e ainda não pago."""
+        return sum((d.valor for d in self.ir_pendente), ZERO)
 
     # --- caixa --------------------------------------------------------------------------------------------------
 

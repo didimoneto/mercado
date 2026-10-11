@@ -3,18 +3,22 @@
 from __future__ import annotations
 
 import copy
+import logging
 from datetime import date
 from decimal import Decimal
 
 import polars as pl
 import pytest
 from fixtures import mercado_brinquedo as b
+from fixtures.mercado_brinquedo import esperado as e
 
 from mercado.backtest.config import cfg_backtest_padrao
-from mercado.backtest.conta import Conta, Posicao
+from mercado.backtest.conta import Conta, DebitoIR, Posicao, ao_centavo
 from mercado.backtest.execucao import maximo_pelo_caixa
 from mercado.backtest.motor import PASSOS, Motor
 from mercado.backtest.ordens import Gatilhos
+from mercado.backtest.painel import PainelPIT
+from mercado.regras.calendario import Calendario, Feriados
 
 D = Decimal
 P = b.PREGOES
@@ -393,3 +397,186 @@ def test_saida_agendada_no_ultimo_pregao_fica_na_trilha():
     assert (adiada.data, adiada.ativo) == (P[3], "PETR4")
     assert adiada.detalhe == "saída por prazo: a Rodada terminou antes do leilão de execução"
     assert [e.tipo for e in resultado.eventos][-2:] == ["saida_agendada", "saida_adiada"]
+
+
+# --- IR (passo 9) -----------------------------------------------------------------------------------------------------
+
+
+def test_sem_ultimo_pregao_do_mes_nao_ha_apuracao_nem_darf():
+    """O critério de "último pregão do mês" é injetável (o Paper trading troca o do painel e avança pregão a pregão,
+    sem `rodar` e portanto sem fim de Rodada): mesmo passando por 31/01 (21) no calendário do painel, nada é apurado
+    nem pago."""
+    motor = Motor(b.painel(), CFG, ultimo_pregao_do_mes=lambda t: False)
+    for t in P[:25]:
+        motor.processar_ate_fechamento(t)
+        motor.receber_ordens(t, [b.ordem("PETR4", P[2], stop=D("19"), prazo_pregoes=2)] if t == P[2] else [])
+    resultado = motor.resultado()
+    assert [x.lado for x in resultado.execucoes] == ["compra", "venda"]
+    assert resultado.apuracoes_ir == () and resultado.pagamentos_ir == ()
+
+
+def test_ultimo_pregao_do_mes_pelo_calendario_do_painel():
+    """Apuração no último pregão de cada mês (31/01 e 29/02) e no último pregão da Rodada (apura o mês dela)."""
+    resultado = Motor(b.painel(), CFG).rodar([])
+    assert [a.data_apuracao for a in resultado.apuracoes_ir] == [P[21], P[40], P[59]]
+    assert not [e for e in resultado.eventos if e.tipo.startswith("ir_")]  # meses parados não poluem a trilha
+
+
+def test_fim_da_rodada_antes_do_fim_do_painel_fecha_o_mes_dela():
+    """`rodar(fim=...)` num painel mais longo: o último pregão pedido apura o mês parcial (só a apuração: o DARF
+    vence no mês seguinte), mesmo com pregões do mesmo mês depois dele no calendário do painel."""
+    ordens = [b.ordem("PETR4", P[2], stop=D("19"), prazo_pregoes=2)]
+    resultado = Motor(b.painel(), CFG).rodar(ordens, fim=P[30])
+    assert [a.data_apuracao for a in resultado.apuracoes_ir] == [P[21], P[30]]
+
+
+def test_darf_do_ultimo_mes_da_rodada_fica_a_pagar_na_conta():
+    """Rodada do IR do brinquedo terminando no último pregão de fevereiro (40): fevereiro é apurado no 40 e o IRRF
+    retido sai do caixa, mas o DARF de fevereiro vence em março (RF-24), fora da Rodada: fica em `conta.ir_pendente`,
+    sem pagamento (nem evento de pagamento) de DARF."""
+    resultado = Motor(b.painel(), CFG).rodar(b.ordens_ir(), fim=P[40])
+    fev = resultado.apuracoes_ir[-1]
+    assert (fev.data_apuracao, fev.darf > 0) == (P[40], True)
+    assert resultado.conta.ir_pendente == [DebitoIR(fev.mes, "darf", fev.darf, fev.vencimento_darf)]
+    assert resultado.conta.ir_a_pagar == fev.darf
+    assert [(p.tipo, p.mes_apuracao) for p in resultado.pagamentos_ir] == [
+        ("irrf", P[0].replace(day=1)),
+        ("irrf", fev.mes),
+    ]
+    assert not [e for e in resultado.eventos if e.tipo == "ir_pagamento" and e.detalhe.startswith("DARF")]
+
+
+def test_fim_da_rodada_no_meio_do_mes_apura_sem_antecipar_o_darf_que_vence_no_fim_do_mes():
+    """Rodada do IR do brinquedo terminando em 07/03 (45), no mês em que vence o DARF de fevereiro (R$ 72,88, no
+    último pregão de março, 59): março é apurado no 45, mas o fim da Rodada não é vencimento; o DARF de fevereiro fica
+    em `conta.ir_pendente`, sem pagamento de DARF (RF-24)."""
+    resultado = Motor(b.painel(), CFG).rodar(b.ordens_ir(), fim=P[45])
+    fev, mar = resultado.apuracoes_ir[-2:]
+    assert (fev.data_apuracao, fev.darf) == (P[40], e.IR_FEV_DARF)
+    assert (mar.mes, mar.data_apuracao) == (P[45].replace(day=1), P[45])
+    assert resultado.conta.ir_pendente == [DebitoIR(fev.mes, "darf", e.IR_FEV_DARF, fev.vencimento_darf)]
+    assert [(p.tipo, p.mes_apuracao) for p in resultado.pagamentos_ir] == [
+        ("irrf", P[0].replace(day=1)),
+        ("irrf", fev.mes),
+    ]
+    assert not [x for x in resultado.eventos if x.tipo == "ir_pagamento" and x.detalhe.startswith("DARF")]
+
+
+def test_painel_truncado_no_meio_do_mes_nao_antecipa_o_darf():
+    """Painel que termina em 07/03 (45), no meio do mês: o fim do painel não é fim de mês. O calendário da B3 sabe que
+    o pregão seguinte (08/03, 46) é de março, então o DARF de fevereiro (R$ 72,88, que vence no último pregão de março)
+    fica em `conta.ir_pendente`, sem pagamento de DARF, como na Rodada `fim=P[45]` sobre o painel inteiro."""
+    resultado = Motor(b.painel(fim=P[45]), CFG).rodar(b.ordens_ir())
+    fev, mar = resultado.apuracoes_ir[-2:]
+    assert (fev.data_apuracao, fev.darf, mar.data_apuracao) == (P[40], e.IR_FEV_DARF, P[45])
+    assert resultado.conta.ir_pendente == [DebitoIR(fev.mes, "darf", e.IR_FEV_DARF, fev.vencimento_darf)]
+    assert [(p.tipo, p.data) for p in resultado.pagamentos_ir] == [("irrf", P[21]), ("irrf", P[40])]
+    assert not [x for x in resultado.eventos if x.tipo == "ir_pagamento" and x.detalhe.startswith("DARF")]
+
+
+def test_ultimo_pregao_do_painel_vence_quando_o_calendario_diz_que_o_mes_acabou():
+    """O mesmo painel truncado no 45, mas com um calendário em que 08 a 30/03 não têm pregão: aí o 45 é o último
+    pregão de março (pelo calendário, não pelo fim do painel) e o DARF de fevereiro é pago nele."""
+    sem_resto_de_marco = frozenset(d for d in (date(2012, 3, x) for x in range(8, 31)) if d.weekday() < 5)
+    calendario = Calendario(P[:46], Feriados({2012: sem_resto_de_marco}))
+    resultado = Motor(b.painel(fim=P[45], calendario=calendario), CFG).rodar(b.ordens_ir())
+    assert [(p.tipo, p.data) for p in resultado.pagamentos_ir][2] == ("darf", P[45])
+    assert resultado.conta.ir_pendente == []
+
+
+def test_ultimo_pregao_sem_calendario_que_projete_nao_vence_nada(caplog: pytest.LogCaptureFixture):
+    """Painel sem calendário (padrão: os próprios pregões mais `config/feriados.yaml`, que não tem 2012): no último
+    pregão o calendário não sabe o seguinte; nada vence (o DARF de fevereiro fica pendente) e o motor avisa no log."""
+    tabelas = b.quadros()
+    painel = b.painel(fim=P[59])
+    sem_calendario = PainelPIT(
+        inicio=P[0],
+        fim=P[59],
+        pregoes=list(P),
+        precos=tabelas["precos"],
+        macro=tabelas["macro"],
+        universo=tabelas["universo"],
+        empresas=tabelas["empresas"],
+        indices=tabelas["indices"],
+        proventos=tabelas["proventos"],
+    )
+    with caplog.at_level(logging.WARNING, logger="mercado.backtest.motor"):
+        resultado = Motor(sem_calendario, CFG).rodar(b.ordens_ir())
+    com_calendario = Motor(painel, CFG).rodar(b.ordens_ir())
+    assert [p.tipo for p in com_calendario.pagamentos_ir][2:] == ["darf", "irrf"]
+    assert [p.data for p in resultado.pagamentos_ir] == [P[21], P[40]]
+    assert [d.tipo for d in resultado.conta.ir_pendente] == ["darf", "irrf"]
+    assert f"{P[59]}: não dá para saber se é o último pregão do mês" in caplog.text
+
+
+def test_fim_da_rodada_no_meio_do_mes_deixa_o_irrf_retido_do_mes_a_pagar():
+    """Fim em 50 (março, depois do day trade de PETR4 no 46): março é apurado no 50 com o IRRF de day trade de
+    R$ 1,16 retido, mas o débito dele (que vence no último pregão de março) fica em `conta.ir_pendente` com o DARF
+    de fevereiro: nada vence no fim da Rodada."""
+    resultado = Motor(b.painel(), CFG).rodar(b.ordens_ir(), fim=P[50])
+    fev, mar = resultado.apuracoes_ir[-2:]
+    assert (mar.data_apuracao, mar.irrf) == (P[50], e.IR_MAR_IRRF_DT)
+    assert resultado.conta.ir_pendente == [
+        DebitoIR(fev.mes, "darf", e.IR_FEV_DARF, fev.vencimento_darf),
+        DebitoIR(mar.mes, "irrf", e.IR_MAR_IRRF_DT, mar.mes),
+    ]
+    assert resultado.conta.ir_a_pagar == e.IR_FEV_DARF + e.IR_MAR_IRRF_DT
+    assert [p.data for p in resultado.pagamentos_ir] == [P[21], P[40]]
+
+
+def test_motor_roda_uma_rodada_so():
+    """O fim da Rodada apura o mês dele: um segundo `rodar` no mesmo Motor apuraria o mês
+    de novo (e contaria o limite da isenção duas vezes); é recusado, como `rodar` depois de pregões processados."""
+    motor = Motor(b.painel(), CFG)
+    motor.rodar([], fim=P[5])
+    with pytest.raises(ValueError, match="rodar só uma vez"):
+        motor.rodar([], inicio=P[6], fim=P[10])
+    a_mao = Motor(b.painel(), CFG)
+    a_mao.processar_ate_fechamento(P[0])
+    a_mao.receber_ordens(P[0], [])
+    with pytest.raises(ValueError, match="rodar só uma vez"):
+        a_mao.rodar([], inicio=P[1], fim=P[5])
+
+
+def test_darf_sem_caixa_paga_o_que_der_e_o_fechamento_e_o_cdi_seguinte_ja_saem_sem_o_debito():
+    """DARF de dez/2011 (R$ 80,00) vencendo em jan/2012 com R$ 50,00 de caixa: no último pregão de janeiro (21) paga
+    o que o caixa tem, o resto fica em atraso; o patrimônio registrado no 21 e o caixa que rende o CDI no 22 já estão
+    sem o débito; o atrasado é pago inteiro quando o caixa cobre (aqui, nunca: só CDI)."""
+    conta = Conta(caixa=D("50.00"), ir_pendente=[DebitoIR(date(2011, 12, 1), "darf", D("80.00"), date(2012, 1, 1))])
+    resultado = Motor(b.painel(fim=P[25]), CFG, conta).rodar([])
+    (pagamento,) = resultado.pagamentos_ir
+    caixa_antes = resultado.patrimonio[20].caixa * (1 + b.cdi(20) / 100)
+    assert (P.index(pagamento.data), pagamento.pago, pagamento.restante) == (21, caixa_antes, D("80.00") - caixa_antes)
+    assert resultado.patrimonio[21].caixa == 0 == resultado.patrimonio[21].patrimonio
+    assert resultado.patrimonio[22].rendimento_cdi == 0
+    (atraso,) = [e for e in resultado.eventos if e.tipo == "ir_em_atraso"]
+    assert P.index(atraso.data) == 21 and "caixa insuficiente" in atraso.detalhe
+    assert resultado.conta.ir_a_pagar == D("80.00") - caixa_antes
+
+
+def test_darf_atrasado_e_pago_quando_o_caixa_cobre():
+    conta = Conta(caixa=D("0"), ir_pendente=[DebitoIR(date(2011, 11, 1), "darf", D("80.00"), date(2011, 12, 1))])
+    conta.posicoes["PETR4"] = Posicao("PETR4", 100, D("20"), "acao", "t", P[0], 5, Gatilhos(stop=D("18")))
+    ordens = [b.ordem("PETR4", P[3], acao="fechar")]
+    resultado = Motor(b.painel(fim=P[8]), CFG, conta, capital_inicial=D("2000")).rodar(ordens)
+    (pagamento,) = resultado.pagamentos_ir
+    assert (P.index(pagamento.data), pagamento.pago, pagamento.em_atraso) == (4, D("80.00"), True)
+    assert resultado.conta.ir_pendente == []
+
+
+def test_fracao_de_evento_entra_no_ir_como_venda_de_acao():
+    """Desdobramento sintético de PETR4 na razão 1,5 (data-com 10): 201 → 301,5; a fração de 0,5 é vendida a
+    fechamento da data-com ÷ 1,5 e entra na apuração de janeiro como venda à vista de ação (isenta: ≤ R$ 20 mil)."""
+    tabelas = b.quadros()
+    evento = b.EventoBrinquedo("desdobramento", aprovacao=5, data_com=10, fator=D("1.5"))
+    tabelas["proventos"] = pl.concat(
+        [tabelas["proventos"], b._quadro("proventos", [b._linha_provento("PETR4", evento)])]
+    )
+    conta = Conta.nova(D("1000"))
+    conta.posicoes["PETR4"] = Posicao("PETR4", 201, D("20"), "acao", "t", P[2], 5, Gatilhos(stop=D("18")))
+    resultado = Motor(b.painel(tabelas, inicio=P[5], fim=P[21]), CFG, conta, capital_inicial=D("5000")).rodar([])
+    (ajuste,) = resultado.ajustes_corporativos
+    frac = ajuste.fracionamento
+    assert (frac.quantidade_depois, frac.fracao, frac.valor_fracao) == (301, D("0.5"), D("6.83"))  # 0,5 × 20,50 / 1,5
+    (jan,) = resultado.apuracoes_ir
+    assert (jan.vendas_isencao, jan.isento, jan.ganho_isento) == (D("6.83"), True, ao_centavo(frac.resultado_fracao))

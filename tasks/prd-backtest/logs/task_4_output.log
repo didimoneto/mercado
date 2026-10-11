@@ -1,0 +1,32 @@
+# Log da Tarefa 4 - IR mensal completo
+Data: 2026-10-11T06:55:00-03:00
+Status: completed
+
+## Resumo da Execucao
+- Etapa 0: nenhum conflito PRD/TechSpec/ADRs; dependência (Tarefa 3) completed.
+- Retomado trabalho parcial de uma execução anterior interrompida (ir.py, testes, brinquedo, PENDENCIAS); conferido
+  contra o PRD/techspec/docs/custos-e-tributacao.md e completado.
+- `backtest/ir.py`: classificação do pregão (FIFO intradiário comum × day trade, IRRF do pregão), apuração mensal
+  (isenção de ações ≤ R$ 20 mil, alíquotas 15/20%, compensação por categoria, IRRF com dispensa ≤ R$ 1 e crédito),
+  DARF no último pregão do mês seguinte com atraso registrado, ganchos de opções, `ir.parquet` (`quadro_ir`/`gravar_ir`).
+- Motor, passo 9: classificação de cada pregão, apuração no último pregão do mês, pagamentos com correção do
+  fechamento e da base do CDI; `ultimo_pregao_do_mes` injetável.
+- Correção nesta execução: `rodar(fim=X)` num painel mais longo agora fecha o mês parcial (antes não apurava nem
+  pagava o DARF pendente). Teste RED → GREEN.
+- Brinquedo: `ordens_ir()` com jan (prejuízo, sem isenção), fev (ETF tributado após compensar + day trade com perda),
+  mar (ações isentas + day trade compensado); esperado.py e LEIAME com as contas à mão.
+- Etapa 7 (review) pulada por instrução do orquestrador (outra etapa faz).
+
+## Arquivos Modificados
+- Criados: src/mercado/backtest/ir.py, tests/unit/backtest/test_ir.py, tests/integracao/backtest/test_backtest_ir.py
+- Modificados: src/mercado/backtest/{conta,execucao,motor}.py, tests/unit/backtest/test_motor.py,
+  tests/fixtures/mercado_brinquedo/{__init__.py,esperado.py,LEIAME.md}, tasks/PENDENCIAS.md,
+  tasks/prd-backtest/{4_task.md,tasks.md,4_task_verification.md,memory/MEMORY.md,memory/task_4.md}
+
+## Testes Executados
+- uv run pytest -q: 2159 passed, 5 failed (pré-existentes do Vault real, [backtest #1]), 35 deselected
+- test_ir.py 35, test_backtest_ir.py 7, test_motor.py 38: todos passam
+- ruff check / ruff format --check / mypy src: limpos
+
+## Erros Encontrados
+- Mês parcial não apurado com rodar(fim=X) antes do fim do painel → corrigido (Motor._fim_da_rodada).

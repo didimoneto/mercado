@@ -1,5 +1,5 @@
 ---
-status: pending
+status: completed
 title: "Tarefa 4.0: IR mensal completo"
 type: backtest
 complexity: high
@@ -29,13 +29,13 @@ Apurar o IR mensal da Conta simulada conforme a Lei 11.033/2004 e a IN RFB 1.585
 
 ## Subtarefas
 
-- [ ] 4.1 Casos de teste calculados à mão, derivados da IN 1.585 (documentados no teste)
-- [ ] 4.2 Custo médio e identificação de day trade
-- [ ] 4.3 Isenção, alíquotas e IRRF
-- [ ] 4.4 Compensação de prejuízos por categoria
-- [ ] 4.5 DARF no mês seguinte e integração ao motor (passo 9)
-- [ ] 4.6 Integração no brinquedo: meses com isenção, com prejuízo e com day trade
-- [ ] 4.7 Rodar todos os testes
+- [x] 4.1 Casos de teste calculados à mão, derivados da IN 1.585 (documentados no teste)
+- [x] 4.2 Custo médio e identificação de day trade
+- [x] 4.3 Isenção, alíquotas e IRRF
+- [x] 4.4 Compensação de prejuízos por categoria
+- [x] 4.5 DARF no mês seguinte e integração ao motor (passo 9)
+- [x] 4.6 Integração no brinquedo: meses com isenção, com prejuízo e com day trade
+- [x] 4.7 Rodar todos os testes
 
 ## Detalhes de Implementação
 
@@ -49,8 +49,8 @@ Ver techspec: "Modelos de Dados" (IR) e `docs/custos-e-tributacao.md`.
 
 ## Testes da Tarefa
 
-- [ ] Testes de unidade: custo médio, day trade, isenção, IRRF, compensação, DARF
-- [ ] Testes de integração: Rodada no brinquedo com `ir.parquet` esperado
+- [x] Testes de unidade: custo médio, day trade, isenção, IRRF, compensação, DARF
+- [x] Testes de integração: Rodada no brinquedo com `ir.parquet` esperado
 
 <critical>SEMPRE CRIE E EXECUTE OS TESTES DA TAREFA ANTES DE CONSIDERÁ-LA FINALIZADA</critical>
 

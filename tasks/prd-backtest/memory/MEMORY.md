@@ -7,6 +7,8 @@ Manter apenas contexto duravel e cross-task. Nao duplicar fatos obvios do reposi
 - Tarefa 2.0 concluída (2026-10-11): `backtest/{splits,config,painel,ordens,conta,risco,execucao,motor,rodada}.py`, `config/backtest.yaml` + `config/backtest_benchmark.yaml`, `schemas/ordem.v1.json`, CLI `mercado backtest rodar`, mercado de brinquedo em `tests/fixtures/mercado_brinquedo/`.
 - Tarefa 3.0 concluída (2026-10-11): `backtest/{gatilhos,eventos}.py`, saídas agendadas/gatilho/deslistagem em
   `execucao.py`, passos 2, 4, 5 (proventos) e 7 do motor; seção `eventos` em `config/backtest.yaml` (`padrao-2`).
+- Tarefa 4.0 concluída (2026-10-11): `backtest/ir.py` (classificação comum/day trade, apuração mensal, DARF), passo 9
+  do motor, `ResultadoRodada.apuracoes_ir/pagamentos_ir`, Rodada `b.ordens_ir()` no brinquedo.
 
 ## Decisoes Compartilhadas
 - Dinheiro das regras em `Decimal`; números dos YAML de regras como texto (float recusado). `custo(...)` arredonda ao centavo (ROUND_HALF_UP) por operação.
@@ -24,6 +26,12 @@ Manter apenas contexto duravel e cross-task. Nao duplicar fatos obvios do reposi
   liberado_em)`); o direito usa a quantidade do fechamento da data-com (snapshot por pregão no passo 8). Sem data de
   pagamento (~94% do histórico) o crédito é no data-ex; JCP líquido pela alíquota da data do crédito.
 - `fator` da tabela `proventos` já é a razão (ações depois ÷ antes); não reconverter com `razao_do_fator_b3`.
+
+- IR: `Conta.ir_a_pagar` é property sobre `Conta.ir_pendente` (`DebitoIR`); estado do IR = `ir_pendente`,
+  `saldo_irrf` (crédito de IRRF), `prejuizos` + `_Estado.pregoes_ir_do_mes` (vai para o estado do Paper trading).
+  Último pregão do mês é injetável (`Motor(..., ultimo_pregao_do_mes=)`). `Execucao.classe` é obrigatório. Ganchos de
+  opções: venda com `motivo_saida` em `ir.MOTIVOS_EXERCICIO` = venda por exercício; pó = venda a zero (`"po"`);
+  `ir.valor_com_premio`. `ir.gravar_ir` existe, mas só a Tarefa 6 grava `runs/<rodada>/ir.parquet`.
 
 ## Aprendizados Compartilhados
 - Mercado de brinquedo: `from fixtures import mercado_brinquedo as b` (`b.quadros()`, `b.painel(...)` em memória, `b.gravar_base(dir, tabelas, apta=)` para `BaseEm`, `b.adulterar(quadros, depois_de=t)`, `b.ordem(ativo, data, **campos)`); resultados à mão em `fixtures/mercado_brinquedo/esperado.py` e `LEIAME.md`. Tarefas seguintes acrescentam proventos/eventos ao gerador sem mudar os números existentes (ou atualizam `esperado.py` + LEIAME junto).

@@ -85,3 +85,117 @@ PETR4_ALVO = Decimal("21.00")  # pregão 16: abertura 20,83 < 21,00 ≤ máxima 
 PETR4_DT_COMPRA = Decimal("21.11")  # pregão 21: abertura 21,08 × 1,001 = 21,10108 → tick acima
 PETR4_DT_STOP = Decimal("20.87")  # 20,90 × 0,999 = 20,8791 → tick abaixo (mínima 20,85)
 TAXA_DAY_TRADE_2012 = Decimal("0.00025")  # 0,025%
+
+
+# --- IR mensal (configuração padrão, `ordens_ir()`) ---------------------------------------------------------------
+# As contas estão em LEIAME.md ("IR mensal"). Taxas de 2012: leilão e à vista 0,0345%, day trade 0,025%. IR: 15%
+# comum, 20% day trade, isenção de ações à vista com vendas ≤ R$ 20 mil no mês, IRRF 0,005% (vendas comuns) e 1%
+# (day trade positivo do pregão), dispensado até R$ 1,00 no mês.
+
+ALIQUOTA_COMUM, ALIQUOTA_DAY_TRADE = Decimal("0.15"), Decimal("0.20")
+IRRF_COMUM, IRRF_DAY_TRADE = Decimal("0.00005"), Decimal("0.01")
+CENTAVO = Decimal("0.01")
+
+
+def _centavo(valor: Decimal) -> Decimal:
+    return valor.quantize(CENTAVO, rounding="ROUND_HALF_UP")
+
+
+def _custo(financeiro: Decimal, taxa: Decimal = TAXA_LEILAO_2012) -> Decimal:
+    return _centavo(financeiro * taxa)
+
+
+# (pregão, ativo, lado, quantidade, preço, custo): as execuções na ordem do motor (no leilão, vendas antes das compras).
+IR_VALE3, IR_OGXP3, IR_BOVA11 = 500, 1000, 333  # decididas no pregão 0, patrimônio 100.000 (ver LEIAME)
+IR_PETR4_FEV, IR_BBDC4, IR_PETR4_MAR = 951, 924, 915  # teto por ativo / risco com o patrimônio da decisão
+IR_EXECUCOES: list[tuple[int, str, str, int, Decimal, Decimal]] = [
+    (1, "VALE3", "compra", IR_VALE3, Decimal("40.18"), _custo(IR_VALE3 * Decimal("40.18"))),  # 39,98 × 1,005 ↑
+    (1, "OGXP3", "compra", IR_OGXP3, Decimal("5.01"), _custo(IR_OGXP3 * Decimal("5.01"))),  # 4,99 × 1,0025 ↑
+    (1, "BOVA11", "compra", IR_BOVA11, Decimal("60.09"), _custo(IR_BOVA11 * Decimal("60.09"))),  # 60,05 × 1,0005 ↑
+    (6, "OGXP3", "venda", IR_OGXP3, Decimal("4.87"), _custo(IR_OGXP3 * Decimal("4.87"))),  # prazo: 4,89 × 0,9975 ↓
+    (6, "VALE3", "venda", IR_VALE3, Decimal("39.58"), _custo(IR_VALE3 * Decimal("39.58"))),  # prazo: 39,78 × 0,995 ↓
+    (26, "PETR4", "compra", IR_PETR4_FEV, Decimal("21.36"), _custo(IR_PETR4_FEV * Decimal("21.36"))),  # 21,33 × 1,001
+    # stop 21,24 × 0,999 = 21,21876 ↓ (mínima 21,10), taxa de day trade
+    (
+        26,
+        "PETR4",
+        "venda",
+        IR_PETR4_FEV,
+        Decimal("21.21"),
+        _custo(IR_PETR4_FEV * Decimal("21.21"), TAXA_DAY_TRADE_2012),
+    ),
+    (31, "BOVA11", "venda", IR_BOVA11, Decimal("63.01"), _custo(IR_BOVA11 * Decimal("63.01"))),  # prazo: 63,05 × 0,9995
+    (43, "BBDC4", "compra", IR_BBDC4, Decimal("17.18"), _custo(IR_BBDC4 * Decimal("17.18"))),  # 17,16 × 1,001 ↑
+    (46, "PETR4", "compra", IR_PETR4_MAR, Decimal("22.36"), _custo(IR_PETR4_MAR * Decimal("22.36"))),  # 22,33 × 1,001
+    # alvo 22,50 (ordem limitada, máxima 22,53), taxa de day trade
+    (
+        46,
+        "PETR4",
+        "venda",
+        IR_PETR4_MAR,
+        Decimal("22.50"),
+        _custo(IR_PETR4_MAR * Decimal("22.50"), TAXA_DAY_TRADE_2012),
+    ),
+    (53, "BBDC4", "venda", IR_BBDC4, Decimal("17.64"), _custo(IR_BBDC4 * Decimal("17.64"))),  # prazo: 17,66 × 0,999 ↓
+]
+
+
+def _liquido(pregao: int, ativo: str, lado: str) -> Decimal:
+    """Financeiro − custo (venda) ou financeiro + custo (compra) da execução."""
+    ((q, preco, custo),) = [(x[3], x[4], x[5]) for x in IR_EXECUCOES if x[:3] == (pregao, ativo, lado)]
+    return q * preco - custo if lado == "venda" else q * preco + custo
+
+
+IR_RESULTADOS = {  # resultado de cada venda sobre o custo médio (com os custos de compra e de venda)
+    "VALE3": _liquido(6, "VALE3", "venda") - _liquido(1, "VALE3", "compra"),  # 19.783,17 − 20.096,93 = −313,76
+    "OGXP3": _liquido(6, "OGXP3", "venda") - _liquido(1, "OGXP3", "compra"),  # 4.868,32 − 5.011,73 = −143,41
+    "PETR4_FEV": _liquido(26, "PETR4", "venda") - _liquido(26, "PETR4", "compra"),  # day trade: −154,70
+    "BOVA11": _liquido(31, "BOVA11", "venda") - _liquido(1, "BOVA11", "compra"),  # 20.975,09 − 20.016,87 = 958,22
+    "PETR4_MAR": _liquido(46, "PETR4", "venda") - _liquido(46, "PETR4", "compra"),  # day trade: 115,89
+    "BBDC4": _liquido(53, "BBDC4", "venda") - _liquido(43, "BBDC4", "compra"),  # 16.293,74 − 15.879,80 = 413,94
+}
+
+# Jan: vendas de ações 4.870,00 + 19.790,00 = 24.660,00 > 20 mil → sem isenção; comum −457,17 → prejuízo.
+IR_JAN_VENDAS = Decimal("24660.00")
+IR_JAN_RESULTADO = IR_RESULTADOS["VALE3"] + IR_RESULTADOS["OGXP3"]  # −457,17
+IR_JAN_IRRF = _centavo(IR_JAN_VENDAS * IRRF_COMUM)  # 1,233 → 1,23 (> R$ 1: retido no pregão 21, vira crédito)
+# Fev: ETF (sem isenção) 958,22 − prejuízo 457,17 = 501,05 × 15% = 75,1575 → 75,16; day trade −154,70 fica.
+IR_FEV_BASE = IR_RESULTADOS["BOVA11"] + IR_JAN_RESULTADO  # 501,05
+IR_FEV_IMPOSTO = _centavo(IR_FEV_BASE * ALIQUOTA_COMUM)  # 75,16
+IR_FEV_IRRF = _centavo(IR_BOVA11 * Decimal("63.01") * IRRF_COMUM)  # 20.982,33 × 0,005% = 1,049 → 1,05
+IR_FEV_DARF = IR_FEV_IMPOSTO - IR_JAN_IRRF - IR_FEV_IRRF  # 75,16 − 2,28 = 72,88, pago no pregão 59 (27/03)
+# Mar: BBDC4 vendas 16.299,36 ≤ 20 mil → ganho 413,94 isento (IRRF 0,81 dispensado); day trade 115,89 abate o
+# prejuízo de day trade de fev (154,70 → 38,81); IRRF de 1% = 1,1589 → 1,16, retido e sem IR a abater (crédito).
+IR_MAR_VENDAS = IR_BBDC4 * Decimal("17.64")  # 16.299,36
+IR_MAR_PREJUIZO_DT = -IR_RESULTADOS["PETR4_FEV"] - IR_RESULTADOS["PETR4_MAR"]  # 38,81
+IR_MAR_IRRF_DT = _centavo(IR_RESULTADOS["PETR4_MAR"] * IRRF_DAY_TRADE)  # 1,16
+
+# (pregão, valor) dos débitos de IR no caixa, depois da marcação do pregão.
+IR_DEBITOS: list[tuple[int, Decimal]] = [(21, IR_JAN_IRRF), (40, IR_FEV_IRRF), (59, IR_FEV_DARF), (59, IR_MAR_IRRF_DT)]
+
+
+def patrimonio_ir() -> list[Decimal]:
+    """Patrimônio no fechamento de cada pregão da Rodada do IR: em cada pregão, as execuções no caixa (na ordem do
+    motor), depois o CDI do pregão anterior sobre o caixa do fechamento anterior, depois a marcação; os débitos de IR
+    saem depois da marcação (o caixa do fechamento já sem eles rende o CDI do dia seguinte)."""
+    caixa = CAPITAL
+    posicoes: dict[str, int] = {}
+    saida: list[Decimal] = []
+    for i in range(len(PREGOES)):
+        anterior = caixa
+        for pregao, ativo, lado, q, preco, custo in IR_EXECUCOES:
+            if pregao != i:
+                continue
+            if lado == "compra":
+                caixa -= q * preco + custo
+                posicoes[ativo] = posicoes.get(ativo, 0) + q
+            else:
+                caixa += q * preco - custo
+                posicoes[ativo] -= q
+        if i > 0:
+            caixa += anterior * cdi(i - 1) / 100
+        for pregao, valor in IR_DEBITOS:
+            if pregao == i:
+                caixa -= valor
+        saida.append(caixa + sum((q * fechamento(a, i) for a, q in posicoes.items()), Decimal(0)))
+    return saida

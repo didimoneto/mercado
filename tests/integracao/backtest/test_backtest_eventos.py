@@ -141,12 +141,16 @@ def test_todo_evento_tem_motivo_na_trilha(rodada: ResultadoRodada):
 
 
 def test_rodada_pela_base_em_disco_da_o_mesmo_resultado(tmp_path: Path, rodada: ResultadoRodada):
-    """O caminho de produção (`BaseEm` → `painel_da_base`, proventos lidos da base) dá a mesma Rodada."""
-    pela_base = executar_rodada(b.ordens_eventos(), PedidoRodada("treino"), CFG, cfg_dados=b.gravar_base(tmp_path))
+    """O caminho de produção (`BaseEm` → `painel_da_base`, proventos lidos da base) dá a mesma Rodada, com o mesmo
+    calendário (o da base em disco não projeta 2012: ver o LEIAME, "Calendário")."""
+    pela_base = executar_rodada(
+        b.ordens_eventos(), PedidoRodada("treino"), CFG, cfg_dados=b.gravar_base(tmp_path), calendario=b.CALENDARIO
+    )
     assert pela_base.patrimonio == rodada.patrimonio
     assert pela_base.creditos == rodada.creditos
     assert pela_base.ajustes_corporativos == rodada.ajustes_corporativos
     assert pela_base.execucoes == rodada.execucoes
+    assert pela_base.pagamentos_ir == rodada.pagamentos_ir
 
 
 def test_compra_decidida_na_data_com_do_desdobramento_e_cancelada():

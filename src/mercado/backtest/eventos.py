@@ -50,7 +50,7 @@ from mercado.backtest.ordens import Gatilhos
 from mercado.backtest.painel import Provento
 from mercado.regras.ajuste import TIPOS_DE_RAZAO, TIPOS_EM_DINHEIRO, TIPOS_SEM_AJUSTE
 from mercado.regras.custos import CENTAVO
-from mercado.regras.tributacao import RegrasIR, regras_ir
+from mercado.regras.tributacao import ClasseIR, RegrasIR, classe_ir, regras_ir
 from mercado.regras.vigencia import TabelaVigencias
 
 
@@ -184,6 +184,8 @@ class AjusteCorporativo:
     gatilhos_antes: Gatilhos
     gatilhos_depois: Gatilhos
     fracionamento: Fracionamento
+    classe: ClasseIR
+    """A classe da posição ajustada (a fração liquidada em dinheiro é uma alienação dessa classe no IR)."""
 
 
 def _preco_dividido(preco: Decimal | None, razao: Decimal) -> Decimal | None:
@@ -201,6 +203,7 @@ def aplicar_razao(conta: Conta, grupo: GrupoEventos, preco_data_com: Decimal, t:
     if razao is None:
         raise ValueError(f"grupo de {grupo.ticker} em {grupo.data_ex} sem desdobramento, grupamento nem bonificação")
     posicao = conta.posicoes[grupo.ticker]
+    classe = classe_ir(posicao.classe)  # valida antes de mexer na Conta
     depois = gatilhos_pela_razao(posicao.gatilhos, razao)
     fracionamento = conta.aplicar_razao(grupo.ticker, razao, preco_data_com / razao, depois)
     return AjusteCorporativo(
@@ -210,6 +213,7 @@ def aplicar_razao(conta: Conta, grupo: GrupoEventos, preco_data_com: Decimal, t:
         gatilhos_antes=posicao.gatilhos,
         gatilhos_depois=depois,
         fracionamento=fracionamento,
+        classe=classe,
     )
 
 
