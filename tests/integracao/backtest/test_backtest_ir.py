@@ -16,7 +16,8 @@ from fixtures.mercado_brinquedo import esperado as e
 
 from mercado.backtest import ir
 from mercado.backtest.config import cfg_backtest_padrao
-from mercado.backtest.motor import Motor, ResultadoRodada
+from mercado.backtest.motor import Motor
+from mercado.backtest.resultado import ResultadoRodada
 
 P = b.PREGOES
 D = Decimal

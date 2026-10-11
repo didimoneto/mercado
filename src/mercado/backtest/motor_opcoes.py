@@ -39,7 +39,7 @@ from mercado.backtest.painel import Barra, VisaoPregao
 from mercado.backtest.risco import AberturaEstrutura, FechamentoEstrutura
 
 if TYPE_CHECKING:
-    from mercado.backtest.motor import TipoEvento
+    from mercado.backtest.resultado import TipoEvento
 
 RegistrarFato = Callable[[date, "TipoEvento", str, str | None, str], None]
 

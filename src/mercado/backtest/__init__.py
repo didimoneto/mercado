@@ -13,5 +13,12 @@
   motor para elas;
 - `gatilhos`: stop, alvo (gap, prioridade do stop, objeto ou prêmio) e prazo;
 - `eventos`: desdobramento/grupamento/bonificação, direitos e créditos de proventos, deslistagem;
-- `motor`: o laço por pregão com a ordem fixa dos 10 passos da techspec.
+- `motor`: o laço por pregão com a ordem fixa dos 10 passos da techspec;
+- `resultado`: o que a Rodada produz (`ResultadoRodada`, patrimônio e posições por pregão, a trilha de eventos);
+- `trades`: os trades da Rodada (vida de cada posição) e a qualidade da Tese (MFE/MAE, alvo antes do stop);
+- `metricas`: as métricas da Rodada e a Métrica-alvo (Sharpe sobre o CDI, drawdown ≤ 20%, ADR 0003), no contrato
+  `Metricas` (`metricas.json`);
+- `persistencia`: os artefatos da Rodada em `runs/backtest/<rodada>/`, reprodutíveis byte a byte;
+- `relatorio`: a visão do revisor por Split (`relatorio.revisor`, ADR 0002);
+- `rodada`: a Rodada de um Split a partir da base (`executar_rodada`) e com os artefatos gravados (`rodar_e_gravar`).
 """

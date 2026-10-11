@@ -15,9 +15,10 @@ from hypothesis import HealthCheck, given, settings
 from hypothesis import strategies as st
 
 from mercado.backtest.config import CfgBacktest, cfg_backtest_padrao
-from mercado.backtest.motor import Motor, ResultadoRodada
+from mercado.backtest.motor import Motor
 from mercado.backtest.ordens import Ordem
 from mercado.backtest.painel import PainelPIT
+from mercado.backtest.resultado import ResultadoRodada
 from mercado.backtest.rodada import PedidoRodada, executar_rodada
 
 P = b.PREGOES

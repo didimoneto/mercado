@@ -15,7 +15,7 @@ Motor próprio, orientado a eventos, em Python + polars, no pacote `mercado.back
 
 As regras de mercado novas (custos e tributação com vigência) entram em `mercado.regras`, junto com calendário, ajuste e opções do PRD #1, e os números ficam em `config/regras/*.yaml`. Para desempenho, o motor lê os dados por um **PainelPIT**: carregado uma vez via `BaseEm(fim do Split)`, ele só entrega linhas com `liberado_em <= pregão corrente` e levanta erro em qualquer acesso ao futuro (ADR 0010).
 
-As estratégias de referência produzem Ordens no mesmo contrato do analista. Cada Rodada grava artefatos em Parquet e JSON em `runs/<rodada>/` e gera um dashboard Plotly autocontido. O mesmo motor avança uma Conta persistida um pregão por vez para o Paper trading.
+As estratégias de referência produzem Ordens no mesmo contrato do analista. Cada Rodada grava artefatos em Parquet e JSON em `runs/backtest/<rodada>/` e gera um dashboard Plotly autocontido. O mesmo motor avança uma Conta persistida um pregão por vez para o Paper trading.
 
 ## Arquitetura do Sistema
 
@@ -42,8 +42,10 @@ Todos os componentes são novos. Reusa do PRD #1: `BaseEm`, `regras/{calendario,
 | `backtest/marcacao.py` | Marcação no fechamento; opção sem negócio por modelo (IV do último negócio, mesmos modelos do PRD #1) |
 | `backtest/ir.py` | Apuração mensal, compensação, IRRF, DARF no último pregão do mês seguinte |
 | `backtest/motor.py` | Laço por pregão, ordem dos passos, registro de eventos |
+| `backtest/resultado.py` | O que a Rodada produz (`ResultadoRodada`, `PatrimonioDia`, `PosicaoDia`, `Evento`): tipos de dados lidos por métricas, trades e persistência |
 | `backtest/motor_opcoes.py` | Os passos do motor para as estruturas de opções (`OrquestradorOpcoes`): encerramentos agendados, gatilhos, prazos, vencimentos, eventos do objeto, marcação, ajuste de gatilhos |
-| `backtest/metricas.py` | Métricas por Split e qualidade da Tese por trade |
+| `backtest/metricas.py` | Métricas por Split no contrato `Metricas` (pydantic, `metricas.json`) |
+| `backtest/trades.py` | Trades da Rodada (vida de cada posição, a partir das execuções e das posições diárias) com a qualidade da Tese (MFE/MAE, alvo antes do stop, motivo de saída) |
 | `backtest/estrategias/` | `bh_bova11`, `cdi`, `momentum`, `venda_coberta`, `aleatoria` → Ordens JSONL |
 | `backtest/persistencia.py` | Artefatos da Rodada, manifesto, estado persistente para o Paper trading |
 | `backtest/relatorio/` | `dashboard.py` (Plotly autocontido), `comparativo.py`, `revisor.py` (visão por Split) |
@@ -58,8 +60,9 @@ Ordens JSONL (analista via PRD 4 | estratégia de referência)
 motor.py ──► PainelPIT (BaseEm(fim), cursor t) ──► regras/* ──► Conta simulada
         │
         ▼
-runs/<rodada>/{config.json, ordens.jsonl, execucoes.parquet, posicoes.parquet, trades.parquet,
-               eventos.parquet, ir.parquet, patrimonio.parquet, metricas.json, dashboard.html, revisor/}
+runs/backtest/<rodada>/{config.json, ordens.jsonl, execucoes.parquet, posicoes.parquet, trades.parquet,
+                        eventos.parquet, ir.parquet, patrimonio.parquet, metricas.json, motor.log,
+                        dashboard.html, revisor/}
 ```
 
 ## Design de Implementação
@@ -206,8 +209,8 @@ TDD: cada componente começa pelos testes. Fixtures sintéticas pequenas (um "me
 ## Monitoramento e Observabilidade
 
 - `eventos.parquet` registra cada fato da simulação (ordem recebida, recusada com motivo, ajustada, executada, não executada, gatilho, provento, exercício, IR), que é a trilha de auditoria.
-- Log `runs/<rodada>/motor.log` com contagens por pregão em DEBUG e resumo em INFO.
-- `metricas.json` inclui contadores de saúde: Ordens recusadas e não executadas, opções marcadas por modelo, pregões com acesso ao painel, tempo de execução.
+- Log `runs/backtest/<rodada>/motor.log` com contagens por pregão em DEBUG e resumo em INFO (sem data/hora: o arquivo é reprodutível byte a byte; avisos em WARNING também chegam ao terminal).
+- `metricas.json` inclui contadores de saúde: Ordens recusadas e não executadas, opções marcadas por modelo, leituras do painel e pregões. O tempo de execução fica fora dos artefatos (reprodutíveis byte a byte) e só aparece no terminal da CLI.
 - O dashboard mostra o status `suspeita` em destaque.
 
 ## Considerações Técnicas

@@ -40,6 +40,7 @@ from mercado.backtest.estruturas import Estrutura, Perna
 from mercado.backtest.execucao import (
     TIPO_CUSTO_EXERCICIO,
     TIPO_CUSTO_OPCAO,
+    EntregaExercicio,
     Execucao,
     MotivoSaida,
     comprar_posicao,
@@ -166,13 +167,16 @@ def _entregar_objeto(
     t: date,
     conta: Conta,
     classe_objeto: str,
+    fechamento_objeto: Decimal,
     *,
     motivo: MotivoSaida,
 ) -> list[Execucao]:
     """Exercício físico da única perna, numa operação só: tira a estrutura da Conta (liberando a reserva e as ações
     cobertas), encerra a perna a zero com resultado zero e compra ou vende o objeto ao strike com o custo de
-    exercício, com o prêmio no custo ou no preço (IN 1.585, art. 60)."""
+    exercício, com o prêmio no custo ou no preço (IN 1.585, art. 60). A execução do objeto leva a
+    `EntregaExercicio` (a estrutura e o `fechamento_objeto` da decisão: o valor econômico da entrega nos trades)."""
     q, strike, objeto = estrutura.quantidade, _strike(perna), estrutura.objeto
+    entregue = EntregaExercicio(estrutura.id_tese, fechamento_objeto)
     conta.reduzir_estrutura(estrutura.id_tese, q, ZERO)
     zerada = _encerrar_perna(estrutura, perna, ZERO, t, motivo=motivo, tipo_custo=None, resultado=ZERO)
     premio = q * perna.premio_medio * perna.sinal  # pago (+, titular) ou recebido (−, lançador)
@@ -195,13 +199,16 @@ def _entregar_objeto(
             ajuste_custo=premio,  # valor_com_premio("compra", ...): o prêmio pago soma, o recebido abate
         )
         # A posição continua da Tese que já a tinha; a execução é da estrutura exercida (como na venda abaixo).
-        return [zerada, replace(entrega, id_tese=estrutura.id_tese)]
+        return [zerada, replace(entrega, id_tese=estrutura.id_tese, entrega_exercicio=entregue)]
     posicao = conta.posicoes[objeto]
     venda = vender_posicao(posicao, q, strike, t, conta, motivo=motivo, abertura=None, tipo_custo=TIPO_CUSTO_EXERCICIO)
     if venda.resultado is None:
         raise RuntimeError(f"entrega de {q} {objeto} no exercício da Tese {estrutura.id_tese} sem resultado da venda")
     # valor_com_premio("venda", ...): o prêmio recebido (lançador de call) soma ao preço, o pago (titular de put) sai.
-    return [zerada, replace(venda, id_tese=estrutura.id_tese, resultado=venda.resultado - premio)]
+    return [
+        zerada,
+        replace(venda, id_tese=estrutura.id_tese, resultado=venda.resultado - premio, entrega_exercicio=entregue),
+    ]
 
 
 def _com_series_atuais(estrutura: Estrutura, visao: VisaoPregao) -> Estrutura:
@@ -232,7 +239,7 @@ def vencer(estrutura: Estrutura, visao: VisaoPregao, conta: Conta) -> FatoOpcao:
     if falta is not None:
         execucoes = _liquidar_pernas(estrutura, decisoes, t, conta, tipo_custo=TIPO_CUSTO_OPCAO, motivo_itm="exercicio")
         return FatoOpcao(estrutura, "vencimento", fechamento, ((perna, decisao, "liquidada"),), tuple(execucoes), falta)
-    execucoes = _entregar_objeto(estrutura, perna, t, conta, classe_objeto, motivo="exercicio")
+    execucoes = _entregar_objeto(estrutura, perna, t, conta, classe_objeto, fechamento, motivo="exercicio")
     return FatoOpcao(estrutura, "vencimento", fechamento, ((perna, decisao, "exercicio"),), tuple(execucoes))
 
 
@@ -275,7 +282,7 @@ def exercer_antecipado(
         return None
     intrinseco = valor_intrinseco("call", strike, fechamento)
     decisao = DecisaoExercicio(exerce=True, intrinseco=intrinseco, automatico=False)
-    execucoes = _entregar_objeto(estrutura, perna, t, conta, classe_objeto, motivo="exercicio_antecipado")
+    execucoes = _entregar_objeto(estrutura, perna, t, conta, classe_objeto, fechamento, motivo="exercicio_antecipado")
     detalhe = f"provento {provento_por_acao} por ação > extrínseco {max(preco - intrinseco, ZERO)} (call a {preco})"
     return FatoOpcao(
         estrutura, "exercicio_antecipado", fechamento, ((perna, decisao, "exercicio"),), tuple(execucoes), detalhe

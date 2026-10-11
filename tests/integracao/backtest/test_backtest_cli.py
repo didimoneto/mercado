@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 from pathlib import Path
 
 import pytest
@@ -25,13 +26,30 @@ def ordens_bh(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
 def test_rodar_buy_and_hold_no_treino(tmp_path: Path, ordens_bh: Path):
     b.gravar_base(tmp_path / "dados")
     resultado = runner.invoke(
-        app, ["backtest", "rodar", "--ordens", str(ordens_bh), "--split", "treino", "--config", str(BENCHMARK)]
+        app,
+        [
+            "backtest",
+            "rodar",
+            "--ordens",
+            str(ordens_bh),
+            "--split",
+            "treino",
+            "--config",
+            str(BENCHMARK),
+            "--runs",
+            str(tmp_path / "runs"),
+        ],
     )
     assert resultado.exit_code == 0, resultado.output
     assert "Rodada treino de 2012-01-02 a 2012-03-27 (config benchmark-1+padrao-3)" in resultado.stdout
     assert "patrimônio: 100000.00 -> 109668.49 (9.67%)" in resultado.stdout
     assert "1 execuções, 0 recusadas, 0 não executadas" in resultado.stdout
     assert "nem é recomendação" in resultado.stdout
+    (rodada,) = (tmp_path / "runs").iterdir()
+    assert rodada.name.startswith("treino-")
+    assert f"artefatos: {rodada}" in resultado.stdout
+    assert "Sharpe sobre o CDI:" in resultado.stdout and "0 trades fechados" in resultado.stdout
+    assert (rodada / "metricas.json").exists() and (rodada / "revisor" / "trades.parquet").exists()
 
 
 def test_rodar_mostra_ordens_recusadas_com_motivo(tmp_path: Path, ordens_bh: Path):
@@ -39,12 +57,20 @@ def test_rodar_mostra_ordens_recusadas_com_motivo(tmp_path: Path, ordens_bh: Pat
     with ordens_bh.open("a", encoding="utf-8") as arquivo:
         arquivo.write('{"versao": 1, "instrumento": "venda_descoberta"}\n')
         arquivo.write(linha_jsonl(b.ordem("VALE3", b.PREGOES[45], stop=30)) + "\n")
-    resultado = runner.invoke(app, ["backtest", "rodar", "--ordens", str(ordens_bh), "--split", "treino"])
+    resultado = runner.invoke(
+        app, ["backtest", "rodar", "--ordens", str(ordens_bh), "--split", "treino", "--runs", str(tmp_path / "runs")]
+    )
     assert resultado.exit_code == 0, resultado.output
     assert "Ordem recusada (linha 2):" in resultado.stderr
     assert "Ordem de abertura sem stop" in resultado.stderr  # config padrão: BOVA11 sem stop
     assert "VALE3 fora do Universo" in resultado.stderr
     assert "0 execuções, 3 recusadas" in resultado.stdout
+    (rodada,) = (tmp_path / "runs").iterdir()
+    ordens = json.loads((rodada / "metricas.json").read_text(encoding="utf-8"))["ordens"]
+    assert (ordens["recebidas"], ordens["recusadas"], ordens["invalidas_na_leitura"]) == (3, 3, 1)
+    # O motor.log fecha a mesma conta do metricas.json (o resumo do motor só vê as Ordens entregues a ele).
+    log = (rodada / "motor.log").read_text(encoding="utf-8")
+    assert "Ordens da Rodada: 3 recebidas (2 entregues ao motor + 1 recusadas na leitura), 3 recusadas" in log
 
 
 def test_teste_travado_sem_incluir_teste(tmp_path: Path, ordens_bh: Path):

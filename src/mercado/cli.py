@@ -19,15 +19,17 @@ quando calcula a concordância (mesmo com perguntas sem marca) e 1 se a amostra 
 `topicos` sai com 0 se as listas de tópicos não têm problema crítico e 1 se são inválidas, têm problema crítico ou o
 Vault não pôde ser lido.
 
-Grupo `backtest` (techspec `backtest`): `rodar` sai com 0 quando a Rodada é simulada (Ordens recusadas ou não
-executadas só aparecem no resumo), 2 quando é recusada (base não apta, Teste sem `--incluir-teste`, Split ou
-configuração inválidos) e 1 em erro (Ordens ilegíveis, base sem pregões no Split).
+Grupo `backtest` (techspec `backtest`): `rodar` sai com 0 quando a Rodada é simulada e gravada em
+`runs/backtest/<rodada>/` (Ordens recusadas ou não executadas só aparecem no resumo e nos artefatos), 2 quando é
+recusada (base não apta, Teste sem `--incluir-teste`, Split ou configuração inválidos) e 1 em erro (Ordens
+ilegíveis, base sem pregões no Split).
 """
 
 from __future__ import annotations
 
 import logging
 import sys
+import time as time_mod
 from datetime import UTC, date, datetime, time
 from pathlib import Path
 from typing import Annotated
@@ -38,10 +40,11 @@ import typer
 
 from mercado import orquestrador
 from mercado.backtest.config import ARQUIVO_CFG_BACKTEST, carregar_cfg_backtest
-from mercado.backtest.motor import ResultadoRodada
 from mercado.backtest.ordens import ler_ordens
 from mercado.backtest.painel import SemPregoes
-from mercado.backtest.rodada import PedidoRodada, executar_rodada
+from mercado.backtest.persistencia import RUNS_BACKTEST
+from mercado.backtest.resultado import ResultadoRodada
+from mercado.backtest.rodada import PedidoRodada, RodadaGravada, rodar_e_gravar
 from mercado.backtest.splits import NOMES_SPLIT, SplitDesconhecido, SplitTravado
 from mercado.carga import log_da_carga, novo_carga_id
 from mercado.config import AVALIACAO_PADRAO, COPIAS_VAULT_PADRAO, RUNS_AVALIACAO, VAULT_PADRAO, carregar_config
@@ -541,8 +544,10 @@ def backtest_rodar(
     incluir_teste: Annotated[
         bool, typer.Option(help="Pede explicitamente o Split Teste (travado sem esta opção, ADR 0002).")
     ] = False,
+    runs: Annotated[Path, typer.Option(help="Onde gravar os artefatos (um diretório por Rodada).")] = RUNS_BACKTEST,
 ) -> None:
-    """Roda uma Rodada das Ordens no Split e mostra o resumo (patrimônio, Ordens recusadas e não executadas).
+    """Roda uma Rodada das Ordens no Split, grava os artefatos (trades, métricas, visão do revisor) e mostra o resumo
+    (patrimônio, Métrica-alvo, Ordens recusadas e não executadas).
 
     Saída 0 = Rodada simulada, 2 = recusada (base não apta, Teste sem --incluir-teste, Split ou configuração
     inválidos), 1 = erro (Ordens ilegíveis, base sem pregões no Split).
@@ -559,15 +564,35 @@ def backtest_rodar(
         raise typer.Exit(code=SAIDA_ERRO) from erro
     for invalida in leitura.invalidas:
         typer.echo(f"Ordem recusada (linha {invalida.linha}): {invalida.motivo}", err=True)
+    inicio = time_mod.perf_counter()
     try:
-        resultado = executar_rodada(leitura.ordens, PedidoRodada(split, incluir_teste=incluir_teste), cfg)
+        gravada = rodar_e_gravar(
+            leitura.ordens,
+            PedidoRodada(split, incluir_teste=incluir_teste),
+            cfg,
+            runs=runs,
+            ordens_invalidas=len(leitura.invalidas),
+        )
     except (BaseNaoApta, SplitTravado, SplitDesconhecido) as erro:
         typer.echo(f"Rodada recusada: {erro}", err=True)
         raise typer.Exit(code=SAIDA_NAO_APTA) from erro
     except SemPregoes as erro:
         typer.echo(f"erro: {erro}", err=True)
         raise typer.Exit(code=SAIDA_ERRO) from erro
-    _resumo_rodada(resultado, split, len(leitura.invalidas))
+    _resumo_rodada(gravada.resultado, split, len(leitura.invalidas))
+    _resumo_metricas(gravada)
+    # O tempo de execução fica fora dos artefatos (reprodutíveis byte a byte): só no terminal.
+    typer.echo(f"artefatos: {gravada.diretorio} (tempo de execução {time_mod.perf_counter() - inicio:.1f} s)")
+
+
+def _resumo_metricas(gravada: RodadaGravada) -> None:
+    alvo = gravada.metricas.metrica_alvo
+    sharpe = "—" if alvo.valor is None else f"{alvo.valor:.2f}"
+    violacao = " (VIOLA o limite de drawdown)" if alvo.violacao_drawdown else ""
+    typer.echo(
+        f"Sharpe sobre o CDI: {sharpe}; drawdown máximo {alvo.drawdown_maximo * 100:.2f}%{violacao}; "
+        f"{gravada.metricas.trades.fechados} trades fechados"
+    )
 
 
 def _resumo_rodada(resultado: ResultadoRodada, split: str, invalidas: int) -> None:

@@ -73,6 +73,18 @@ BPS = Decimal(10_000)
 
 
 @dataclass(frozen=True)
+class EntregaExercicio:
+    """A entrega do objeto num exercício (`backtest.exercicio`), a valor econômico: a estrutura exercida e o
+    fechamento do objeto usado na decisão do exercício. No caixa a entrega é ao strike (`Execucao.preco`); nos trades
+    (`backtest.trades`) ela é transferida entre a estrutura e a ação a `preco_referencia`."""
+
+    id_tese: str
+    """A Tese da estrutura exercida."""
+    preco_referencia: Decimal
+    """O fechamento do objeto na decisão do exercício (`FatoOpcao.fechamento_objeto`)."""
+
+
+@dataclass(frozen=True)
 class Execucao:
     """Uma compra ou venda executada. `ordem` é None nas saídas que não vêm de uma Ordem (gatilho, prazo,
     deslistagem); `ativo` e `id_tese` existem sempre."""
@@ -103,6 +115,8 @@ class Execucao:
     motivo_saida: MotivoSaida | None = None
     day_trade: bool = False
     """Venda de uma posição aberta no mesmo pregão."""
+    entrega_exercicio: EntregaExercicio | None = None
+    """Preenchida só na compra ou venda do objeto entregue num exercício (o valor econômico da entrega)."""
 
     @property
     def valor_liquido(self) -> Decimal:

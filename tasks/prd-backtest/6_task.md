@@ -1,5 +1,5 @@
 ---
-status: pending
+status: completed
 title: "Tarefa 6.0: Métricas por Split, persistência e visão do revisor"
 type: backtest
 complexity: medium
@@ -24,11 +24,11 @@ Calcular as métricas da Rodada (incluindo a Métrica-alvo), gravar todos os art
 
 ## Subtarefas
 
-- [ ] 6.1 Métricas com testes em séries sintéticas de valor conhecido
-- [ ] 6.2 Qualidade da Tese com testes
-- [ ] 6.3 Persistência com teste de reprodutibilidade (duas execuções → arquivos idênticos)
-- [ ] 6.4 Visão do revisor com testes de visibilidade por Split
-- [ ] 6.5 Rodar todos os testes
+- [x] 6.1 Métricas com testes em séries sintéticas de valor conhecido
+- [x] 6.2 Qualidade da Tese com testes
+- [x] 6.3 Persistência com teste de reprodutibilidade (duas execuções → arquivos idênticos)
+- [x] 6.4 Visão do revisor com testes de visibilidade por Split
+- [x] 6.5 Rodar todos os testes
 
 ## Detalhes de Implementação
 
@@ -42,8 +42,8 @@ Ver techspec: "Modelos de Dados" (Trades, Patrimônio), "Integridade da Avaliaç
 
 ## Testes da Tarefa
 
-- [ ] Testes de unidade: cada métrica, qualidade da Tese, visibilidade
-- [ ] Testes de integração: Rodada no brinquedo gera todos os artefatos esperados
+- [x] Testes de unidade: cada métrica, qualidade da Tese, visibilidade
+- [x] Testes de integração: Rodada no brinquedo gera todos os artefatos esperados
 
 <critical>SEMPRE CRIE E EXECUTE OS TESTES DA TAREFA ANTES DE CONSIDERÁ-LA FINALIZADA</critical>
 

@@ -11,7 +11,7 @@ from fixtures import mercado_brinquedo as b
 from fixtures.mercado_brinquedo import esperado as e
 
 from mercado.backtest.config import carregar_cfg_backtest, cfg_backtest_padrao
-from mercado.backtest.motor import ResultadoRodada
+from mercado.backtest.resultado import ResultadoRodada
 from mercado.backtest.rodada import PedidoRodada, executar_rodada
 from mercado.config import RAIZ_PROJETO, Config
 

@@ -1,0 +1,40 @@
+# Log da Tarefa 6 - Métricas por Split, persistência e visão do revisor
+Data: 2026-10-11T00:00:00-03:00
+Status: completed
+
+## Resumo da Execucao
+- Etapa 0: sem conflito PRD/techspec/ADRs; dependências 4 e 5 completed. Context7 indisponível (ToolSearch sem
+  resultado): polars 2.0.0 conferido por introspecção (Decimal truncado sem erro → arredondamento explícito).
+- Motor (aditivo): posições no fechamento de cada pregão (`PosicaoDia`, com mín/máx do pregão nas ações), fechamento
+  de BOVA11 no patrimônio diário, contagem de Ordens recebidas e log DEBUG por pregão.
+- `backtest/trades.py`: trades pela vida de cada posição (ação por ticker, estrutura pela Tese), exercício a valor
+  econômico, proventos, frações de evento, MFE/MAE, alvo antes do stop, motivo de saída.
+- `backtest/metricas.py`: Métrica-alvo (Sharpe sobre CDI, drawdown > 20% sinalizado) e todas as métricas do RF-31,
+  com IR a pagar no fim (bruto e líquido).
+- `backtest/persistencia.py`: config.json (hash das Ordens, carga_id, config e regras com hash, commit, contrato),
+  ordens.jsonl, 6 Parquets com schema explícito, metricas.json, motor.log; gravação atômica; nome por hash.
+- `backtest/relatorio/revisor.py`: visão do revisor por Split por lista de permissões.
+- `rodada.rodar_e_gravar` e CLI `backtest rodar --runs` gravando os artefatos.
+- 4 pendências `[prd-backtest #6]` em tasks/PENDENCIAS.md (IR a pagar no fim, definições das métricas, desenho dos
+  trades/exercício econômico, visão do Teste e tempo de execução).
+- Etapa 7 (review) pulada por instrução do workflow (outra etapa faz a review).
+
+## Arquivos Modificados
+- Criados: src/mercado/backtest/{trades,metricas,persistencia}.py, src/mercado/backtest/relatorio/{__init__,revisor}.py,
+  tests/unit/backtest/{test_metricas,test_trades,test_visao_revisor}.py,
+  tests/integracao/backtest/test_backtest_persistencia.py, tasks/prd-backtest/6_task_verification.md,
+  tasks/prd-backtest/memory/task_6.md.
+- Modificados: src/mercado/backtest/{motor,rodada,__init__}.py, src/mercado/cli.py,
+  tests/unit/backtest/test_motor.py, tests/integracao/backtest/test_backtest_cli.py, tasks/prd-backtest/techspec.md,
+  tasks/prd-backtest/{6_task,tasks}.md, tasks/prd-backtest/memory/MEMORY.md, tasks/PENDENCIAS.md.
+
+## Testes Executados
+- Baseline: 2309 testes, 2304 passed, 5 failed (Vault real, pré-existentes).
+- Final: `uv run pytest -q` → 2355 passed, 5 failed (as mesmas 5 do Vault real), 35 deselected.
+- `uv run pytest -q tests/unit/backtest tests/integracao/backtest` → 529 passed.
+- ruff check/format e mypy (src/mercado/backtest, cli.py): limpos.
+- Smoke na base real (não apta, permitir_nao_apta, Treino, 32 trades): motor 0,3 s, métricas/trades < 0,1 s.
+
+## Erros Encontrados
+- Trade de call exercida aparecia com −100% (intrínseco no trade da ação) → transferência a valor econômico.
+- Reconciliação trades × patrimônio diferia no 24º dígito (contexto Decimal) → tolerância 1e-15 no teste.

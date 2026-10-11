@@ -54,3 +54,10 @@ Manter apenas contexto duravel e cross-task. Nao duplicar fatos obvios do reposi
 - Emolumentos antes de 2025-08-01 têm confiança "?" (inclui 2010–2011 repetindo 2012 e leilão = comum até 2013-12-01); pendência do usuário registrada.
 
 ## Handoffs
+- Tarefa 6 → 7/8/9: uma Rodada com artefatos = `rodada.rodar_e_gravar(...)` → `RodadaGravada(diretorio, resultado,
+  trades, metricas)` em `runs/backtest/<split>-<hash12>/` (nome = hash das entradas, sem relógio; a mesma entrada
+  regrava os mesmos bytes). `persistencia.ARQUIVOS` é o conjunto exato testado (o `dashboard.html` da Tarefa 8 entra
+  nele e no teste). `metricas.json["suspeita"]` é `null` até a sanidade (Tarefa 7). Trades vêm de
+  `trades.trades_da_rodada(resultado)` (usa `ResultadoRodada.posicoes`, as posições no fechamento de cada pregão);
+  o exercício é transferido entre o trade da estrutura e o da ação ao fechamento do objeto (soma = caixa).
+  Visão do revisor: `relatorio.revisor.VISIBILIDADE` (treino: métricas + trades; validação: métricas; teste: nada).

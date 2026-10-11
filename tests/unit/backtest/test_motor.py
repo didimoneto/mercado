@@ -109,6 +109,23 @@ def test_ordens_fora_da_rodada_sao_recusadas():
     assert not resultado.execucoes
     # A trilha fica dentro da Rodada: as recusas são datadas no primeiro pregão.
     assert [(e.data, e.tipo) for e in resultado.eventos] == [(P[0], "ordem_recusada")] * 2
+    assert resultado.ordens_recebidas == 2  # as recusadas fora da Rodada contam como recebidas
+
+
+def test_registra_posicoes_e_o_ativo_de_referencia_no_fechamento():
+    ordens = [b.ordem("PETR4", P[0], stop=D("19")), b.ordem("PETR4", P[3], acao="fechar")]
+    resultado = Motor(b.painel(fim=P[5]), CFG).rodar(ordens)
+    assert resultado.ordens_recebidas == 2
+    assert [d.bova11 for d in resultado.patrimonio] == [b.fechamento("BOVA11", i) for i in range(6)]
+    assert [(p.data, p.ativo, p.quantidade) for p in resultado.posicoes] == [
+        (P[i], "PETR4", resultado.execucoes[0].quantidade) for i in (1, 2, 3)
+    ]
+    for p in resultado.posicoes:
+        i = P.index(p.data)
+        ab, fe = b.abertura("PETR4", i), b.fechamento("PETR4", i)
+        # A mínima e a máxima do pregão (o brinquedo as põe a R$ 0,20 da abertura e do fechamento).
+        assert (p.minima, p.maxima, p.preco) == (min(ab, fe) - D("0.20"), max(ab, fe) + D("0.20"), fe)
+        assert p.objeto is None and p.classe == "acao" and p.id_tese == ordens[0].id_tese
 
 
 def test_receber_ordem_de_outra_data_e_recusada():

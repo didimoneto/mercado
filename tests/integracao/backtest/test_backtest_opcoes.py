@@ -15,8 +15,9 @@ from fixtures.mercado_brinquedo import esperado as e
 
 from mercado.backtest.config import cfg_backtest_padrao
 from mercado.backtest.estruturas import verificar_cobertura
-from mercado.backtest.motor import Motor, ResultadoRodada
+from mercado.backtest.motor import Motor
 from mercado.backtest.painel import chave_opcao
+from mercado.backtest.resultado import ResultadoRodada
 from mercado.backtest.rodada import PedidoRodada, executar_rodada
 
 P = b.PREGOES

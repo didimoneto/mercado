@@ -40,6 +40,11 @@ não há rendimento. Se o CDI de t−1 faltar na base, vale o último liberado (
 
 `resultado()` leva uma cópia da Conta (não muda quando o motor avança, como no Paper trading).
 
+Log (`motor.log` da Rodada, `backtest.persistencia`): uma linha DEBUG por pregão no fechamento (patrimônio, caixa,
+posições, pernas, execuções) e, no fim de `rodar`, o resumo da Rodada em INFO (período, pregões, patrimônio,
+execuções, Ordens recebidas/recusadas/não executadas, marcações por modelo); nenhuma das duas usa o relógio. Os tipos
+do resultado (`ResultadoRodada`, `PatrimonioDia`, `PosicaoDia`, `Evento`) ficam em `backtest.resultado`.
+
 IR no passo 9, dois critérios separados. O último pregão do mês (`ultimo_pregao_do_mes`; por padrão, o pregão
 seguinte a t no calendário da B3 do painel, `painel.calendario`, é de outro mês: o fim do painel não é fim de mês; se
 o calendário não sabe o pregão seguinte, t não vence nada e o motor avisa no log) apura o mês
@@ -70,7 +75,7 @@ from collections.abc import Callable, Iterable
 from dataclasses import dataclass, field
 from datetime import date, timedelta
 from decimal import Decimal
-from typing import ClassVar, Literal
+from typing import ClassVar
 
 from mercado.backtest import eventos as ev
 from mercado.backtest import ir
@@ -89,11 +94,18 @@ from mercado.backtest.execucao import (
     executar_saida,
     liquidar_deslistado,
 )
-from mercado.backtest.exercicio import FatoOpcao, TipoFatoOpcao
 from mercado.backtest.gatilhos import prazo_vencido, verificar
 from mercado.backtest.motor_opcoes import OrquestradorOpcoes
 from mercado.backtest.ordens import CONTRATO_ORDEM, Gatilhos, Ordem
-from mercado.backtest.painel import PainelPIT, VisaoPregao
+from mercado.backtest.painel import ATIVO_REFERENCIA, PainelPIT, VisaoPregao
+from mercado.backtest.resultado import (
+    Evento,
+    PatrimonioDia,
+    PosicaoDia,
+    ResultadoRodada,
+    TipoEvento,
+    posicoes_do_fechamento,
+)
 from mercado.backtest.risco import (
     Abertura,
     AberturaEstrutura,
@@ -112,95 +124,6 @@ log = logging.getLogger(__name__)
 
 _CEM = Decimal(100)
 _PRIORIDADE_NO_RECEBIMENTO = {"fechar": 0, "ajustar": 1, "abrir": 2}
-
-TipoEvento = Literal[
-    TipoFatoOpcao,  # "vencimento", "exercicio_antecipado", "liquidacao_opcoes" (os fatos de `backtest.exercicio`)
-    "ordem_recebida",
-    "ordem_recusada",
-    "ordem_aceita",
-    "ordem_ajustada",
-    "ajuste_gatilhos",
-    "execucao",
-    "nao_executada",
-    "cdi_ausente",
-    "gatilho",
-    "saida_agendada",
-    "saida_adiada",
-    "prazo_vencido",
-    "provento_direito",
-    "provento_sem_direito",
-    "provento_credito",
-    "evento_corporativo",
-    "evento_sem_efeito",
-    "subscricao_ignorada",
-    "deslistagem",
-    "ir_apuracao",
-    "ir_pagamento",
-    "ir_em_atraso",
-    "estrutura_ajustada",
-    "marcacao_modelo",
-]
-"""Os tipos de fato da trilha de auditoria (as métricas filtram por eles)."""
-
-
-@dataclass(frozen=True)
-class Evento:
-    """Um fato da simulação (trilha de auditoria): Ordem recebida, recusada, aceita, ajustada, executada..."""
-
-    data: date
-    tipo: TipoEvento
-    ativo: str | None
-    id_tese: str | None
-    detalhe: str
-
-
-@dataclass(frozen=True)
-class PatrimonioDia:
-    data: date
-    caixa: Decimal
-    valor_posicoes: Decimal
-    patrimonio: Decimal
-    cdi: Decimal | None
-    """Taxa (% ao dia) creditada no pregão sobre o caixa do fechamento anterior (None sem rendimento)."""
-    rendimento_cdi: Decimal
-    ibov: Decimal | None
-
-
-@dataclass(frozen=True)
-class ResultadoRodada:
-    inicio: date
-    fim: date
-    contrato_ordem: int
-    cfg: CfgBacktest
-    capital_inicial: Decimal
-    patrimonio: tuple[PatrimonioDia, ...]
-    execucoes: tuple[Execucao, ...]
-    nao_executadas: tuple[NaoExecutada, ...]
-    recusadas: tuple[Recusada, ...]
-    eventos: tuple[Evento, ...]
-    creditos: tuple[Credito, ...]
-    """Proventos creditados no caixa (bruto, IR retido no JCP, líquido)."""
-    ajustes_corporativos: tuple[AjusteCorporativo, ...]
-    """Desdobramentos, grupamentos e bonificações aplicados (com a fração em dinheiro)."""
-    apuracoes_ir: tuple[ir.ApuracaoMensal, ...]
-    """Uma por mês apurado (o registro de `ir.parquet`, `ir.quadro_ir`)."""
-    pagamentos_ir: tuple[ir.PagamentoIR, ...]
-    """Débitos de IR no caixa (IRRF na apuração, DARF no mês seguinte, atrasados)."""
-    conta: Conta
-    """Cópia da Conta no último pregão processado (não acompanha o motor depois de `resultado()`)."""
-    acessos_painel: int
-    fatos_opcoes: tuple[FatoOpcao, ...] = ()
-    """Vencimentos (exercício, pó, liquidação pelo intrínseco), exercícios antecipados e liquidações de estruturas."""
-    marcacoes_por_modelo: int = 0
-    """Marcações de pernas sem negócio no pregão (modelo, intrínseco no vencimento ou último negócio)."""
-
-    @property
-    def patrimonio_final(self) -> Decimal:
-        return self.patrimonio[-1].patrimonio
-
-    @property
-    def retorno(self) -> Decimal:
-        return self.patrimonio_final / self.capital_inicial - 1
 
 
 @dataclass
@@ -226,6 +149,8 @@ class _Estado:
     ultimo_fechamento: date | None = None
     ultimo_recebimento: date | None = None
     precos_fechamento: dict[str, Decimal] = field(default_factory=dict)
+    extremos_do_dia: dict[str, tuple[Decimal, Decimal]] = field(default_factory=dict)
+    """(mínima, máxima) de t de cada ação com posição que negociou em t (marcação)."""
     cdi_do_dia: Decimal | None = None
     rendimento_do_dia: Decimal = ZERO
 
@@ -256,6 +181,8 @@ class Motor:
         self.ajustes_corporativos: list[AjusteCorporativo] = []
         self.apuracoes_ir: list[ir.ApuracaoMensal] = []
         self.pagamentos_ir: list[ir.PagamentoIR] = []
+        self.posicoes: list[PosicaoDia] = []
+        self.ordens_recebidas = 0
         self.opcoes = OrquestradorOpcoes(
             self.conta,
             cfg,
@@ -292,6 +219,7 @@ class Motor:
                 por_data[ordem.data_decisao].append(ordem)
             else:
                 # O evento fica datado no início: a trilha não sai do intervalo da Rodada.
+                self._receber(ordem)
                 self._recusar(ordem, f"data de decisão {ordem.data_decisao} fora dos pregões da Rodada", inicio)
         for t in pregoes:
             self.processar_ate_fechamento(t)
@@ -311,7 +239,22 @@ class Motor:
             )
         self._estado.saidas = {}
         self.opcoes.pendentes_no_fim(fim)
-        return self.resultado()
+        resultado = self.resultado()
+        log.info(
+            "Rodada de %s a %s: %d pregões, patrimônio %s -> %s; %d execuções; Ordens: %d entregues ao motor, "
+            "%d recusadas pelo motor, %d não executadas; %d marcações de opções por modelo",
+            resultado.inicio,
+            resultado.fim,
+            len(resultado.patrimonio),
+            f"{resultado.capital_inicial:.2f}",
+            f"{resultado.patrimonio_final:.2f}",
+            len(resultado.execucoes),
+            resultado.ordens_recebidas,
+            len(resultado.recusadas),
+            len(resultado.nao_executadas),
+            resultado.marcacoes_por_modelo,
+        )
+        return resultado
 
     def resultado(self) -> ResultadoRodada:
         """O que a simulação produziu até o último pregão processado."""
@@ -336,6 +279,8 @@ class Motor:
             acessos_painel=self.painel.acessos,
             fatos_opcoes=tuple(self.opcoes.fatos),
             marcacoes_por_modelo=self.opcoes.marcacoes_por_modelo,
+            posicoes=tuple(self.posicoes),
+            ordens_recebidas=self.ordens_recebidas,
         )
 
     # --- as duas fases do pregão (ADR 0011) ---------------------------------------------------------------------
@@ -644,16 +589,20 @@ class Motor:
     def _passo_marcacao(self, t: date) -> None:
         visao = self._visao_de(t)
         precos: dict[str, Decimal] = {}
+        extremos: dict[str, tuple[Decimal, Decimal]] = {}
         for ativo in self.conta.posicoes:
             barra = visao.ultima_barra(ativo)
             if barra is None:
                 raise RuntimeError(f"posição em {ativo} sem nenhum preço até {t}")
             precos[ativo] = barra.fechamento
+            if barra.data == t:
+                extremos[ativo] = (barra.minima, barra.maxima)
             self._estado.ultimo_negocio[ativo] = barra.data
         self.opcoes.marcar(t, visao, precos, self._estado.ultimo_negocio)
         self._estado.fechamentos.append(t)
         self._estado.quantidades.append({a: p.quantidade for a, p in self.conta.posicoes.items()})
         self._estado.precos_fechamento = precos
+        self._estado.extremos_do_dia = extremos
 
     def _passo_ir(self, t: date) -> None:
         estado = self._estado
@@ -684,6 +633,11 @@ class Motor:
         verificar_cobertura(self.conta)
         valor = self.conta.valor_posicoes(self._estado.precos_fechamento)
         self._estado.caixa_fechamento_anterior = caixa
+        visao = self._visao_de(t)
+        referencia = visao.ultima_barra(ATIVO_REFERENCIA)
+        self.posicoes += posicoes_do_fechamento(
+            t, self.conta, self._estado.precos_fechamento, self._estado.extremos_do_dia
+        )
         self.patrimonio.append(
             PatrimonioDia(
                 data=t,
@@ -692,8 +646,18 @@ class Motor:
                 patrimonio=caixa + valor,
                 cdi=self._estado.cdi_do_dia,
                 rendimento_cdi=self._estado.rendimento_do_dia,
-                ibov=self._visao_de(t).ibov(),
+                ibov=visao.ibov(),
+                bova11=None if referencia is None else referencia.fechamento,
             )
+        )
+        log.debug(
+            "%s: patrimônio %s, caixa %s, %d posições, %d pernas, %d execuções no pregão",
+            t,
+            _num(caixa + valor),
+            _num(caixa),
+            len(self.conta.posicoes),
+            sum(len(e.pernas) for e in self.conta.estruturas.values()),
+            len(self.execucoes) - self._estado.execucoes_antes_do_pregao,
         )
 
     def _ultimo_pregao_do_mes_no_calendario(self, t: date) -> bool:
@@ -712,6 +676,7 @@ class Motor:
         comprometido = Comprometido()
         # Fechamentos e ajustes antes das aberturas: o caixa que um fechamento libera vale para a abertura do dia.
         for ordem in sorted(ordens, key=lambda o: _PRIORIDADE_NO_RECEBIMENTO[o.acao]):
+            self._receber(ordem)
             self._registrar(t, "ordem_recebida", ordem, f"{ordem.acao} {ordem.instrumento} {ordem.ativo}")
             if ordem.data_decisao != t:
                 self._recusar(ordem, f"data de decisão {ordem.data_decisao} recebida no pregão {t}", t)
@@ -785,6 +750,11 @@ class Motor:
         if execucao.motivo_parcial:
             detalhe += f"; parcial: {execucao.motivo_parcial}"
         self._fato(execucao.data, "execucao", execucao.ativo, execucao.id_tese, detalhe)
+
+    def _receber(self, ordem: Ordem) -> None:
+        """Conta uma Ordem entregue ao motor (o único ponto da contagem: no passo 10 ou, fora dos pregões da Rodada,
+        em `rodar`, que a recusa)."""
+        self.ordens_recebidas += 1
 
     def _recusar(self, ordem: Ordem, motivo: str, t: date) -> None:
         self.recusadas.append(Recusada(ordem, motivo))
