@@ -12,7 +12,7 @@ A camada 2 (as regras de D contra a Conta e o mercado) e a porta de validação 
 from __future__ import annotations
 
 import json
-from collections.abc import Mapping, Sequence
+from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from decimal import Decimal, InvalidOperation
 from typing import Any, Literal
@@ -105,6 +105,11 @@ class DecisaoInvalida(ValueError):
     def __init__(self, erros: Sequence[ErroDecisao]):
         self.erros = tuple(erros)
         super().__init__("; ".join(str(e) for e in self.erros))
+
+
+def lista_de_erros(erros: Iterable[ErroDecisao | str]) -> str:
+    """Os erros, um por linha (`- local: mensagem`): a forma única de mostrá-los ao analista e no `decisao.md`."""
+    return "\n".join(f"- {e}" for e in erros)
 
 
 def _local(loc: Sequence[str | int]) -> str:

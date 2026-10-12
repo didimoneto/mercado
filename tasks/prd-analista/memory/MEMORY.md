@@ -11,6 +11,9 @@ Manter apenas contexto duravel e cross-task. Nao duplicar fatos obvios do reposi
   resumo.
 - Tarefa 3.0 concluída (2026-10-12): `mercado.analista.{decisao,regras,conversao,render}`, `schemas/decisao.v1.json`
   (regenerar com `uv run python -m mercado.analista.decisao`).
+- Tarefa 4.0 concluída (2026-10-12): `mercado.analista.{versao,workspace,chamar,isolada}`, CLI `mercado analista
+  decidir` e `mercado analista versao nova|congelar|listar`; executor do PRD 2 com `--effort`, stream-json,
+  `tentativas` e sinal de limite. Nenhuma Versão real existe ainda (v001 = tarefa 8, aprovação do usuário).
 
 ## Decisoes Compartilhadas
 - Snapshot: `gerar_snapshot(d, BaseEm(d), ContaView, "1", destino) -> Manifesto` (destino novo ou vazio; gravação
@@ -32,7 +35,27 @@ Manter apenas contexto duravel e cross-task. Nao duplicar fatos obvios do reposi
 - `id_tese` das novas = `f"{D}-{n}-{ativo}"` (determinístico; leva data e ticker: remapear no anonimizado). Revisões
   usam `id_tese = id_posicao`; o texto da Ordem é a Tese (nova) ou a justificativa (revisão).
 
+- Versão: `carregar_versao(id)` → `VersaoAnalista` (`.cfg()` = Regras do `risco.yaml`, `.arquivo_prompt`,
+  `.dados.{modelo,esforco,vault_commit}`, `.congelada`). Rodadas exigem congelada: `conferir_congelada(v)` +
+  `conferir_vault_da_versao(v, vault)`. O `ctx` da validação precisa ser montado com `v.cfg()` (`chamar` recusa outro).
+- Decisão do analista: `r = chamar.decidir(versao, ws, ctx, registro=<pasta>, rotulo_data=..., repo=...)` →
+  `ResultadoDecisao.status` ∈ `valida | sem_novas_posicoes | pausa | violacao` (nunca exceção), `r.ordens` (vazio fora
+  de `valida`), `r.uso()`; o registro (`resultado.json` por último, `tentativas/`, `uso.json`, `notas_lidas.json`,
+  `decisao.md`, `decisao.json`/`ordens.jsonl` se válida, `log/`) fica fora do `ws/`. Timeout (20 min) não tem nova
+  tentativa; limite de uso pausa sem gastar a nova tentativa.
+- Workspace: `criar_workspace(ws, copia_de_materializar)` (hardlinks somente leitura, sem `.origem.json`; mesmo
+  sistema de arquivos que `runs/vault`) e o Snapshot em `ws.snapshot`; `conferir_workspace` exige só as 3 entradas.
+
 ## Aprendizados Compartilhados
+- **Claude Code 2.1.296 headless** (verificado com chamada real, tarefa 4): `--output-format stream-json` exige
+  `--verbose`; eventos `system/init`, `assistant` (`tool_use` com `file_path` absoluto; com `--json-schema` aparece a
+  ferramenta `StructuredOutput`), `user/tool_result`, `system/thinking_tokens`, `rate_limit_event` e o `result` final
+  (igual ao do `json`, com `structured_output`). Limite do plano: `rate_limit_event.rate_limit_info.status`
+  (`allowed`/`allowed_warning` observados; bloqueio `rejected` **inferido**, não visto) + `api_error_status` 429 +
+  texto ("usage limit", "You've hit your limit"); fallback: mesmo erro de processo 2× → pausa. O plano estava a 82%
+  da janela semanal no smoke de 2026-10-12: Rodadas de ~200 Decisões vão pausar.
+- Decisão real de referência (sonnet/low, Snapshot de 2015 com Conta vazia): ~7,5 s e ~US$ 0,055 por Decisão, 3
+  turnos (lê só o `resumo.md`). Estimar Rodadas a partir disso é otimista: com a v001 e carteira cheia o custo sobe.
 - Base sintética do PRD: `from fixtures import base_sintetica as s` (`s.quadros()`, `s.gravar(dir, tabelas)`,
   `s.com_canarios(quadros, depois_de=D)`, `s.CANARIOS`, `s.PREGOES` = 2011 + brinquedo). Textos/ids de teste não podem
   conter "canario". Canários bons: o Snapshot de D sobre a base com canários é byte a byte igual ao da base limpa.
@@ -44,6 +67,8 @@ Manter apenas contexto duravel e cross-task. Nao duplicar fatos obvios do reposi
   (canário de opção `s.CANARIO_SERIE`). Basenames de teste precisam ser únicos entre `unit/` e `integracao/`.
 
 ## Riscos Abertos
+- O Vault real não materializa (`VazamentoNaCopia`: "drawdown" do Lote em staging `risco-001` citado em notas
+  aprovadas): nenhuma Decisão/Rodada com `knowledge/` roda até o Lote ser resolvido (pendência do usuário).
 - Scanner trata nomes de notas em staging (`knowledge/_lotes/`) como ocultos em toda D: palavras genéricas (delta,
   gama, theta, vega, rho...) em qualquer texto do Snapshot invalidam a Rodada. O Snapshot evita (Δ Γ Θ ν); pendência
   com o usuário sobre restringir a Casos (PRD RF-26).
@@ -59,6 +84,9 @@ Manter apenas contexto duravel e cross-task. Nao duplicar fatos obvios do reposi
 - Tarefa 1 → 2: opções entram como `opcoes/<objeto>.md` em `snapshot.gerar._renderizar` (+ vencimentos das séries
   mostradas em `_datas_futuras`, mesmo orçamento de 3000 tokens).
 - Tarefa 1 → 4/5: scanner da Rodada = `escanear(ws/snapshot, d, notas_ocultas=termos_ocultos(vault, d),
-  datas_permitidas=[x.data for x in manifesto.datas_futuras])`; ocorrência → Rodada `invalida`.
+  datas_permitidas=datas_conhecidas_em_d(base, d))` (objetos `DataFutura`; o manifesto não tem mais
+  `datas_futuras`); ocorrência → Rodada `invalida`.
+- Tarefa 4 → 5: ver `memory/task_4.md` "Pronto para Proxima Execucao" e "Follow-up Notes" (a guarda de `git status`
+  quebra quando `runs/<id>/decisoes/` sair do `.gitignore`).
 - Tarefa 1 → 6: `Manifesto.modo` só aceita "nomeado"; o anonimizado não pode usar `datas_futuras` (qualquer data
   absoluta é vazamento lá).

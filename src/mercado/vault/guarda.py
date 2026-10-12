@@ -103,19 +103,21 @@ def status(repo: Path) -> list[EntradaStatus]:
     return entradas
 
 
-def _relativo(repo: Path, caminho: Path) -> str:
+def relativo_ao_repo(repo: Path, caminho: Path) -> str:
+    """`caminho` (resolvido) relativo à raiz `repo`, em POSIX: a forma dos caminhos do `git status`."""
     return caminho.resolve().relative_to(repo).as_posix()
 
 
-def _dentro(caminho: str, prefixo: str) -> bool:
+def dentro_de(caminho: str, prefixo: str) -> bool:
+    """`caminho` (POSIX, relativo ao repositório) é `prefixo` ou está sob ele."""
     return caminho == prefixo or caminho.startswith(prefixo.rstrip("/") + "/")
 
 
 def exigir_arvore_limpa(vault: Path) -> Path:
     """Levanta `ArvoreSuja` se o repositório do Vault tem alterações fora de `<vault>/_lotes/`; devolve a raiz."""
     repo = raiz_do_repositorio(vault)
-    staging = _relativo(repo, vault / PASTA_STAGING)
-    sujos = [e.caminho for e in status(repo) if not _dentro(e.caminho, staging)]
+    staging = relativo_ao_repo(repo, vault / PASTA_STAGING)
+    sujos = [e.caminho for e in status(repo) if not dentro_de(e.caminho, staging)]
     if sujos:
         raise ArvoreSuja(sujos)
     return repo
@@ -238,7 +240,7 @@ def fotografar(vault: Path, staging: Path) -> Fotografia:
     no_staging = staging.resolve().relative_to(vault).as_posix()
 
     def excluir(relativo: str) -> bool:
-        return _dentro(relativo, no_staging) or _ignorado(relativo)
+        return dentro_de(relativo, no_staging) or _ignorado(relativo)
 
     return Fotografia(repo, fotografar_pasta(vault, excluir), frozenset(status(repo)))
 
@@ -252,8 +254,8 @@ def _no_head(repo: Path, caminho: str) -> bool:
 
 
 def _reverter_fora_do_vault(foto: Fotografia) -> list[str]:
-    vault = _relativo(foto.repo, foto.vault.raiz)
-    novas = [e for e in status(foto.repo) if e not in foto.status and not _dentro(e.caminho, vault)]
+    vault = relativo_ao_repo(foto.repo, foto.vault.raiz)
+    novas = [e for e in status(foto.repo) if e not in foto.status and not dentro_de(e.caminho, vault)]
     for entrada in novas:
         caminho = foto.repo / entrada.caminho
         if entrada.versionado and _no_head(foto.repo, entrada.caminho):
@@ -271,7 +273,7 @@ def _reverter_fora_do_vault(foto: Fotografia) -> list[str]:
 
 def conferir_e_reverter(foto: Fotografia) -> None:
     """Desfaz toda escrita fora do staging desde `foto` e levanta `GuardaViolada` com a lista do que foi desfeito."""
-    prefixo = _relativo(foto.repo, foto.vault.raiz)
+    prefixo = relativo_ao_repo(foto.repo, foto.vault.raiz)
     alteradas = [f"{prefixo}/{r}" for r in reverter_pasta(foto.vault)]
     alteradas += _reverter_fora_do_vault(foto)
     if alteradas:
@@ -280,7 +282,7 @@ def conferir_e_reverter(foto: Fotografia) -> None:
 
 def commitar(repo: Path, caminhos: Sequence[Path], mensagem: str) -> str:
     """`git add` + `git commit` só de `caminhos` (o resto do índice fica de fora); devolve o hash do commit."""
-    relativos = [_relativo(repo, c) if c.is_absolute() else c.as_posix() for c in caminhos]
+    relativos = [relativo_ao_repo(repo, c) if c.is_absolute() else c.as_posix() for c in caminhos]
     git(repo, "add", "-A", "--", *relativos)
     try:
         git(repo, "commit", "-q", "-m", mensagem, "--", *relativos)

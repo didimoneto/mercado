@@ -41,7 +41,7 @@ from collections.abc import Callable, Iterable, Iterator, Sequence
 from dataclasses import dataclass
 from datetime import date, timedelta
 from decimal import Decimal
-from typing import Any, NamedTuple
+from typing import TYPE_CHECKING, Any, NamedTuple
 
 import polars as pl
 
@@ -51,6 +51,9 @@ from mercado.regras.calendario import Calendario, carregar_feriados
 from mercado.regras.classes import TPMERC_LOTE
 from mercado.regras.opcoes import Estilo, TipoOpcao
 from mercado.regras.tributacao import ClasseIR
+
+if TYPE_CHECKING:  # backtest.estado importa (pela execução) este módulo
+    from mercado.backtest.estado import EstadoMotor
 
 ATIVO_REFERENCIA = "BOVA11"
 """Carregado sempre (benchmark de buy & hold e curva de referência da Rodada)."""
@@ -92,6 +95,10 @@ class CursorRetroativo(RuntimeError):
 
 class SemPregoes(ValueError):
     """A base não tem pregões no período pedido para o painel."""
+
+
+class PregaoAusente(LookupError):
+    """A base ainda não tem o pregão a processar (não publicado ou não carregado)."""
 
 
 @dataclass(frozen=True)
@@ -827,3 +834,33 @@ def painel_da_base(
 
 def _mes_anterior(mes: date) -> date:
     return date(mes.year - 1, 12, 1) if mes.month == 1 else date(mes.year, mes.month - 1, 1)
+
+
+def painel_da_conta(base: BaseEm, estado: EstadoMotor, t: date, calendario: Calendario | None) -> PainelPIT:
+    """O painel de `t` com o histórico que a Conta lê: desde o último fechamento (CDI, eventos), a abertura mais
+    antiga das posições e estruturas (prazo) e o último negócio de cada posição (deslistagem, marcação), mais os
+    `HISTORICO_DIAS` antes disso; os ativos com posição e os objetos das estruturas (com as cadeias de opções deles)
+    entram mesmo fora do Universo de `t`."""
+    conta = estado.conta
+    datas = [
+        t,
+        *([] if estado.ultimo_fechamento is None else [estado.ultimo_fechamento]),
+        *(p.aberta_em for p in conta.posicoes.values()),
+        *(e.aberta_em for e in conta.estruturas.values()),
+        *estado.ultimo_negocio.values(),
+    ]
+    objetos = sorted({e.objeto for e in conta.estruturas.values()})
+    try:
+        painel = painel_da_base(
+            base,
+            min(datas),
+            fim=t,
+            extras=sorted({ATIVO_REFERENCIA, *conta.posicoes, *objetos}),
+            calendario=calendario,
+            objetos_extras=objetos,
+        )
+    except SemPregoes as erro:
+        raise PregaoAusente(f"a base ainda não tem o pregão {t}") from erro
+    if painel.fim != t:
+        raise PregaoAusente(f"a base ainda não tem o pregão {t} (o último é {painel.fim})")
+    return painel

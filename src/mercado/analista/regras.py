@@ -47,6 +47,7 @@ from mercado.analista.decisao import (
     RevisaoPosicao,
     em_reais,
     ler_decisao,
+    lista_de_erros,
 )
 from mercado.backtest.config import CfgBacktest
 from mercado.backtest.estruturas import Sinal, montar_pernas
@@ -58,6 +59,10 @@ from mercado.backtest.risco_opcoes import referencia_do_gatilho, resolver_series
 from mercado.snapshot.conta import ContaView, PosicaoView
 
 # --- contexto de D -------------------------------------------------------------------------------------------------
+
+
+class RegrasDivergentes(ValueError):
+    """A `ContaView` (ou o contexto de D) foi montada com outras Regras de risco que as esperadas."""
 
 
 @dataclass(frozen=True)
@@ -82,7 +87,7 @@ class ContextoDecisao:
 
     def __post_init__(self) -> None:
         if not self.conta.risco.das_regras(self.cfg):
-            raise ValueError("a ContaView foi montada com outras Regras de risco que as do contexto (cfg)")
+            raise RegrasDivergentes("a ContaView foi montada com outras Regras de risco que as do contexto (cfg)")
 
     @property
     def d(self) -> date:
@@ -462,7 +467,7 @@ class Validacao:
 
     def mensagem(self) -> str:
         """Os erros, um por linha, para a nova tentativa do analista."""
-        return "\n".join(f"- {e}" for e in self.erros)
+        return lista_de_erros(self.erros)
 
     def exigir(self) -> Decisao:
         """A Decisão válida; `DecisaoInvalida` com os erros se não for."""

@@ -20,10 +20,10 @@ seguinte só até o fechamento (a Conta fica esperando as Ordens dele, decididas
 e é a do último fechamento (recebida, se ele espera as Ordens; conferida, se já está completo): repetir um avanço com
 `[]` nunca processa um pregão novo — para o pregão seguinte inteiro sem Ordens, peça o `pregao`. O pregão novo é o
 seguinte do calendário da B3 (o primeiro: o `inicio` da Conta). Para processá-lo, abre a base em `BaseEm(t)` (base não
-apta → `BaseNaoApta`; sem o pregão → `PregaoAusente`) e monta o painel de `t` com o histórico que a Conta usa (desde a
-abertura mais antiga das posições e estruturas e o último negócio de cada posição, para a contagem de prazo e
-deslistagem e a marcação). Repetir um pregão já completo com as mesmas Ordens não muda nada (nem os bytes do
-diretório); com outras, `OrdensDivergentes`.
+apta → `BaseNaoApta`; sem o pregão → `PregaoAusente`) e monta o painel de `t` (`painel.painel_da_conta`) com o
+histórico que a Conta usa (desde a abertura mais antiga das posições e estruturas e o último negócio de cada posição,
+para a contagem de prazo e deslistagem e a marcação). Repetir um pregão já completo com as mesmas Ordens não muda
+nada (nem os bytes do diretório); com outras, `OrdensDivergentes`.
 
 A gravação é atômica por diretório (`persistencia.gravacao_atomica`): a Conta é copiada para um temporário ao lado,
 atualizada nele e trocada pela anterior; uma troca interrompida entre os dois `rename` é desfeita no próximo avanço ou
@@ -65,7 +65,7 @@ from mercado.backtest.estado import (
 from mercado.backtest.execucao import Execucao, NaoExecutada
 from mercado.backtest.motor import Motor
 from mercado.backtest.ordens import LeituraOrdens, Ordem, ler_ordens_de_texto, linha_jsonl
-from mercado.backtest.painel import ATIVO_REFERENCIA, PainelPIT, SemPregoes, painel_da_base
+from mercado.backtest.painel import PregaoAusente, painel_da_conta
 from mercado.backtest.persistencia import (
     SCHEMA_EVENTOS,
     SCHEMA_EXECUCOES,
@@ -107,10 +107,6 @@ class ContaInexistente(FileNotFoundError):
 class ContaJaExiste(FileExistsError):
     """Criar uma Conta num diretório que já tem uma Conta ou que não está vazio (a gravação trocaria o diretório
     inteiro, apagando o que houvesse nele)."""
-
-
-class PregaoAusente(LookupError):
-    """A base ainda não tem o pregão a processar (não publicado ou não carregado)."""
 
 
 class ContaEmUso(RuntimeError):
@@ -260,7 +256,7 @@ def _processar(
 ) -> ResultadoAvanco:
     t = feito.pregao
     with BaseEm(t, cfg=cfg_dados) as base:
-        painel = _painel_da_conta(base, estado.motor, t, calendario)
+        painel = painel_da_conta(base, estado.motor, t, calendario)
     motor = Motor.retomar(painel, estado.motor)
     with capturar_log_do_motor() as log_motor:
         motor.executar(feito, ordens)
@@ -293,36 +289,6 @@ def _processar(
         tuple(motor.nao_executadas),
         len(recebidas),
     )
-
-
-def _painel_da_conta(base: BaseEm, estado: EstadoMotor, t: date, calendario: Calendario | None) -> PainelPIT:
-    """O painel de `t` com o histórico que a Conta lê: desde o último fechamento (CDI, eventos), a abertura mais
-    antiga das posições e estruturas (prazo) e o último negócio de cada posição (deslistagem, marcação), mais os
-    `HISTORICO_DIAS` antes disso; os ativos com posição e os objetos das estruturas (com as cadeias de opções deles)
-    entram mesmo fora do Universo de `t`."""
-    conta = estado.conta
-    datas = [
-        t,
-        *([] if estado.ultimo_fechamento is None else [estado.ultimo_fechamento]),
-        *(p.aberta_em for p in conta.posicoes.values()),
-        *(e.aberta_em for e in conta.estruturas.values()),
-        *estado.ultimo_negocio.values(),
-    ]
-    objetos = sorted({e.objeto for e in conta.estruturas.values()})
-    try:
-        painel = painel_da_base(
-            base,
-            min(datas),
-            fim=t,
-            extras=sorted({ATIVO_REFERENCIA, *conta.posicoes, *objetos}),
-            calendario=calendario,
-            objetos_extras=objetos,
-        )
-    except SemPregoes as erro:
-        raise PregaoAusente(f"a base ainda não tem o pregão {t}") from erro
-    if painel.fim != t:
-        raise PregaoAusente(f"a base ainda não tem o pregão {t} (o último é {painel.fim})")
-    return painel
 
 
 def _anexar(caminho: Path, novas: pl.DataFrame) -> None:

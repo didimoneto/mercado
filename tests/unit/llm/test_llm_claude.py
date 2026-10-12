@@ -608,3 +608,187 @@ def test_saida_real_do_cli_capturada_no_teste_llm() -> None:
     [negada] = saida.permissoes_negadas
     assert negada["tool_name"] == "Write"
     assert negada["tool_input"]["file_path"] == "/tmp/restricted/fora/escrito.txt"
+
+
+# --- esforço, stream-json, tentativas e limite de uso (tarefa 4.0 do PRD analista) ----------------------------
+
+
+def test_esforco_vai_no_effort(sistema: Path) -> None:
+    argv = montar_comando(BIN, sistema=sistema, tools=["Read"], esforco="high")
+    assert _opcao(argv, "--effort") == "high"
+    assert "--effort" not in montar_comando(BIN, sistema=sistema, tools=["Read"])
+
+
+def test_esforco_invalido_e_recusado(sistema: Path) -> None:
+    with pytest.raises(ValueError, match="esforço"):
+        montar_comando(BIN, sistema=sistema, tools=["Read"], esforco="extremo")  # type: ignore[arg-type]
+
+
+def test_stream_json_pede_verbose(sistema: Path) -> None:
+    argv = montar_comando(BIN, sistema=sistema, tools=["Read"], formato="stream-json")
+    assert _opcao(argv, "--output-format") == "stream-json"
+    assert "--verbose" in argv
+    assert "--verbose" not in montar_comando(BIN, sistema=sistema, tools=["Read"])
+
+
+def test_formato_invalido_e_recusado(sistema: Path) -> None:
+    with pytest.raises(ValueError, match="formato"):
+        montar_comando(BIN, sistema=sistema, tools=["Read"], formato="text")  # type: ignore[arg-type]
+
+
+def _evento_tool(nome: str, entrada: dict[str, Any]) -> str:
+    bloco = {"type": "tool_use", "id": "t", "name": nome, "input": entrada}
+    return json.dumps({"type": "assistant", "message": {"role": "assistant", "content": [{"type": "text"}, bloco]}})
+
+
+def test_stream_json_extrai_ferramentas_e_o_resultado_final() -> None:
+    stdout = "\n".join(
+        [
+            json.dumps({"type": "system", "subtype": "init"}),
+            _evento_tool("Read", {"file_path": "/ws/vault/conceitos/a.md"}),
+            json.dumps({"type": "user", "message": {"content": [{"type": "tool_result"}]}}),
+            _evento_tool("Grep", {"pattern": "x", "path": "/ws/vault"}),
+            _saida(structured_output={"ok": True}),
+        ]
+    )
+    saida = interpretar_saida(stdout, com_schema=True)
+    assert saida.erro is None and saida.json == {"ok": True}
+    assert saida.ferramentas == [
+        {"name": "Read", "input": {"file_path": "/ws/vault/conceitos/a.md"}},
+        {"name": "Grep", "input": {"pattern": "x", "path": "/ws/vault"}},
+    ]
+
+
+def test_saida_json_nao_tem_ferramentas() -> None:
+    assert interpretar_saida(_saida(), com_schema=False).ferramentas == []
+
+
+@pytest.mark.parametrize(
+    ("texto", "status"),
+    [
+        ("Claude AI usage limit reached|1760000000", None),
+        ("You've hit your limit · resets 5pm (America/Sao_Paulo)", None),
+        ("5-hour limit reached ∙ resets 3pm", None),
+        ("erro qualquer", 429),
+    ],
+)
+def test_limite_de_uso_e_sinalizado(texto: str, status: int | None) -> None:
+    stdout = _saida(is_error=True, result=texto, api_error_status=status)
+    saida = interpretar_execucao(_execucao(0, stdout=stdout), com_schema=False)
+    assert saida.erro is not None and saida.categoria == "limite"
+    assert saida.uso["api_error_status"] == status
+
+
+@pytest.mark.parametrize("texto", ["estourou o número de turnos", "Context limit reached", "erro de rede"])
+def test_outros_erros_nao_sao_limite(texto: str) -> None:
+    saida = interpretar_execucao(_execucao(0, stdout=_saida(is_error=True, result=texto)), com_schema=False)
+    assert saida.erro is not None and saida.categoria == "processo"
+
+
+def test_limite_no_stderr_com_codigo_nao_zero() -> None:
+    saida = interpretar_execucao(_execucao(1, stdout="", stderr="Error: usage limit reached"), com_schema=False)
+    assert saida.erro is not None and saida.categoria == "limite"
+
+
+def test_limite_de_uso_nao_repete(
+    executor: ExecutorClaude, claude_falso: ClaudeFalso, sistema: Path, cwd: Path
+) -> None:
+    claude_falso.passos({"is_error": True, "resultado": "You've hit your limit · resets 5pm"}, {"resultado": "ok"})
+    resposta = executor.rodar(prompt="p", sistema=sistema, cwd=cwd, tools=["Read"])
+    assert not resposta.ok and resposta.categoria == "limite"
+    assert resposta.tentativas == 1
+    assert len(claude_falso.chamadas()) == 1
+
+
+def test_tentativas_1_nao_repete(executor: ExecutorClaude, claude_falso: ClaudeFalso, sistema: Path, cwd: Path) -> None:
+    claude_falso.passos({"saida_bruta": "lixo"}, {"resultado": "ok"})
+    resposta = executor.rodar(prompt="p", sistema=sistema, cwd=cwd, tools=["Read"], tentativas=1)
+    assert not resposta.ok and resposta.tentativas == 1
+    assert "1/1" in resposta.log_path.read_text(encoding="utf-8")
+
+
+def test_tentativas_menor_que_1_e_recusado(executor: ExecutorClaude, sistema: Path, cwd: Path) -> None:
+    with pytest.raises(ValueError, match="tentativas"):
+        executor.rodar(prompt="p", sistema=sistema, cwd=cwd, tools=["Read"], tentativas=0)
+
+
+def test_rodar_stream_json_com_esforco_no_falso(
+    executor: ExecutorClaude, claude_falso: ClaudeFalso, sistema: Path, schema: Path, cwd: Path
+) -> None:
+    claude_falso.passos({"json": {"ok": True}, "ferramentas": [{"name": "Read", "input": {"file_path": "a.md"}}]})
+    resposta = executor.rodar(
+        prompt="p", sistema=sistema, cwd=cwd, tools=["Read"], schema=schema, esforco="low", formato="stream-json"
+    )
+    assert resposta.ok and resposta.json == {"ok": True}
+    assert resposta.ferramentas == [{"name": "Read", "input": {"file_path": str(cwd.resolve() / "a.md")}}]
+    [chamada] = claude_falso.chamadas()
+    assert chamada["opcoes"]["effort"] == "low" and chamada["opcoes"]["verbose"]
+
+
+def test_saida_real_stream_json_do_analista() -> None:
+    """Stdout real de `claude -p --output-format stream-json --verbose --json-schema decisao.v1.json` (2.1.296, a
+    Decisão real do `tests/llm/test_llm_analista_decisao.py`, sem as linhas `user`/`tool_result` e com o cwd trocado
+    por `/ws`): `tool_use` de Read e do `StructuredOutput`, `rate_limit_event` e o `result` com `structured_output`."""
+    stdout = (Path(__file__).parents[2] / "fixtures" / "claude" / "saida_real_stream_analista.jsonl").read_text("utf-8")
+    saida = interpretar_saida(stdout, com_schema=True)
+    assert saida.erro is None and saida.json is not None and saida.json["versao"] == 1
+    assert [f["name"] for f in saida.ferramentas] == ["Read", "StructuredOutput"]
+    assert saida.ferramentas[0]["input"] == {"file_path": "/ws/snapshot/resumo.md"}
+    assert saida.info_limite is not None and saida.info_limite["status"] == "allowed_warning"
+    assert saida.categoria is None
+    assert saida.uso["api_error_status"] is None
+
+
+_REJEITADO = json.dumps({"type": "rate_limit_event", "rate_limit_info": {"status": "rejected", "resetsAt": 1}})
+
+
+def test_rate_limit_rejeitado_com_erro_e_limite() -> None:
+    stdout = _REJEITADO + "\n" + _saida(is_error=True, result="API Error")
+    saida = interpretar_execucao(_execucao(0, stdout=stdout), com_schema=False)
+    assert saida.categoria == "limite" and saida.info_limite == {"status": "rejected", "resetsAt": 1}
+
+
+def test_rate_limit_rejeitado_sem_erro_nao_e_falha() -> None:
+    saida = interpretar_execucao(_execucao(0, stdout=_REJEITADO + "\n" + _saida()), com_schema=False)
+    assert saida.erro is None and saida.categoria is None
+
+
+def test_rate_limit_rejeitado_com_saida_0_sem_result_e_limite() -> None:
+    """Código 0, sem o objeto `type: result` e com o `rate_limit_event` rejeitado: limite, não formato."""
+    saida = interpretar_execucao(_execucao(0, stdout=_REJEITADO + "\n"), com_schema=False)
+    assert saida.erro is not None and saida.erro.startswith("JSON inválido")
+    assert saida.categoria == "limite"
+
+
+def test_rate_limit_rejeitado_com_codigo_nao_zero_e_limite() -> None:
+    saida = interpretar_execucao(_execucao(1, stdout=_REJEITADO + "\n", stderr="boom"), com_schema=False)
+    assert saida.categoria == "limite" and saida.erro is not None and "código 1" in saida.erro
+
+
+@pytest.mark.parametrize(
+    ("execucao", "categoria"),
+    [
+        (_execucao(None, erro="timeout após 1 s"), "binario"),
+        (Execucao(codigo=None, stdout="", stderr="", duracao=1, erro="timeout após 1 s", timeout=True), "timeout"),
+        (_execucao(0, stdout="lixo"), "formato"),
+        (_execucao(0, stdout=_saida(is_error=True, result="x")), "processo"),
+        (_execucao(2, stdout="lixo", stderr="falhou"), "processo"),  # código ≠ 0 com JSON inválido: processo
+        (_execucao(0, stdout=_saida()), None),
+    ],
+)
+def test_categoria_de_cada_falha(execucao: Execucao, categoria: str | None) -> None:
+    assert interpretar_execucao(execucao, com_schema=False).categoria == categoria
+
+
+def test_formato_com_schema_sem_structured_output() -> None:
+    saida = interpretar_execucao(_execucao(0, stdout=_saida()), com_schema=True)
+    assert saida.categoria == "formato" and saida.resultado is None and saida.json is None
+
+
+def test_rate_limit_do_falso_no_stream(
+    executor: ExecutorClaude, claude_falso: ClaudeFalso, sistema: Path, cwd: Path
+) -> None:
+    claude_falso.passos({"is_error": True, "resultado": "API Error", "rate_limit_info": {"status": "rejected"}})
+    resposta = executor.rodar(prompt="p", sistema=sistema, cwd=cwd, tools=["Read"], formato="stream-json")
+    assert resposta.categoria == "limite" and resposta.tentativas == 1
+    assert resposta.info_limite == {"status": "rejected"}

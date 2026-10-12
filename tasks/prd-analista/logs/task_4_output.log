@@ -1,0 +1,27 @@
+# Log da Tarefa 4 - Versões, workspace e chamada do analista
+Data: 2026-10-12T00:00:00-03:00
+Status: completed
+
+## Resumo da Execucao
+- Versões do analista (nova/congelar/listar, conferências de Versão congelada e do Vault).
+- Workspace da Decisão com hardlinks somente leitura da cópia do Vault.
+- Chamada do analista (stream-json, esforço, 1 nova tentativa, pausa no limite, guarda, registro).
+- Executor do PRD 2 estendido (esforço, stream-json, tentativas, limite de uso, timeout, rate_limit_event).
+- `mercado analista decidir` e grupo `mercado analista versao`.
+- Decisão real (-m llm, 1 chamada) válida em 2015-06-10.
+
+## Arquivos Modificados
+- Novos: src/mercado/analista/{versao,workspace,chamar,isolada}.py; tests/unit/analista/test_analista_{versao,workspace,chamar}.py;
+  tests/integracao/analista/test_analista_{decidir,versao_cli}.py; tests/llm/test_llm_analista_decisao.py;
+  tests/fixtures/claude/saida_real_stream_analista.jsonl
+- Modificados: src/mercado/llm/claude.py, src/mercado/cli_analista.py, src/mercado/config.py, src/mercado/backtest/avanco.py,
+  tests/fakes/claude_fake.py, tests/unit/llm/test_llm_claude.py, tests/integracao/backtest/test_backtest_avanco.py,
+  tasks/PENDENCIAS.md, tasks/prd-analista/{4_task.md,tasks.md,memory/*}
+
+## Testes Executados
+- uv run pytest -q: 2908 passed, 6 failed (pré-existentes do Vault real), 38 deselected
+- uv run pytest -m llm tests/llm/test_llm_analista_decisao.py -s: 1 passed (1 chamada real)
+
+## Erros Encontrados
+- datas_permitidas do scanner é DataFutura (handoff do MEMORY corrigido).
+- Vault real não materializa (drawdown em staging): smoke com o Vault das fixtures; pendência registrada.

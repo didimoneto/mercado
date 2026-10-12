@@ -1,5 +1,5 @@
 ---
-status: pending
+status: completed
 title: "Tarefa 4.0: Versões, workspace e chamada do analista"
 type: agent
 complexity: medium
@@ -25,12 +25,12 @@ Criar a estrutura de Versões (`versoes/vNNN/`), o workspace isolado de cada Dec
 
 ## Subtarefas
 
-- [ ] 4.1 Versões com testes (criar, congelar com Vault íntegro, recusar com Vault quebrado)
-- [ ] 4.2 Workspace com testes (conteúdo exato; hardlinks)
-- [ ] 4.3 Chamada com o Claude falso: válida, inválida→retry→ok, inválida 2× → sem novas posições, timeout, limite de uso → pausa
-- [ ] 4.4 `-m llm`: uma Decisão real numa data de 2015 com uma Versão de teste; identificar o sinal de limite e o formato stream-json
-- [ ] 4.5 Comando `decidir`
-- [ ] 4.6 Rodar todos os testes
+- [x] 4.1 Versões com testes (criar, congelar com Vault íntegro, recusar com Vault quebrado)
+- [x] 4.2 Workspace com testes (conteúdo exato; hardlinks)
+- [x] 4.3 Chamada com o Claude falso: válida, inválida→retry→ok, inválida 2× → sem novas posições, timeout, limite de uso → pausa
+- [x] 4.4 `-m llm`: uma Decisão real numa data de 2015 com uma Versão de teste; identificar o sinal de limite e o formato stream-json
+- [x] 4.5 Comando `decidir`
+- [x] 4.6 Rodar todos os testes
 
 ## Detalhes de Implementação
 
@@ -44,8 +44,8 @@ Ver techspec: "Interfaces de Linha de Comando e Agentes" (agente analista), "Pon
 
 ## Testes da Tarefa
 
-- [ ] Testes de unidade: versões, workspace, chamada (Claude falso)
-- [ ] Testes de integração: `decidir` de ponta a ponta com o Claude falso; `-m llm` com o real
+- [x] Testes de unidade: versões, workspace, chamada (Claude falso)
+- [x] Testes de integração: `decidir` de ponta a ponta com o Claude falso; `-m llm` com o real
 
 <critical>SEMPRE CRIE E EXECUTE OS TESTES DA TAREFA ANTES DE CONSIDERÁ-LA FINALIZADA</critical>
 

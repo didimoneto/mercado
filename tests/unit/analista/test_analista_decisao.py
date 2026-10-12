@@ -19,7 +19,7 @@ from mercado.analista.decisao import (
     em_reais,
     ler_decisao,
 )
-from mercado.analista.regras import ContextoDecisao, regras, validar
+from mercado.analista.regras import ContextoDecisao, RegrasDivergentes, regras, validar
 from mercado.backtest.config import cfg_backtest_padrao
 from mercado.backtest.conta import Conta
 from mercado.snapshot.conta import _numeros_das_regras, conta_view
@@ -241,7 +241,7 @@ def test_contexto_recusa_conta_montada_com_outras_regras(regra):
     assert outra.risco != padrao.risco
     for conta in (x.conta_com_posicoes(outra), x.conta_vazia(outra)):
         assert not conta.risco.das_regras(padrao) and conta.risco.das_regras(outra)
-        with pytest.raises(ValueError, match="outras Regras de risco"):
+        with pytest.raises(RegrasDivergentes, match="outras Regras de risco"):
             x.contexto(conta, padrao)
     x.contexto(x.conta_com_posicoes(outra), outra)
 

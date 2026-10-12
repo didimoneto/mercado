@@ -54,7 +54,6 @@ from mercado.backtest.avanco import (
     ContaEmUso,
     ContaInexistente,
     ContaJaExiste,
-    PregaoAusente,
     ResultadoAvanco,
     avancar_conta,
 )
@@ -63,7 +62,7 @@ from mercado.backtest.estado import EstadoInvalido, OrdensDeVariosPregoes, Orden
 from mercado.backtest.estrategias import NOMES_ESTRATEGIAS, SEMENTE_PADRAO, EstrategiaDesconhecida, nome_estrategia
 from mercado.backtest.estrategias.config import ARQUIVO_ESTRATEGIAS, carregar_cfg_estrategias
 from mercado.backtest.ordens import ler_ordens
-from mercado.backtest.painel import SemPregoes
+from mercado.backtest.painel import PregaoAusente, SemPregoes
 from mercado.backtest.persistencia import RUNS_BACKTEST
 from mercado.backtest.referencia import SementesInvalidas, rodar_referencia, rodar_sanidade
 from mercado.backtest.relatorio.artefatos import RodadaIlegivel

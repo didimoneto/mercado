@@ -20,7 +20,6 @@ from mercado.backtest.avanco import (
     ContaEmUso,
     ContaInexistente,
     ContaJaExiste,
-    PregaoAusente,
     avancar_conta,
     criar_conta,
     ler_conta,
@@ -29,6 +28,7 @@ from mercado.backtest.avanco import (
 from mercado.backtest.config import cfg_backtest_padrao
 from mercado.backtest.estado import OrdensDeVariosPregoes, OrdensDivergentes, PregaoForaDeOrdem
 from mercado.backtest.ordens import Ordem, escrever_ordens
+from mercado.backtest.painel import PregaoAusente
 from mercado.backtest.persistencia import diretorio_afastado, hashes_dos_artefatos
 from mercado.backtest.rodada import PedidoRodada, RodadaGravada, rodar_e_gravar
 from mercado.cli import AVISO_SIMULACAO, app
@@ -315,14 +315,14 @@ def test_troca_interrompida_e_desfeita_no_proximo_avanco(tmp_path: Path, base: C
 def test_painel_da_conta_cobre_a_posicao_mais_antiga(conta: Path, base: Config):
     """Herdado da Tarefa 3: a Conta pode ter posição aberta há mais que o histórico padrão do painel; o painel do
     pregão começa antes da abertura mais antiga (senão a contagem de prazo/deslistagem falharia)."""
-    from mercado.backtest.avanco import _painel_da_conta
+    from mercado.backtest.painel import painel_da_conta
     from mercado.pit.base_em import BaseEm
 
     estado = ler_conta(conta).motor
     abertura = min(p.aberta_em for p in estado.conta.posicoes.values())
     assert (P[-1] - abertura).days > 60  # mais antiga que o HISTORICO_DIAS padrão
     with BaseEm(P[-1], cfg=base) as aberta:
-        painel = _painel_da_conta(aberta, estado, P[-1], b.CALENDARIO)
+        painel = painel_da_conta(aberta, estado, P[-1], b.CALENDARIO)
     assert painel.primeiro_pregao <= abertura and painel.fim == P[-1]
 
 

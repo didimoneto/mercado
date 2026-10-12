@@ -18,11 +18,11 @@ from dataclasses import dataclass
 from datetime import date
 from pathlib import Path
 
-from mercado.backtest.avanco import ler_conta_e_ordens
+from mercado.backtest.avanco import EstadoConta, ler_conta_e_ordens
 from mercado.backtest.config import carregar_cfg_backtest
 from mercado.backtest.conta import Conta
 from mercado.backtest.estado import EstadoInvalido
-from mercado.backtest.ordens import Ordem
+from mercado.backtest.ordens import LeituraOrdens, Ordem
 from mercado.config import Config, carregar_config
 from mercado.pit.base_em import BaseEm
 from mercado.snapshot.conhecidas import datas_conhecidas_em_d
@@ -65,11 +65,19 @@ def teses_de_abertura(ordens: Iterable[Ordem], conta: Conta) -> dict[str, str]:
 
 def conta_persistida(diretorio: Path, d: date, pregoes: tuple[date, ...]) -> ContaView:
     """A `ContaView` da Conta persistida em `diretorio` (`backtest.avanco`), que precisa estar no fechamento de `d`,
-    com as Teses das Ordens de abertura (`ordens.jsonl`, lido da mesma cópia da Conta que o estado).
+    com as Teses das Ordens de abertura (`ordens.jsonl`, lido da mesma cópia da Conta que o estado)."""
+    estado, ordens = ler_conta_e_ordens(diretorio)
+    return visao_da_conta_persistida(estado, ordens, diretorio, d, pregoes)
+
+
+def visao_da_conta_persistida(
+    estado: EstadoConta, ordens: LeituraOrdens, diretorio: Path, d: date, pregoes: tuple[date, ...]
+) -> ContaView:
+    """`conta_persistida` sobre o estado e as Ordens já lidos (`ler_conta_e_ordens(diretorio)`), para quem também
+    usa o estado (o painel da Conta) e não deve ler a Conta duas vezes.
 
     Uma linha inválida no `ordens.jsonl` levanta `EstadoInvalido`: o avanço só grava Ordens validadas, então ela é
     Conta corrompida, e calar a linha faria a posição dela aparecer sem Tese (`Tese: n/d`) sem aviso."""
-    estado, ordens = ler_conta_e_ordens(diretorio)
     if ordens.invalidas:
         linhas = "; ".join(f"linha {o.linha}: {o.motivo}" for o in ordens.invalidas)
         raise EstadoInvalido(f"a Conta em {diretorio} tem Ordens inválidas no ordens.jsonl ({linhas})")

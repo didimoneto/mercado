@@ -54,9 +54,9 @@ from mercado.backtest.relatorio.revisor import gravar_visao_revisor
 from mercado.backtest.resultado import Evento, PatrimonioDia, PosicaoDia, ResultadoRodada
 from mercado.backtest.splits import NomeSplit
 from mercado.backtest.trades import Trade
-from mercado.config import RAIZ_PROJETO
+from mercado.config import RAIZ_PROJETO, RUNS_PADRAO
 
-RUNS_BACKTEST = RAIZ_PROJETO / "runs" / "backtest"
+RUNS_BACKTEST = RUNS_PADRAO / "backtest"
 DIR_REGRAS = RAIZ_PROJETO / "config" / "regras"
 ARQUIVOS = (
     "config.json",

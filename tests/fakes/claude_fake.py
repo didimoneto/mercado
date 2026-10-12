@@ -7,18 +7,24 @@ lê o prompt do stdin e executa o próximo passo de um roteiro JSON indicado por
         {"quando": {"sistema": "curador", "prompt_contem": "lote"},   # opcional: casa pelo nome do prompt de sistema
          "apagar": ["nota-b.md"], "link": {"atalho.md": "/etc/passwd"},  # antes de `escrever`; caminhos como nele
          "escrever": {"nota-a.md": "texto", "../fora.txt": "x"},        # relativo ao cwd (pode sair dele) ou absoluto
+         "sobrescrever_no_lugar": {"vault/x.md": "y"},  # chmod u+w e reescreve o MESMO inode (hardlink alterado)
          "dormir_s": 0, "filho_marcador": {"caminho": "/tmp/m", "apos_s": 1},
          "neto_outra_sessao": {"pid_em": "/tmp/pid", "dormir_s": 30},
          "stderr": "", "codigo_saida": 0,
          "saida_bruta": "não é JSON",                                   # substitui o stdout inteiro
          "resultado": "texto final", "json": {...}, "is_error": false,
-         "uso": {...}, "permission_denials": [...]}
+         "uso": {...}, "permission_denials": [...], "api_error_status": 429,
+         "ferramentas": [{"name": "Read", "input": {"file_path": "vault/x.md"}}],  # só no stream-json
+         "rate_limit_info": {"status": "rejected", "resetsAt": 1791957600}}       # só no stream-json
     ]}
 
 Cada chamada consome o primeiro passo ainda não usado cujo `quando` casa (estado em `<roteiro>.estado`) e
 acrescenta `{argv, cwd, prompt, sistema, opcoes}` em `<roteiro>.chamadas.jsonl`. Sem passo disponível → saída 3.
 O stdout imita o `--output-format json` do CLI real (um objeto `type: result`; `structured_output` só com
-`--json-schema`). `filho_marcador` cria um neto que grava o marcador depois de `apos_s` (testa o kill do grupo).
+`--json-schema`); com `--output-format stream-json` (que exige `--verbose`, como no CLI real) sai um evento por linha:
+`system/init`, uma mensagem `assistant` com um bloco `tool_use` por item de `ferramentas` (caminhos relativos viram
+absolutos no cwd, como o CLI real informa) e o mesmo objeto `type: result` no fim.
+`filho_marcador` cria um neto que grava o marcador depois de `apos_s` (testa o kill do grupo).
 `neto_outra_sessao` cria um neto em sessão própria (escapa do `killpg`) que herda stdout/stderr e dorme `dormir_s`,
 gravando o próprio pid em `pid_em` para o teste matá-lo (testa o limite de espera pelos pipes depois do kill).
 """
@@ -28,6 +34,7 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import stat
 import subprocess
 import sys
 import time
@@ -54,6 +61,8 @@ def _parser() -> argparse.ArgumentParser:
     p.add_argument("--append-system-prompt-file", required=True)
     p.add_argument("--json-schema", default=None)
     p.add_argument("--model", default=None)
+    p.add_argument("--effort", choices=["low", "medium", "high", "xhigh", "max"], default=None)
+    p.add_argument("--verbose", action="store_true")
     p.add_argument("--add-dir", action="append", default=[])
     return p
 
@@ -104,6 +113,15 @@ def _escrever(arquivos: dict[str, str]) -> None:
         caminho.write_text(conteudo, encoding="utf-8")
 
 
+def _sobrescrever_no_lugar(arquivos: dict[str, str]) -> None:
+    for relativo, conteudo in arquivos.items():
+        caminho = _no_cwd(relativo)
+        caminho.chmod(caminho.stat().st_mode | stat.S_IWUSR)
+        with caminho.open("r+", encoding="utf-8") as arquivo:  # sem unlink: o inode (e os hardlinks) é o mesmo
+            arquivo.truncate()
+            arquivo.write(conteudo)
+
+
 def _neto_marcador(caminho: str, apos_s: float) -> None:
     codigo = f"import time, pathlib; time.sleep({apos_s!r}); pathlib.Path({caminho!r}).write_text('vivo')"
     subprocess.Popen([sys.executable, "-c", codigo])  # herda o grupo de processos do falso
@@ -128,18 +146,34 @@ def _saida(passo: dict[str, Any], opcoes: argparse.Namespace) -> str:
         "total_cost_usd": 0.0,
         "usage": passo.get("uso", {"input_tokens": 1, "output_tokens": 1}),
         "permission_denials": passo.get("permission_denials", []),
+        "api_error_status": passo.get("api_error_status"),
     }
     if opcoes.json_schema is not None and "json" in passo:
         saida["structured_output"] = passo["json"]
-    return json.dumps(saida, ensure_ascii=False)
+    if opcoes.output_format == "json":
+        return json.dumps(saida, ensure_ascii=False)
+    eventos: list[dict[str, Any]] = [{"type": "system", "subtype": "init", "cwd": os.getcwd(), "tools": []}]
+    for i, ferramenta in enumerate(passo.get("ferramentas", [])):
+        entrada = dict(ferramenta.get("input", {}))
+        for chave in ("file_path", "path"):
+            if chave in entrada:
+                entrada[chave] = str(_no_cwd(entrada[chave]))
+        bloco = {"type": "tool_use", "id": f"toolu_{i:02d}", "name": ferramenta["name"], "input": entrada}
+        eventos.append({"type": "assistant", "message": {"role": "assistant", "content": [bloco]}})
+    if "rate_limit_info" in passo:
+        eventos.append({"type": "rate_limit_event", "rate_limit_info": passo["rate_limit_info"]})
+    eventos.append(saida)
+    return "\n".join(json.dumps(e, ensure_ascii=False) for e in eventos)
 
 
 def main() -> None:
     opcoes, desconhecidas = _parser().parse_known_args()
     if desconhecidas:
         _falhar(2, f"error: unknown option '{desconhecidas[0]}'")
-    if not opcoes.print_ or opcoes.output_format != "json":
-        _falhar(2, "claude_fake: só sabe responder a -p --output-format json")
+    if not opcoes.print_ or opcoes.output_format not in ("json", "stream-json"):
+        _falhar(2, "claude_fake: só sabe responder a -p --output-format json|stream-json")
+    if opcoes.output_format == "stream-json" and not opcoes.verbose:
+        _falhar(1, "Error: When using --print, --output-format=stream-json requires --verbose")
     sistema_arquivo = Path(opcoes.append_system_prompt_file)
     if not sistema_arquivo.is_file():
         _falhar(1, f"Error: Append system prompt file not found: {sistema_arquivo}")
@@ -164,6 +198,7 @@ def main() -> None:
     _apagar(passo.get("apagar", []))
     _linkar(passo.get("link", {}))
     _escrever(passo.get("escrever", {}))
+    _sobrescrever_no_lugar(passo.get("sobrescrever_no_lugar", {}))
     if "filho_marcador" in passo:
         _neto_marcador(passo["filho_marcador"]["caminho"], float(passo["filho_marcador"]["apos_s"]))
     if "neto_outra_sessao" in passo:
