@@ -3,7 +3,8 @@
 
 `gerar_snapshot(d, base, conta, schema, destino)` lê a base (`snapshot.leitura`), renderiza o `resumo.md`
 (`snapshot.resumo`) e os detalhes `macro.md`, `carteira.md`, `eventos.md` e `ativos/<TICKER>.md` (Universo, objetos
-de opções e posições abertas; `snapshot.detalhes`), confere o orçamento de tamanho e grava tudo com o `manifesto.json`
+de opções e posições abertas; `snapshot.detalhes`) e `opcoes/<OBJETO>.md` (cada objeto de opções do Universo, com ou
+sem séries líquidas; `snapshot.opcoes_md`), confere o orçamento de tamanho e grava tudo com o `manifesto.json`
 (`snapshot.manifesto`) em `destino` (pasta nova ou vazia).
 
 **Ponto-no-tempo por construção**: toda leitura é da `base` (que só vê o liberado até D) e nada vem do relógio do
@@ -31,6 +32,7 @@ from mercado.snapshot.conta import ContaView
 from mercado.snapshot.detalhes import ativo_md, carteira_md, eventos_md, macro_md
 from mercado.snapshot.leitura import Dados, ler
 from mercado.snapshot.manifesto import Manifesto, gravar, montar_manifesto
+from mercado.snapshot.opcoes_md import opcoes_md
 from mercado.snapshot.resumo import resumo_md
 
 SCHEMA_SNAPSHOT = "1"
@@ -54,6 +56,8 @@ def _renderizar(dados: Dados, conta: ContaView, schema: str) -> dict[str, str]:
     }
     for ticker in dados.selecao.ativos:
         arquivos[f"ativos/{ticker}.md"] = ativo_md(dados, ticker, conta)
+    for objeto in dados.selecao.objetos:
+        arquivos[f"opcoes/{objeto}.md"] = opcoes_md(dados.d, dados.opcoes[objeto])
     return dict(sorted(arquivos.items()))
 
 

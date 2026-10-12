@@ -64,7 +64,7 @@ def test_estrutura_de_arquivos(cfg_base: Config, tmp_path: Path):
     m = _gerar(cfg_base, D_MARCO, tmp_path / "snap")
     assert sorted(_arquivos(tmp_path / "snap")) == [
         "ativos/BBDC4.md", "ativos/BOVA11.md", "ativos/PETR4.md", "carteira.md", "eventos.md", "macro.md",
-        "manifesto.json", "resumo.md",
+        "manifesto.json", "opcoes/PETR4.md", "resumo.md",
     ]  # fmt: skip
     assert m.universo == ("BOVA11", "PETR4", "BBDC4")
     assert m.objetos_opcoes == ("PETR4",)
@@ -80,13 +80,13 @@ def test_resumo_tem_aviso_no_topo_e_todas_as_secoes(cfg_base: Config, tmp_path: 
     linhas = resumo.splitlines()
     assert linhas[0] == "# Snapshot de 2012-03-01"
     assert "Simulação" in linhas[2] and "não constituem recomendação de investimento" in linhas[2]
-    for secao in ("## Mercado", "## Macro", "## Universo", "## Agenda", "## Carteira"):
+    for secao in ("## Mercado", "## Macro", "## Universo", "## Opções", "## Agenda", "## Carteira"):
         assert secao in resumo
     assert "IBOV" in resumo and "Focus" in resumo and "Curva do Tesouro" in resumo and "Selic meta" in resumo
     assert "| 2 | PETR4 |" in resumo  # Universo ranqueado
-    assert "Próximos vencimentos de opções: 2012-03-19" in resumo
+    assert "Próximos vencimentos de opções (qualquer tipo, semanais inclusive): 2012-03-19" in resumo
     assert "Sem posições abertas." in resumo
-    for detalhe in ("macro.md", "carteira.md", "eventos.md", "ativos/PETR4.md"):
+    for detalhe in ("macro.md", "carteira.md", "eventos.md", "ativos/PETR4.md", "opcoes/PETR4.md"):
         texto = (tmp_path / "snap" / detalhe).read_text(encoding="utf-8")
         assert "não constituem recomendação de investimento" in texto.splitlines()[2]
 
@@ -193,9 +193,10 @@ def test_snapshot_limpo_no_scanner_com_as_datas_conhecidas(cfg_base: Config, tmp
     _gerar(cfg_base, D_MARCO, tmp_path / "snap")
     conhecidas = _conhecidas(cfg_base, D_MARCO)
     assert escanear(tmp_path / "snap", D_MARCO, canarios=s.CANARIOS, datas_permitidas=conhecidas) == []
-    # sem as datas conhecidas em D, o vencimento seria apontado (no resumo e no eventos.md)
+    # sem as datas conhecidas em D, o vencimento seria apontado (no resumo, no eventos.md e na cadeia de opções)
     assert {(o.arquivo, o.trecho) for o in escanear(tmp_path / "snap", D_MARCO)} == {
         ("eventos.md", "2012-03-19"),
+        ("opcoes/PETR4.md", "2012-03-19"),
         ("resumo.md", "2012-03-19"),
     }
 
@@ -207,6 +208,8 @@ def test_snapshot_limpo_no_scanner_com_as_datas_conhecidas(cfg_base: Config, tmp
         ("ativos/PETR4.md", "| 2012-03-19 | 22.10 | 22.30 | 21.90 | 22.00 | 1.0 |"),  # histórico de preços
         ("eventos.md", "## Proventos (últimos 12 meses e anunciados)\n| PETR4 | 2012-03-19 |"),  # outra seção
         ("resumo.md", "## Agenda\nAGO em março de 2012 e vencimento em abril de 2012"),  # mês que nenhum Evento citou
+        ("opcoes/PETR4.md", "| dividendo | 2012-03-20 |"),  # PETR4 sem provento anunciado: só o vencimento vale
+        ("resumo.md", "## Opções\n| PETR4 | 2012-04-16 |"),  # vencimento sem série negociada
     ],
 )
 def test_data_conhecida_fora_do_local_dela_e_vazamento(cfg_base: Config, tmp_path: Path, arquivo: str, linha: str):

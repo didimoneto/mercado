@@ -8,10 +8,11 @@ só as **janelas** (`pregoes_ate`, `inicio_janela`, `PREGOES_EVENTOS`), e com os
 (`snapshot.secoes`). Origens e locais:
 
 - vencimento de série de opções negociada até D (nos últimos `PREGOES_HISTORICO_OPCOES` pregões) com vencimento
-  depois de D → `resumo.md` (Agenda), `eventos.md` (Vencimentos de opções), `carteira.md` (Posições) e
-  `opcoes/<OBJETO>.md`;
+  depois de D → `resumo.md` (Agenda e Opções), `eventos.md` (Vencimentos de opções), `carteira.md` (Posições) e
+  `opcoes/<OBJETO>.md` (o arquivo todo);
 - data-com, data-ex ou pagamento de provento já liberado (anunciado) em D, depois de D → `resumo.md` (Agenda),
-  `eventos.md` (Proventos) e `ativos/<TICKER>.md` (Proventos) **do próprio ticker**;
+  `eventos.md` (Proventos), `ativos/<TICKER>.md` (Proventos) e `opcoes/<TICKER>.md` (Dividendos, JCP e rendimentos
+  até os vencimentos) **do próprio ticker**;
 - data citada no texto (assunto, categoria, tipo) de um Evento (IPE) entregue nos últimos `leitura.PREGOES_EVENTOS`
   pregões → `resumo.md` (Agenda) e `eventos.md` (Eventos (IPE)); "mês de aaaa" vira `DataFutura.so_mes`.
 
@@ -32,12 +33,13 @@ from mercado.snapshot.vazamento import DataFutura, Local, datas_no_texto
 
 PREGOES_HISTORICO_OPCOES = 263
 """Séries negociadas nesta janela (pregões até D) contam. Larga de propósito (cerca de um ano, bem mais que os
-`leitura.PREGOES_NEGOCIO_OPCOES` dos vencimentos mostrados): cobre também os vencimentos das estruturas abertas,
+`opcoes.PREGOES_NEGOCIO_OPCOES` dos vencimentos mostrados): cobre também os vencimentos das estruturas abertas,
 cujas séries podem ter parado de negociar muito antes de D. Uma janela larga demais só permite mais datas nos locais
 dos vencimentos; uma estreita demais daria falso positivo no scanner."""
 
 _LOCAIS_VENCIMENTO = (
     Local(arquivo="resumo.md", secao=secoes.AGENDA),
+    Local(arquivo="resumo.md", secao=secoes.OPCOES),
     Local(arquivo="eventos.md", secao=secoes.VENCIMENTOS_OPCOES),
     Local(arquivo="carteira.md", secao=secoes.POSICOES),
 )
@@ -58,6 +60,7 @@ def _locais_provento(ticker: str) -> tuple[Local, ...]:
         Local(arquivo="resumo.md", secao=secoes.AGENDA),
         Local(arquivo="eventos.md", secao=secoes.PROVENTOS),
         Local(arquivo=f"ativos/{ticker}.md", secao=secoes.PROVENTOS),
+        Local(arquivo=f"opcoes/{ticker}.md", secao=secoes.DIVIDENDOS_OPCOES),
     )
 
 

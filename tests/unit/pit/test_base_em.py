@@ -336,6 +336,34 @@ def test_opcoes_com_gregas_junta_o_mesmo_pregao_e_deixa_nulas_as_series_nao_calc
     assert linhas[(d2, "AAAAC30")]["qualidade_gregas"] is None
 
 
+@pytest.mark.parametrize("com_gregas", [True, False])
+def test_opcoes_filtra_por_data(tmp_path: Path, com_gregas: bool) -> None:
+    from fakes import linhas_canonicas as lc
+
+    d1, d2, d3 = date(2024, 3, 4), date(2024, 3, 5), date(2024, 3, 6)
+    curta, longa = date(2024, 3, 5), date(2024, 4, 19)
+    opcoes = lc.opcoes(
+        [
+            lc.opcao(d1, "AAAAC30", "AAAA3", vencimento=longa),
+            lc.opcao(d2, "AAAAC30", "AAAA3", vencimento=longa),
+            lc.opcao(d2, "AAAAC31", "AAAA3", vencimento=curta),
+            lc.opcao(d3, "AAAAC30", "AAAA3", vencimento=longa),
+            lc.opcao(d2, "BBBBC30", "BBBB3", vencimento=longa),
+        ]
+    )
+    cfg = lc.base(tmp_path, {"opcoes": opcoes})
+    with BaseEm(d3, cfg=cfg) as b:
+        df = b.opcoes("AAAA3", com_gregas=com_gregas, desde=d2)
+        tudo = b.opcoes("AAAA3", com_gregas=com_gregas)
+    assert [(r["data"], r["ticker"]) for r in df.iter_rows(named=True)] == [
+        (d2, "AAAAC30"),
+        (d2, "AAAAC31"),
+        (d3, "AAAAC30"),
+    ]
+    assert tudo.height == 4
+    assert df.schema == (OPCOES_COM_GREGAS if com_gregas else tudo.schema)
+
+
 # --- macro ---------------------------------------------------------------------------------------
 
 

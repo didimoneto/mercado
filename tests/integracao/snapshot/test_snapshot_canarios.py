@@ -1,7 +1,9 @@
 """Teste de canários do Snapshot (propriedade, techspec "Integridade da Avaliação"): para uma Data de decisão D
 aleatória, a base sintética recebe canários em tudo o que só é liberado depois de D (`base_sintetica.com_canarios`)
 e o Snapshot de D (1) não contém nenhum canário nem data posterior a D fora das conhecidas em D (nos locais delas) e
-(2) é byte a byte igual ao Snapshot da base limpa: nada liberado depois de D influencia o Snapshot."""
+(2) é byte a byte igual ao Snapshot da base limpa: nada liberado depois de D influencia o Snapshot. A base é a
+sintética com a cadeia de opções ampla (`com_cadeia_ampla`), para que as séries de opções lançadas depois de D
+(`CNRYD22`, líquida e perto do dinheiro) e as gregas liberadas depois de D sejam testadas contra o filtro da cadeia."""
 
 from __future__ import annotations
 
@@ -29,7 +31,7 @@ from mercado.snapshot.vazamento import escanear
 
 @pytest.fixture(scope="module")
 def base_limpa(tmp_path_factory: pytest.TempPathFactory) -> Config:
-    return s.gravar(tmp_path_factory.mktemp("limpa"))
+    return s.gravar(tmp_path_factory.mktemp("limpa"), s.com_cadeia_ampla(s.quadros()))
 
 
 def _conta(d: date, com_posicao: bool) -> ContaView:
@@ -54,7 +56,7 @@ def test_nenhum_canario_no_snapshot(base_limpa: Config, d: date, com_posicao: bo
     conta = _conta(d, com_posicao)
     with tempfile.TemporaryDirectory() as tmp:
         raiz = Path(tmp)
-        cfg = s.gravar(raiz / "base", s.com_canarios(s.quadros(), d))
+        cfg = s.gravar(raiz / "base", s.com_canarios(s.com_cadeia_ampla(s.quadros()), d))
         with BaseEm(d, cfg=cfg) as base:
             manifesto = gerar_snapshot(d, base, conta, "1", raiz / "canarios")
             conhecidas = datas_conhecidas_em_d(base, d)
@@ -75,3 +77,6 @@ def test_canarios_existem_na_base_e_seriam_vistos_depois_de_d(tmp_path: Path) ->
         assert base.eventos(desde=d).filter(base.eventos(desde=d)["assunto"].str.contains("CANARIO")).height == 1
         assert Decimal("987654.32") in base.proventos(["PETR4"])["valor"].to_list()
         assert base.sql("SELECT max(id_documento) AS m FROM empresas WHERE ticker = 'PETR4'")["m"][0] == 999
+        opcoes = base.opcoes("PETR4")
+        assert s.CANARIO_SERIE in opcoes.filter(opcoes["data"] == depois)["ticker"].to_list()
+        assert 987654.32 in opcoes.filter(opcoes["ticker"] == s.CANARIO_SERIE)["iv"].to_list()

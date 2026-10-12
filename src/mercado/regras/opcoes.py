@@ -12,7 +12,7 @@
   mesma base (`taxa_do_cdi`): descontar `du` dias úteis por `exp(-r * du/252)` é compor o CDI diário.
 - Proventos em dinheiro que entram na precificação de uma série em D: data-ex depois de D e até o
   vencimento (`dividendo_ate_vencimento`); com data-ex em D o fechamento do objeto já é "ex".
-- Moneyness = strike / spot (`moneyness`): abaixo de 1 a call está dentro do dinheiro.
+- Moneyness = strike / spot (`moneyness`; vetorizado em `expr_moneyness`): abaixo de 1 a call está dentro do dinheiro.
 
 Vencimento e exercício por época (`regra_vencimento`, pela data do vencimento; docs/custos-e-tributacao.md):
 - Vencimentos até abr/2021: 3ª segunda-feira do mês; exercício manual, modelado como "exerce se estiver
@@ -26,6 +26,15 @@ Vencimento e exercício por época (`regra_vencimento`, pela data do vencimento;
   foi decidido caso a caso pela B3 (`_VENCIMENTOS_EXCEPCIONAIS`). Conferido em 2026-10-11 contra o DATVEN do
   vencimento principal (o de mais séries) de cada mês de jan/2010 a dez/2027 na base: 216 meses, nenhuma
   divergência.
+- Sem calendário (`eh_vencimento_mensal_aproximado`, para quem só tem o DATVEN de séries já negociadas, como o
+  Snapshot, que não tem feriados cadastrados para todas as datas passadas): mensal = a até
+  `TOLERANCIA_VENCIMENTO_MENSAL` do vencimento nominal do mês (o ajuste de feriado é de 1–2 pregões), ou a data da
+  exceção da B3 nos meses de `_VENCIMENTOS_EXCEPCIONAIS`. As semanais (desde 2024, sextas) ficam a pelo menos 7 dias
+  do nominal. Conferido em 2026-10-12 contra todos os 340 vencimentos de opções da base (226 meses, 2010–2028):
+  exatamente um mensal por mês, sempre o vencimento principal; desvio do nominal entre −1 e +1 dia fora das exceções;
+  nenhuma semanal a menos de 7 dias. Com o calendário da época, `eh_vencimento_mensal` é a regra exata.
+- Vencimento trimestral (`eh_vencimento_trimestral`): o mensal de março, junho, setembro ou dezembro
+  (`MESES_VENCIMENTO_TRIMESTRAL`).
 - Exercício antecipado por dividendo (`exercicio_antecipado_por_dividendo`): a call americana dentro do dinheiro
   (≥ R$ 0,01) é exercida na data-com quando o provento em dinheiro por ação supera o valor extrínseco dela (preço −
   intrínseco): o titular troca o tempo que ainda resta na opção pelo provento (PRD RF-15).
@@ -108,11 +117,21 @@ def dividendo_ate_vencimento(d: date, data_ex: date, vencimento: date) -> bool:
     return d < data_ex <= vencimento
 
 
-def moneyness(strike: Decimal, spot: Decimal) -> float:
-    """Strike / spot (fechamento bruto do objeto)."""
+def _conferir_spot(spot: Decimal) -> None:
     if spot <= 0:
         raise ValueError(f"spot precisa ser positivo, veio {spot}")
+
+
+def moneyness(strike: Decimal, spot: Decimal) -> float:
+    """Strike / spot (fechamento bruto do objeto)."""
+    _conferir_spot(spot)
     return float(strike / spot)
+
+
+def expr_moneyness(strike: pl.Expr, spot: Decimal) -> pl.Expr:
+    """`moneyness` vetorizado: a coluna `strike` (Float64) / `spot`, conferido positivo uma vez."""
+    _conferir_spot(spot)
+    return strike.cast(pl.Float64) / float(spot)
 
 
 # --- Vencimento e exercício por época -------------------------------------------------------------------
@@ -199,6 +218,29 @@ def eh_vencimento_mensal(vencimento: date, cal: Calendario) -> bool:
     """Se `vencimento` é o vencimento mensal (padrão) do mês dele, com o ajuste de feriado e as exceções da B3
     (`vencimento_padrao`); False para as séries semanais e qualquer outra data."""
     return vencimento == vencimento_padrao(vencimento.year, vencimento.month, cal)
+
+
+TOLERANCIA_VENCIMENTO_MENSAL = timedelta(days=3)
+"""Distância máxima entre o vencimento mensal e o nominal do mês (ver o módulo; na base o desvio é de no máximo 1 dia
+e as semanais ficam a 7)."""
+MESES_VENCIMENTO_TRIMESTRAL = frozenset({3, 6, 9, 12})
+
+
+def eh_vencimento_mensal_aproximado(vencimento: date) -> bool:
+    """Se `vencimento` é o mensal do mês dele sem consultar o calendário (ver o módulo): a data da exceção da B3 nos
+    meses de `_VENCIMENTOS_EXCEPCIONAIS`; senão, a até `TOLERANCIA_VENCIMENTO_MENSAL` de `vencimento_nominal`.
+
+    Só para DATVENs reais de séries: uma data sem pregão perto do nominal (ex.: 2014-04-21, Tiradentes) também dá True,
+    ao contrário de `eh_vencimento_mensal`, mas nenhuma série vence nela."""
+    excecao = _VENCIMENTOS_EXCEPCIONAIS.get((vencimento.year, vencimento.month))
+    if excecao is not None:
+        return vencimento == excecao
+    return abs(vencimento - vencimento_nominal(vencimento.year, vencimento.month)) <= TOLERANCIA_VENCIMENTO_MENSAL
+
+
+def eh_vencimento_trimestral(vencimento: date) -> bool:
+    """Se `vencimento` é o mensal (`eh_vencimento_mensal_aproximado`) de um mês de `MESES_VENCIMENTO_TRIMESTRAL`."""
+    return vencimento.month in MESES_VENCIMENTO_TRIMESTRAL and eh_vencimento_mensal_aproximado(vencimento)
 
 
 def ultimo_pregao_negociacao(vencimento: date, cal: Calendario) -> date:

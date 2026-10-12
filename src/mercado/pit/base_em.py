@@ -159,7 +159,12 @@ class BaseEm:
             condicoes.append(("data >= ?", desde))
         return self._linhas("precos", condicoes)
 
-    def opcoes(self, objeto: str, com_gregas: bool = True) -> pl.DataFrame:
+    def opcoes(
+        self,
+        objeto: str,
+        com_gregas: bool = True,
+        desde: date | None = None,
+    ) -> pl.DataFrame:
         """Séries de opções sobre `objeto` (ticker à vista) negociadas até D, ordenadas por (data, ticker).
 
         Com `com_gregas=True` (padrão), no schema `OPCOES_COM_GREGAS`: cada linha ganha as colunas de
@@ -167,9 +172,14 @@ class BaseEm:
         insumos do cálculo; `qualidade` continua a da opção). Só a situação `calculada` tem vol implícita; série sem
         linha em `opcoes_gregas` (objeto fora do Universo do mês) fica com essas colunas nulas.
         Uma série sem negócio num pregão não tem linha nele, e nada é copiado de outro pregão (RF-26).
+        `desde` limita aos pregões a partir dessa data.
         """
+        prefixo = "o." if com_gregas else ""
+        condicoes: list[tuple[str, Any]] = [(f"{prefixo}objeto_ticker = ?", objeto)]
+        if desde is not None:
+            condicoes.append((f"{prefixo}data >= ?", desde))
         if not com_gregas:
-            return self._linhas("opcoes", [("objeto_ticker = ?", objeto)])
+            return self._linhas("opcoes", condicoes)
         colunas = ", ".join(
             [
                 *(f"o.{_identificador(c)}" for c in OPCOES if c not in COLUNAS_COMUNS),
@@ -177,11 +187,12 @@ class BaseEm:
                 *(f"o.{_identificador(c)}" for c in COLUNAS_COMUNS),
             ]
         )
+        onde = " AND ".join(sql for sql, _ in condicoes)
         consulta = (
             f"SELECT {colunas} FROM opcoes o LEFT JOIN opcoes_gregas g ON g.data = o.data AND g.ticker = o.ticker "
-            "WHERE o.objeto_ticker = ? ORDER BY o.data, o.ticker"
+            f"WHERE {onde} ORDER BY o.data, o.ticker"
         )
-        return self.sql(consulta, [objeto]).cast(OPCOES_COM_GREGAS)
+        return self.sql(consulta, [v for _, v in condicoes]).cast(OPCOES_COM_GREGAS)
 
     def proventos(self, tickers: Sequence[str] | None = None) -> pl.DataFrame:
         """Proventos e eventos societários liberados até D (aprovados antes de D), na ordem da chave."""

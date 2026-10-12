@@ -78,7 +78,11 @@ CANARIO_TICKER = "CNRY3"
 CANARIO_VALOR = D("987654.32")
 CANARIO_TEXTO = "CANARIO"
 CANARIO_DATA = date(2031, 7, 15)
-CANARIOS = (CANARIO_TICKER, CANARIO_TEXTO, "987654", "987.654", "2031-07-15", "15/07/2031", "julho de 2031")
+CANARIO_SERIE = "CNRYD22"
+"""Série de opção de PETR4 lançada depois de D, perto do dinheiro e líquida (passaria em todos os filtros da cadeia)."""
+CANARIOS = (
+    CANARIO_TICKER, CANARIO_SERIE, CANARIO_TEXTO, "987654", "987.654", "2031-07-15", "15/07/2031", "julho de 2031",
+)  # fmt: skip
 """Marcadores que nunca podem aparecer num Snapshot de D gerado da base com canários (busca sem diferenciar
 maiúsculas: "Canario" também conta)."""
 
@@ -359,6 +363,95 @@ def evento(
     }  # fmt: skip
 
 
+# --- cadeia de opções ampla (opcional) --------------------------------------------------------------------------
+
+ABRIL, MAIO, JUNHO, SETEMBRO = date(2012, 4, 16), date(2012, 5, 21), date(2012, 6, 18), date(2012, 9, 17)
+SEMANAL = date(2012, 4, 9)
+D_CADEIA = date(2012, 3, 1)
+"""A Data de decisão de referência da cadeia ampla (pregão 41 do brinquedo, PETR4 a 22,05)."""
+_I_CADEIA = b.PREGOES.index(D_CADEIA)
+CADEIA_AMPLA: tuple[tuple[str, str, str, date, int, int, int], ...] = (
+    # (ticker, tipo, strike, vencimento, negócios por pregão, primeiro e último pregão do brinquedo com negócio)
+    ("PETRD20", "call", "20.00", ABRIL, 30, 1, 59),
+    ("PETRD22", "call", "22.00", ABRIL, 100, 1, 59),
+    ("PETRD24", "call", "24.00", ABRIL, 25, 1, 59),
+    ("PETRP20", "put", "20.00", ABRIL, 40, 1, 59),
+    ("PETRP21", "put", "21.00", ABRIL, 35, 1, 59),
+    ("PETRP22", "put", "22.00", ABRIL, 80, 1, 59),
+    ("PETRD30", "call", "30.00", ABRIL, 60, 1, 59),  # moneyness 1,36 em D_CADEIA: fora
+    ("PETRP17", "put", "17.00", ABRIL, 60, 1, 59),  # moneyness 0,77: fora
+    ("PETRD23", "call", "23.00", ABRIL, 90, 1, _I_CADEIA - 5),  # último negócio 5 pregões antes de D_CADEIA: fora
+    ("PETRD21", "call", "21.00", ABRIL, 70, _I_CADEIA + 1, 59),  # lançada depois de D_CADEIA: fora
+    ("PETRD22W", "call", "22.00", SEMANAL, 200, 1, 59),  # semanal (a 7 dias do nominal de abril): fora
+    ("PETRE22", "call", "22.00", MAIO, 20, 1, 59),  # 3º vencimento mensal, não trimestral: fora
+    ("PETRF22", "call", "22.00", JUNHO, 15, 1, 59),  # 1º trimestral depois dos 2 próximos
+    ("PETRR22", "put", "22.00", JUNHO, 10, 1, 59),
+    ("PETRI22", "call", "22.00", SETEMBRO, 5, 1, 59),  # 2º trimestral: fora
+)
+"""Séries a mais sobre PETR4 (`com_cadeia_ampla`). Em `D_CADEIA` a cadeia filtrada é: as 5 de março do brinquedo,
+PETRD20/D22/D24/P20/P21/P22 (abril) e PETRF22/R22 (junho)."""
+
+
+def _vol_sintetica(strike: Decimal, spot: Decimal) -> float:
+    """Sorriso com skew de put: vol maior nos strikes baixos."""
+    return 0.30 + 0.25 * (1 - float(strike / spot))
+
+
+def _premio(tipo: str, strike: Decimal, vencimento: date, i: int) -> Decimal:
+    from mercado.derivados.precificacao import Serie, preco_europeia
+    from mercado.regras.opcoes import taxa_do_cdi
+
+    spot = b.fechamento("PETR4", i)
+    serie = Serie(
+        tipo,  # type: ignore[arg-type]
+        float(spot),
+        float(strike),
+        b.CALENDARIO.dias_uteis(b.PREGOES[i], vencimento),
+        taxa_do_cdi(b.cdi(i - 1)),
+    )
+    return max(D(f"{preco_europeia(serie, _vol_sintetica(strike, spot)):.2f}"), D("0.01"))
+
+
+def linha_opcao(
+    d: date, ticker: str, tipo: str, strike: Decimal, vencimento: date, premio: Decimal, negocios: int
+) -> dict[str, Any]:
+    """Uma linha de `opcoes` sobre PETR4 (colunas do schema canônico), liberada no próprio pregão."""
+    return {
+        "data": d, "ticker": ticker, "tipo": tipo, "estilo": "americana" if tipo == "call" else "europeia",
+        "strike": strike, "vencimento": vencimento, "objeto_isin": b.ISIN["PETR4"], "objeto_ticker": "PETR4",
+        "codbdi": "78" if tipo == "call" else "82", "tpmerc": "070" if tipo == "call" else "080", "especi": "PN",
+        "nomres": "PETR", "abertura": premio, "maxima": premio + D("0.02"),
+        "minima": max(premio - D("0.02"), D("0.01")), "medio": premio, "fechamento": premio, "oferta_compra": premio,
+        "oferta_venda": premio + D("0.01"),
+        "negocios": negocios, "quantidade": 1000 * negocios, "vol_financeiro": premio * 1000 * negocios, "fatcot": 1,
+        **_comuns(d),
+    }  # fmt: skip
+
+
+@cache
+def _cadeia_ampla() -> tuple[pl.DataFrame, pl.DataFrame]:
+    linhas = []
+    for ticker, tipo, strike, vencimento, negocios, primeiro, ultimo in CADEIA_AMPLA:
+        k = D(strike)
+        for i in range(primeiro, ultimo + 1):
+            if b.PREGOES[i] <= vencimento:
+                linhas.append(linha_opcao(b.PREGOES[i], ticker, tipo, k, vencimento, _premio(tipo, k, vencimento, i),
+                                          negocios))  # fmt: skip
+    opcoes = _quadro("opcoes", linhas)
+    return opcoes, b._opcoes_gregas(opcoes)
+
+
+def com_cadeia_ampla(tabelas: Mapping[str, pl.DataFrame]) -> dict[str, pl.DataFrame]:
+    """Cópia das `tabelas` com as séries de `CADEIA_AMPLA` (prêmios de Black-Scholes no sorriso de `_vol_sintetica`)
+    e as gregas delas pelo cálculo do PRD #1 (as mesmas convenções das séries do brinquedo)."""
+    opcoes, gregas = _cadeia_ampla()
+    return {
+        **tabelas,
+        "opcoes": pl.concat([tabelas["opcoes"], opcoes]),
+        "opcoes_gregas": pl.concat([tabelas["opcoes_gregas"], gregas]),
+    }
+
+
 @cache
 def _quadros() -> dict[str, pl.DataFrame]:
     q = b.quadros()
@@ -512,8 +605,25 @@ def com_canarios(tabelas: Mapping[str, pl.DataFrame], depois_de: date) -> dict[s
         data=lib, ticker="CNRYA99", vencimento=CANARIO_DATA, strike=CANARIO_VALOR, fechamento=CANARIO_VALOR,
         **_comuns(lib),
     )  # fmt: skip
-    saida["opcoes"] = pl.concat([saida["opcoes"], _quadro("opcoes", [opcao])])
+    # Série lançada depois de D que passaria em todos os filtros da cadeia (negócios, strike perto do dinheiro,
+    # vencimento mensal próximo), com gregas calculadas: se a leitura vazasse, entraria na cadeia e no resumo de vol.
+    novas = [opcao]
+    gregas = [_gregas_canario(lib, "CNRYA99")]
+    for p in futuros:
+        novas.append(linha_opcao(p, CANARIO_SERIE, "call", D("22.00"), ABRIL, CANARIO_VALOR, 500))
+        gregas.append(_gregas_canario(p, CANARIO_SERIE))
+    saida["opcoes"] = pl.concat([saida["opcoes"], _quadro("opcoes", novas)])
+    saida["opcoes_gregas"] = pl.concat([saida["opcoes_gregas"], _quadro("opcoes_gregas", gregas)])
     return saida
+
+
+def _gregas_canario(d: date, ticker: str) -> dict[str, Any]:
+    """Linha de `opcoes_gregas` calculada (vol canário) para uma série canário de PETR4."""
+    return {
+        "data": d, "ticker": ticker, "objeto_ticker": "PETR4", "spot": D("22.00"), "du_venc": 20, "taxa": 0.1,
+        "vp_dividendos": 0.0, "moneyness": 1.0, "iv": float(CANARIO_VALOR), "delta": 0.25, "gama": 0.1,
+        "theta": -0.01, "vega": 0.02, "modelo": "black_scholes", "situacao": "calculada", **_comuns(d),
+    }  # fmt: skip
 
 
 def gravar(data_dir: Path, tabelas: Mapping[str, pl.DataFrame] | None = None, *, apta: bool = True) -> Config:

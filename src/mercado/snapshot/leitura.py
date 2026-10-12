@@ -7,8 +7,14 @@
 - `ler_mercado`: preços ajustados por proventos até D, técnicos (inclusive do IBOV), indicadores fundamentalistas e
   cadastro das companhias;
 - `ler_agenda`: Eventos (IPE) recentes das companhias do Universo e da carteira, proventos recentes e anunciados e
-  vencimentos de opções;
-- `ler_macro`: séries macro, Focus (último e `DIAS_FOCUS_ANTERIOR` dias antes) e a curva do Tesouro.
+  os próximos vencimentos de opções de **qualquer tipo** (semanais inclusive, sem filtro de moneyness: a agenda do
+  que vence; a cadeia de `ler_opcoes` só mostra vencimentos mensais e é outra pergunta);
+- `ler_macro`: séries macro, Focus (último e `DIAS_FOCUS_ANTERIOR` dias antes) e a curva do Tesouro;
+- `ler_opcoes`: para cada objeto de opções, uma leitura de `BaseEm.opcoes` (com as gregas do pregão) desde
+  `opcoes.PREGOES_HISTORICO_IV` pregões antes, dividida em polars nas séries negociadas nos últimos
+  `opcoes.PREGOES_NEGOCIO_OPCOES` pregões com vencimento depois de D e nas vols calculadas perto do dinheiro da
+  janela inteira; mais o fechamento bruto do objeto, os proventos em dinheiro anunciados e a volatilidade histórica
+  dos técnicos; a análise (filtro e volatilidade) é de `snapshot.opcoes`.
 
 Toda leitura é da `base` (que só vê o liberado até D) e nada vem do relógio do sistema. `pregoes_ate(base)` é a
 lista de pregões da base até D (o último precisa ser D: a Data de decisão é o fechamento de um pregão). Os
@@ -25,14 +31,15 @@ from decimal import Decimal
 import polars as pl
 
 from mercado.pit.base_em import BaseEm
+from mercado.regras import opcoes as regras_opcoes
+from mercado.regras.ajuste import TIPOS_EM_DINHEIRO
 from mercado.regras.calendario import DataNaoEPregao
+from mercado.snapshot import opcoes as op
 from mercado.snapshot.conta import ContaView
 from mercado.snapshot.tecnicos import PREGOES_DE_HISTORICO, calcular_tecnicos, tecnicos_da_serie
 
 PREGOES_EVENTOS = 21
 """Janela dos Eventos (IPE) de `eventos.md`, em pregões até D."""
-PREGOES_NEGOCIO_OPCOES = 5
-"""Séries de opções negociadas nesta janela (pregões até D) entram nos vencimentos."""
 VENCIMENTOS_POR_OBJETO = 3
 DIAS_PROVENTOS_RECENTES = 365
 """Proventos com data-com nesta janela (dias corridos até D) entram, além dos anunciados (alguma data depois de D)."""
@@ -80,7 +87,9 @@ class Agenda:
     proventos: pl.DataFrame
     """Proventos dos `ativos` com data-com nos últimos `DIAS_PROVENTOS_RECENTES` dias ou alguma data depois de D."""
     vencimentos: pl.DataFrame
-    """Os próximos `VENCIMENTOS_POR_OBJETO` vencimentos (depois de D) de cada objeto, com as séries negociadas."""
+    """Os próximos `VENCIMENTOS_POR_OBJETO` vencimentos (depois de D) de cada objeto com séries negociadas nos últimos
+    `opcoes.PREGOES_NEGOCIO_OPCOES` pregões, de qualquer tipo (semanais inclusive; coluna `mensal` pela
+    `regras.opcoes.eh_vencimento_mensal_aproximado`)."""
 
 
 @dataclass(frozen=True)
@@ -115,6 +124,8 @@ class Dados:
     mercado: Mercado
     agenda: Agenda
     macro: Macro
+    opcoes: dict[str, op.OpcoesObjeto]
+    """A análise das opções de cada objeto (`selecao.objetos`, na mesma ordem)."""
 
 
 # --- auxiliares ----------------------------------------------------------------------------------------------------
@@ -182,7 +193,11 @@ def ler_agenda(base: BaseEm, d: date, pregoes: Sequence[date], selecao: Selecao,
         "GROUP BY objeto_ticker, vencimento "
         "QUALIFY row_number() OVER (PARTITION BY objeto_ticker ORDER BY vencimento) <= ? "
         "ORDER BY objeto_ticker, vencimento",
-        [list(selecao.objetos), inicio_janela(pregoes, PREGOES_NEGOCIO_OPCOES), d, VENCIMENTOS_POR_OBJETO],
+        [list(selecao.objetos), inicio_janela(pregoes, op.PREGOES_NEGOCIO_OPCOES), d, VENCIMENTOS_POR_OBJETO],
+    ).with_columns(  # até len(objetos) × VENCIMENTOS_POR_OBJETO linhas: a regra em Python por linha é barata
+        pl.col("vencimento")
+        .map_elements(regras_opcoes.eh_vencimento_mensal_aproximado, return_dtype=pl.Boolean)
+        .alias("mensal")
     )
     return Agenda(eventos=eventos, proventos=proventos, vencimentos=vencimentos)
 
@@ -210,6 +225,46 @@ def ler_macro(base: BaseEm) -> Macro:
     )
 
 
+def _cadeia_lida(
+    base: BaseEm, d: date, pregoes: Sequence[date], objeto: str, vols: tuple[float | None, float | None]
+) -> op.CadeiaLida:
+    inicio = inicio_janela(pregoes, op.PREGOES_NEGOCIO_OPCOES)
+    spot = base.precos([objeto], desde=inicio).sort("data").tail(1)
+    proventos = base.proventos([objeto]).filter(
+        pl.col("tipo").is_in(list(TIPOS_EM_DINHEIRO))
+        & ((pl.col("data_ex") > d) | (pl.col("data_ex").is_null() & (pl.col("data_com") >= d)))
+    )
+    opcoes = base.opcoes(objeto, desde=inicio_janela(pregoes, op.PREGOES_HISTORICO_IV))
+    linhas = opcoes.filter((pl.col("data") >= inicio) & (pl.col("vencimento") > d))
+    historico = opcoes.filter(
+        (pl.col("situacao") == op.SITUACAO_CALCULADA)
+        & pl.col("iv").is_not_null()
+        & pl.col("moneyness").is_between(op.MONEYNESS_MINIMO, op.MONEYNESS_MAXIMO, closed="both")
+    )
+    return op.CadeiaLida(
+        objeto=objeto,
+        spot=spot["fechamento"][0] if spot.height else None,
+        data_spot=spot["data"][0] if spot.height else None,
+        linhas=linhas.select(op.SCHEMA_LINHAS.names()).cast(op.SCHEMA_LINHAS),
+        historico=historico.select(op.SCHEMA_HISTORICO.names()).cast(op.SCHEMA_HISTORICO),
+        proventos=proventos.select(op.SCHEMA_PROVENTOS.names()).cast(op.SCHEMA_PROVENTOS),
+        vol21=vols[0],
+        vol63=vols[1],
+    )
+
+
+def ler_opcoes(
+    base: BaseEm, d: date, pregoes: Sequence[date], selecao: Selecao, tecnicos: pl.DataFrame
+) -> dict[str, op.OpcoesObjeto]:
+    """A análise das opções (`snapshot.opcoes.analisar`) de cada objeto de `selecao.objetos`, na mesma ordem, com a
+    volatilidade histórica de `tecnicos` (`tecnicos.SCHEMA_TECNICOS`)."""
+    vols = {r["ticker"]: (r["vol21"], r["vol63"]) for r in tecnicos.iter_rows(named=True)}
+    return {
+        obj: op.analisar(_cadeia_lida(base, d, pregoes, obj, vols.get(obj, (None, None))), d, pregoes)
+        for obj in selecao.objetos
+    }
+
+
 def ler(base: BaseEm, d: date, conta: ContaView) -> Dados:
     """Os `Dados` do Snapshot de `d` (`DataNaoEPregao` se `d` não é o último pregão da base)."""
     pregoes = pregoes_ate(base)
@@ -224,4 +279,5 @@ def ler(base: BaseEm, d: date, conta: ContaView) -> Dados:
         mercado=mercado,
         agenda=ler_agenda(base, d, pregoes, selecao, mercado.empresas),
         macro=ler_macro(base),
+        opcoes=ler_opcoes(base, d, pregoes, selecao, mercado.tecnicos),
     )

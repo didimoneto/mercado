@@ -17,10 +17,13 @@ from mercado.regras.opcoes import (
     dias_uteis_ate_vencimento,
     dividendo_ate_vencimento,
     eh_vencimento_mensal,
+    eh_vencimento_mensal_aproximado,
+    eh_vencimento_trimestral,
     exercicio_antecipado_por_dividendo,
     exercicio_no_vencimento,
     expr_eh_opcao_de_acao,
     expr_estilo,
+    expr_moneyness,
     expr_tipo,
     moneyness,
     regra_vencimento,
@@ -145,6 +148,16 @@ def test_moneyness_e_strike_sobre_spot() -> None:
         moneyness(Decimal(10), Decimal(0))
 
 
+def test_expr_moneyness_vetorizado_e_spot_positivo() -> None:
+    df = pl.DataFrame({"strike": [28.0, 35.0, 38.5]})
+    assert df.select(expr_moneyness(pl.col("strike"), Decimal("35")))["strike"].to_list() == pytest.approx(
+        [0.8, 1.0, 1.1]
+    )
+    for spot in (Decimal(0), Decimal(-1)):
+        with pytest.raises(ValueError, match="positivo"):
+            expr_moneyness(pl.col("strike"), spot)
+
+
 # --- Vencimento e exercício por época (backtest, Tarefa 1.0) ---------------------------------------------
 
 # Dias de semana sem pregão usados nos casos abaixo (feriados reais).
@@ -218,6 +231,50 @@ def test_vencimento_padrao_com_feriado(cal_historico: Calendario, ano: int, mes:
 )
 def test_eh_vencimento_mensal(cal_historico: Calendario, vencimento: date, mensal: bool) -> None:
     assert eh_vencimento_mensal(vencimento, cal_historico) is mensal
+
+
+@pytest.mark.parametrize(
+    ("vencimento", "mensal"),
+    [
+        (date(2020, 6, 15), True),  # 3ª segunda sem feriado
+        (date(2014, 4, 22), True),  # 3ª segunda feriado (Tiradentes): o pregão seguinte, DATVEN real
+        (date(2022, 4, 14), True),  # 3ª sexta feriado (Sexta-feira Santa): o pregão anterior, DATVEN real
+        (date(2017, 2, 22), True),  # caso hipotético: nominal + 2 dias continua dentro da tolerância
+        (date(2021, 2, 22), True),  # exceção de carnaval da B3 (adiado uma semana)
+        (date(2021, 2, 15), False),  # no mês da exceção, a data nominal não é o mensal
+        (date(2010, 2, 8), True),  # exceção (antecipado uma semana)
+        (date(2023, 6, 16), True),  # 3ª sexta
+        (date(2024, 3, 15), True),
+        (date(2024, 3, 22), False),  # semanal depois do mensal (4ª sexta)
+        (date(2024, 3, 8), False),  # semanal antes do mensal (2ª sexta)
+        (date(2025, 8, 22), False),
+        (date(2024, 2, 9), False),  # semanal na semana anterior ao carnaval
+    ],
+)
+def test_eh_vencimento_mensal_aproximado(vencimento: date, mensal: bool) -> None:
+    assert eh_vencimento_mensal_aproximado(vencimento) is mensal
+
+
+def test_mensal_aproximado_bate_com_o_exato_no_calendario_historico(cal_historico: Calendario) -> None:
+    for ano, mes in [(2014, 4), (2020, 6), (2021, 2), (2022, 4), (2023, 6)]:
+        exato = vencimento_padrao(ano, mes, cal_historico)
+        assert eh_vencimento_mensal_aproximado(exato)
+        assert not eh_vencimento_mensal_aproximado(exato + timedelta(days=7))
+        assert not eh_vencimento_mensal_aproximado(exato - timedelta(days=7))
+
+
+@pytest.mark.parametrize(
+    ("vencimento", "trimestral"),
+    [
+        (date(2015, 9, 21), True),
+        (date(2024, 6, 21), True),
+        (date(2024, 12, 20), True),
+        (date(2024, 3, 22), False),  # semanal de março
+        (date(2024, 4, 19), False),  # mensal fora de mar/jun/set/dez
+    ],
+)
+def test_eh_vencimento_trimestral(vencimento: date, trimestral: bool) -> None:
+    assert eh_vencimento_trimestral(vencimento) is trimestral
 
 
 def test_excecao_de_carnaval_nao_contraria_o_calendario() -> None:

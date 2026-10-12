@@ -115,21 +115,29 @@ def tabela(cabecalho: Sequence[str], linhas: Sequence[Sequence[str]]) -> str:
     return "\n".join(saida)
 
 
+def quantas_cabem(linhas: Sequence[Sequence[str]], limite_chars: int) -> int:
+    """Quantas das primeiras `linhas` de uma tabela cabem em `limite_chars` caracteres."""
+    usado = 0
+    for n, linha in enumerate(linhas):
+        usado += sum(len(c) + 3 for c in linha) + 2
+        if usado > limite_chars:
+            return n
+    return len(linhas)
+
+
+def linha_de_aviso(omitidas: int, rotulo: str, colunas: int, *, feminino: bool = False) -> list[str]:
+    """A linha final de uma tabela cortada pelo orçamento: quantos `rotulo` ficaram de fora."""
+    participio = "omitidas" if feminino else "omitidos"
+    return [f"… {omitidas} {rotulo} {participio} pelo orçamento de tamanho", *([""] * (colunas - 1))]
+
+
 def tabela_cortada(cabecalho: Sequence[str], linhas: Sequence[Sequence[str]], limite_chars: int, rotulo: str) -> str:
     """Tabela com as primeiras `linhas` que cabem em `limite_chars` e, se alguma ficou de fora, uma linha final
     avisando quantas (o orçamento de tamanho manda; a ordem das linhas diz quais ficam)."""
-    cabidas: list[Sequence[str]] = []
-    usado = 0
-    for linha in linhas:
-        tamanho = sum(len(c) + 3 for c in linha) + 2
-        if usado + tamanho > limite_chars:
-            break
-        cabidas.append(linha)
-        usado += tamanho
-    omitidas = len(linhas) - len(cabidas)
-    if omitidas:
-        aviso = [f"… {omitidas} {rotulo} omitidos pelo orçamento de tamanho", *([""] * (len(cabecalho) - 1))]
-        cabidas.append(aviso)
+    n = quantas_cabem(linhas, limite_chars)
+    cabidas = list(linhas[:n])
+    if n < len(linhas):
+        cabidas.append(linha_de_aviso(len(linhas) - n, rotulo, len(cabecalho)))
     return tabela(cabecalho, cabidas)
 
 

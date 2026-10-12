@@ -1,7 +1,8 @@
 """O `resumo.md` do Snapshot (≤ `gerar.ORCAMENTO_RESUMO` tokens aproximados), feito para ser lido sem abrir os
 detalhes: aviso de simulação no topo; mercado (IBOV, volatilidade, amplitude), macro (juros, inflação, câmbio, Focus,
-curva), o Universo ranqueado com técnicos e fundamentos principais, Eventos recentes e próximos (proventos,
-vencimentos de opções) e a carteira (posições, P&L, Teses, stops e alvos, dias em aberto, exposição e margem pelas
+curva), o Universo ranqueado com técnicos e fundamentos principais, as opções de cada objeto (próximo vencimento, IV
+ATM, IV de referência e percentil; `snapshot.opcoes_md`), Eventos recentes e próximos (proventos, vencimentos de
+opções) e a carteira (posições, P&L, Teses, stops e alvos, dias em aberto, exposição e margem pelas
 Regras de risco).
 """
 
@@ -16,6 +17,7 @@ from mercado.snapshot import secoes
 from mercado.snapshot.celulas import cdi_anual, como_float, por_ticker, relativo
 from mercado.snapshot.conta import CONVICCAO_MAXIMA, ContaView
 from mercado.snapshot.leitura import TITULOS_CURVA, Dados, Macro, Mercado, Selecao, inicio_janela
+from mercado.snapshot.opcoes_md import secao_opcoes_resumo
 from mercado.snapshot.tabelas import CABECALHO_PROVENTOS, focus_tabela, prazo_anos, proventos_linhas
 
 PREGOES_EVENTOS_RESUMO = 5
@@ -227,7 +229,7 @@ def _secao_eventos(dados: Dados) -> list[str]:
             f"{f.data(r['vencimento'])} ({(r['vencimento'] - d).days} dias corridos; {', '.join(r['objeto'])})"
             for r in proximos.iter_rows(named=True)
         ]
-        linhas += ["", "Próximos vencimentos de opções: " + "; ".join(itens) + "."]
+        linhas += ["", "Próximos vencimentos de opções (qualquer tipo, semanais inclusive): " + "; ".join(itens) + "."]
     return [*linhas, "", "Mais em `eventos.md`.", ""]
 
 
@@ -270,12 +272,14 @@ def _secao_carteira(conta: ContaView) -> list[str]:
 def resumo_md(dados: Dados, conta: ContaView, schema: str) -> str:
     linhas = f.cabecalho(f"Snapshot de {f.data(dados.d)}", dados.d)
     linhas += [
-        f"Schema do Snapshot: {schema}. Detalhes: `macro.md`, `carteira.md`, `eventos.md` e `ativos/<TICKER>.md`.",
+        f"Schema do Snapshot: {schema}. Detalhes: `macro.md`, `carteira.md`, `eventos.md`, `ativos/<TICKER>.md` e "
+        "`opcoes/<OBJETO>.md`.",
         "",
     ]
     linhas += _secao_mercado(dados.d, dados.selecao, dados.mercado)
     linhas += _secao_macro(dados)
     linhas += _secao_universo(dados.selecao, dados.mercado)
+    linhas += secao_opcoes_resumo(dados.selecao.objetos, dados.opcoes)
     linhas += _secao_eventos(dados)
     linhas += _secao_carteira(conta)
     return f.documento(linhas)

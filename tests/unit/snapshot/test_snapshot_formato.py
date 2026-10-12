@@ -56,3 +56,17 @@ def test_tokens_aprox_conservador():
     assert f.tokens_aprox("") == 0
     assert f.tokens_aprox("abc") == 1
     assert f.tokens_aprox("abcd") == 2
+
+
+def test_quantas_cabem_e_tabela_cortada():
+    linhas = [["a" * 10, "b"], ["c" * 10, "d"], ["e" * 10, "f"]]  # cada linha: 13 + 4 + 2 = 19 caracteres
+    assert f.quantas_cabem(linhas, 38) == 2 and f.quantas_cabem(linhas, 37) == 1
+    assert f.quantas_cabem(linhas, 1000) == 3 and f.quantas_cabem([], 0) == 0
+    cortada = f.tabela_cortada(["X", "Y"], linhas, 38, "itens")
+    assert cortada.splitlines()[-1] == "| … 1 itens omitidos pelo orçamento de tamanho |  |"
+    assert "omitidos" not in f.tabela_cortada(["X", "Y"], linhas, 1000, "itens")
+
+
+def test_linha_de_aviso_concorda_em_genero():
+    assert f.linha_de_aviso(3, "séries", 3, feminino=True) == ["… 3 séries omitidas pelo orçamento de tamanho", "", ""]
+    assert f.linha_de_aviso(2, "Eventos", 1) == ["… 2 Eventos omitidos pelo orçamento de tamanho"]

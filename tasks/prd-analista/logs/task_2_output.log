@@ -1,0 +1,41 @@
+# Log da Tarefa 2 - Opções no Snapshot
+Data: 2026-10-11T23:42:36-03:00
+Status: completed
+
+## Resumo da Execucao
+- Etapa 0: sem conflito PRD/TechSpec/ADRs; Tarefa 1 completed. Context7 indisponível (introspecção).
+- `snapshot/opcoes.py`: análise pura (filtro por liquidez 5 pregões, vencimentos mensais 2 próximos + 1º trimestral,
+  moneyness 80–120% pelo fechamento bruto; IV ATM, skew 25Δ, estrutura a termo, IV de referência e percentil em 252
+  pregões; proventos em dinheiro até o último vencimento).
+- `leitura.ler_opcoes` (SQL com janela de data sobre `opcoes`/`opcoes_gregas`, fechamento bruto, proventos) →
+  `Dados.opcoes`; `opcoes_md.opcoes_md` gera `opcoes/<OBJETO>.md` para todo objeto (com "Sem séries líquidas" quando
+  vazio); `## Opções` no resumo; orçamento dinâmico por vencimento (teto 2900 tokens) com corte das menos líquidas.
+- Scanner: locais novos (`resumo.md`/`## Opções` para vencimentos; `opcoes/<TICKER>.md`/`DIVIDENDOS_OPCOES` para
+  proventos). Gregas como Δ Γ Θ ν (os nomes são notas em staging que o scanner trata como ocultas).
+- Base sintética: `com_cadeia_ampla` (+15 séries com gregas do PRD #1), `D_CADEIA`, `linha_opcao`; canário de opção
+  `CNRYD22`. Teste de canários roda sobre a cadeia ampla.
+- Pendências registradas: formato das opções (schema 1) e política do scanner × notas em staging.
+
+## Arquivos Modificados
+- Novos: src/mercado/snapshot/opcoes.py, src/mercado/snapshot/opcoes_md.py,
+  tests/unit/snapshot/test_snapshot_opcoes.py, tests/unit/snapshot/test_snapshot_opcoes_md.py,
+  tests/integracao/snapshot/test_snapshot_cadeia_opcoes.py, tasks/prd-analista/memory/task_2.md,
+  tasks/prd-analista/2_task_verification.md
+- Modificados: src/mercado/snapshot/{leitura,gerar,resumo,secoes,conhecidas,detalhes,formato}.py,
+  tests/fixtures/base_sintetica/{__init__.py,LEIAME.md}, tests/unit/snapshot/{test_snapshot_gerar,
+  test_snapshot_conhecidas,test_snapshot_formato}.py, tests/integracao/snapshot/test_snapshot_canarios.py,
+  tasks/PENDENCIAS.md, tasks/prd-analista/{2_task.md,tasks.md,memory/MEMORY.md}
+
+## Testes Executados
+- uv run pytest -q: 2697 passed, 6 failed (as mesmas 6 pré-existentes do Vault real do baseline; baseline 2662 testes)
+- uv run pytest tests/unit/snapshot tests/integracao/snapshot: 133 passed (após o teste de controle do canário de opção)
+- uv run pytest -m lento tests/integracao/snapshot/test_snapshot_base_real.py: 1 passed (20 datas reais, scanner limpo,
+  maior opcoes/*.md 2893 tokens)
+- ruff check / ruff format --check / mypy: limpos
+
+## Erros Encontrados
+- Base real: scanner apontou "delta/gama/theta/vega" (notas em staging do Lote derivativos-001) → notação Δ Γ Θ ν e
+  pendência sobre a política do scanner.
+- Base real: opcoes/BBDC4.md com ~3019 tokens (limite fixo por vencimento) → orçamento dinâmico com teto de 2900.
+- Colisão de basename entre teste de unidade e de integração (test_snapshot_opcoes.py) → integração renomeada para
+  test_snapshot_cadeia_opcoes.py.

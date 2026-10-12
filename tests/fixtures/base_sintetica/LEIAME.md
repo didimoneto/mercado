@@ -20,12 +20,23 @@ Cópia das tabelas com linhas a mais no fim de uma tabela (colunas do schema can
 Eventos, `s.evento(protocolo, ticker, entrega, liberado, categoria, tipo, assunto, referencia)` monta a linha:
 `s.gravar(dir, s.acrescentar(s.quadros(), "eventos", [s.evento(...)]))`.
 
+## Cadeia de opções ampla (`s.com_cadeia_ampla(quadros)`)
+
+Cópia com as séries de `s.CADEIA_AMPLA` sobre PETR4 (abril, maio, junho e setembro de 2012 e uma semanal em
+2012-04-09), prêmios de Black-Scholes num sorriso com skew de put (`_vol_sintetica`) e as gregas pelo cálculo do PRD #1
+(`b._opcoes_gregas`). Casos para o filtro da cadeia em `s.D_CADEIA` (2012-03-01, PETR4 a 22,05): strikes fora de
+80–120%, série sem negócio nos últimos 5 pregões, série lançada depois de D, semanal, 3º vencimento mensal (maio) e 2º
+trimestral (setembro). A cadeia filtrada esperada está no docstring de `CADEIA_AMPLA`. Opcional: a base canônica não
+muda. `s.linha_opcao(...)` monta uma linha de `opcoes` sobre PETR4 para casos a mais.
+
 ## Canários (`s.com_canarios(quadros, depois_de=D)`)
 
 Tudo o que só é liberado depois de D ganha marcadores (`s.CANARIOS`): `CNRY3` (preços depois de D, Universo do mês
 seguinte, provento), 987654,32 (preços, índices, opções, macro, Focus e demonstrações liberados depois de D; IV das
 gregas), "CANARIO" (Evento entregue em D e liberado no pregão seguinte, FCA novo de PETR4), 15/07/2031 (data de
-referência do Evento, pagamento do provento, vencimento da série `CNRYA99`). Inclui os casos em que a data do dado é
+referência do Evento, pagamento do provento, vencimento da série `CNRYA99`) e `CNRYD22` (série de PETR4 lançada
+depois de D, strike 22, vencimento de abril, 500 negócios por pregão e gregas calculadas com vol canário: passaria em
+todos os filtros da cadeia de opções se a leitura vazasse). Inclui os casos em que a data do dado é
 até D mas a liberação é depois (provento de PETR4 aprovado em D com data-com até D; Evento entregue em D; reapresentação
 versão 2 de todo ITR/DFP já liberado). Nada liberado até D muda: o Snapshot de D sobre a base com canários é byte a
 byte igual ao da base limpa (`tests/integracao/snapshot/test_snapshot_canarios.py`).

@@ -26,7 +26,6 @@ from mercado.snapshot.celulas import cdi_anual, como_float, por_ticker
 from mercado.snapshot.conta import CONVICCAO_MAXIMA, ContaView, PosicaoView
 from mercado.snapshot.leitura import (
     PREGOES_EVENTOS,
-    PREGOES_NEGOCIO_OPCOES,
     Agenda,
     Dados,
     Macro,
@@ -34,6 +33,7 @@ from mercado.snapshot.leitura import (
     Selecao,
     inicio_janela,
 )
+from mercado.snapshot.opcoes import PREGOES_NEGOCIO_OPCOES
 from mercado.snapshot.tabelas import CABECALHO_PROVENTOS, focus_tabela, prazo_anos, proventos_linhas
 
 PREGOES_DIARIOS = 63
@@ -242,15 +242,27 @@ def eventos_md(d: date, pregoes: Sequence[date], agenda: Agenda) -> str:
             ),
             "",
         ]
-    linhas += [f"{secoes.VENCIMENTOS_OPCOES} (séries negociadas nos últimos {PREGOES_NEGOCIO_OPCOES} pregões)", ""]
+    linhas += [
+        f"{secoes.VENCIMENTOS_OPCOES} (séries negociadas nos últimos {PREGOES_NEGOCIO_OPCOES} pregões)",
+        "",
+        "Os próximos vencimentos de cada objeto, de qualquer tipo (semanais inclusive) e sem filtro de strike; a "
+        "cadeia de `opcoes/<OBJETO>.md` só mostra vencimentos mensais.",
+        "",
+    ]
     if agenda.vencimentos.is_empty():
         linhas += ["Nenhum.", ""]
     else:
         linhas += [
             f.tabela(
-                ["Objeto", "Vencimento", "Dias corridos", "Séries"],
+                ["Objeto", "Vencimento", "Tipo", "Dias corridos", "Séries"],
                 [
-                    [str(r["objeto"]), f.data(r["vencimento"]), str((r["vencimento"] - d).days), str(r["series"])]
+                    [
+                        str(r["objeto"]),
+                        f.data(r["vencimento"]),
+                        "mensal" if r["mensal"] else "semanal",
+                        str((r["vencimento"] - d).days),
+                        str(r["series"]),
+                    ]
                     for r in agenda.vencimentos.iter_rows(named=True)
                 ],
             ),

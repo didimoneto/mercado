@@ -1,5 +1,5 @@
 ---
-status: pending
+status: completed
 title: "Tarefa 2.0: Opções no Snapshot"
 type: agent
 complexity: medium
@@ -24,11 +24,11 @@ Adicionar ao Snapshot as cadeias de opções dos objetos do Universo, filtradas 
 
 ## Subtarefas
 
-- [ ] 2.1 Filtro com testes (liquidez, prazo, moneyness, objeto sem séries)
-- [ ] 2.2 IV ATM, skew 25Δ, termo e percentil com testes em cadeia sintética
-- [ ] 2.3 Renderização e orçamento com testes
-- [ ] 2.4 Canários estendidos a séries de opções futuras
-- [ ] 2.5 Rodar todos os testes
+- [x] 2.1 Filtro com testes (liquidez, prazo, moneyness, objeto sem séries)
+- [x] 2.2 IV ATM, skew 25Δ, termo e percentil com testes em cadeia sintética
+- [x] 2.3 Renderização e orçamento com testes
+- [x] 2.4 Canários estendidos a séries de opções futuras
+- [x] 2.5 Rodar todos os testes
 
 ## Detalhes de Implementação
 
@@ -41,8 +41,8 @@ Ver techspec: `snapshot/opcoes.py` em "Visão Geral dos Componentes"; gregas do 
 
 ## Testes da Tarefa
 
-- [ ] Testes de unidade: filtro, métricas de volatilidade, render
-- [ ] Testes de integração: Snapshot completo com opções na base sintética; canários
+- [x] Testes de unidade: filtro, métricas de volatilidade, render
+- [x] Testes de integração: Snapshot completo com opções na base sintética; canários
 
 <critical>SEMPRE CRIE E EXECUTE OS TESTES DA TAREFA ANTES DE CONSIDERÁ-LA FINALIZADA</critical>
 

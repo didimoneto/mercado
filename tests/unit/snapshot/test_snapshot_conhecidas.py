@@ -38,9 +38,10 @@ def test_provento_anunciado_so_nos_locais_do_proprio_ticker(cfg_base: Config):
     assert data_com.locais == (
         Local(arquivo="ativos/BBDC4.md", secao="## Proventos"),
         Local(arquivo="eventos.md", secao="## Proventos"),
+        Local(arquivo="opcoes/BBDC4.md", secao="## Dividendos, JCP e rendimentos até os vencimentos"),
         Local(arquivo="resumo.md", secao="## Agenda"),
     )
-    assert not any(local.arquivo == "ativos/VALE3.md" for x in conhecidas for local in x.locais)
+    assert not any(local.arquivo in ("ativos/VALE3.md", "opcoes/VALE3.md") for x in conhecidas for local in x.locais)
 
 
 def test_scanner_aponta_a_data_com_no_ativo_de_outro_ticker(cfg_base: Config):
