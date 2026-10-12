@@ -4,6 +4,7 @@ novo o mesmo pregão não muda nenhum byte; as duas fases (fechamento, depois as
 
 from __future__ import annotations
 
+import shutil
 from collections import defaultdict
 from datetime import date
 from pathlib import Path
@@ -14,6 +15,7 @@ from typer.testing import CliRunner
 
 from mercado.backtest.avanco import (
     ARQUIVO_ESTADO,
+    ARQUIVO_ORDENS,
     ARQUIVOS_CONTA,
     ContaEmUso,
     ContaInexistente,
@@ -22,6 +24,7 @@ from mercado.backtest.avanco import (
     avancar_conta,
     criar_conta,
     ler_conta,
+    ler_conta_e_ordens,
 )
 from mercado.backtest.config import cfg_backtest_padrao
 from mercado.backtest.estado import OrdensDeVariosPregoes, OrdensDivergentes, PregaoForaDeOrdem
@@ -272,6 +275,32 @@ def test_ler_conta_no_meio_da_troca_so_le(tmp_path: Path, base: Config):
         fcntl.flock(trava.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
         assert ler_conta(diretorio).inicio == P[0]
         assert not diretorio.exists() and afastado.is_dir()
+
+
+def test_ler_conta_e_ordens_le_os_dois_da_mesma_copia(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+    """A troca termina entre a leitura do estado (na cópia afastada) e a das Ordens: as duas vêm da Conta nova, nunca
+    o estado de um lado com as Ordens do outro."""
+    diretorio = tmp_path / "conta"
+    criar_conta(diretorio, CFG, P[0])
+    afastado = diretorio_afastado(diretorio)
+    diretorio.rename(afastado)  # o instante entre os dois `rename` da troca
+    nova = tmp_path / "nova"
+    criar_conta(nova, CFG, P[1])
+    escrever_ordens(nova / ARQUIVO_ORDENS, _ordens()[:1])
+    ler_texto = Path.read_text
+    trocou: list[bool] = []
+
+    def read_text(caminho: Path, *args, **kwargs) -> str:  # type: ignore[no-untyped-def]
+        texto = ler_texto(caminho, *args, **kwargs)
+        if caminho == afastado / ARQUIVO_ESTADO and not trocou:  # o avanço termina a troca logo depois
+            nova.rename(diretorio)
+            shutil.rmtree(afastado)
+            trocou.append(True)
+        return texto
+
+    monkeypatch.setattr(Path, "read_text", read_text)
+    estado, ordens = ler_conta_e_ordens(diretorio)
+    assert trocou and estado.inicio == P[1] and len(ordens.ordens) == 1
 
 
 def test_troca_interrompida_e_desfeita_no_proximo_avanco(tmp_path: Path, base: Config):

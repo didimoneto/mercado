@@ -74,7 +74,7 @@ from pydantic import ValidationError
 
 from mercado.arquivos import gravar_atomico
 from mercado.config import COPIAS_VAULT_PADRAO
-from mercado.regras.calendario import Calendario
+from mercado.regras.calendario import Calendario, DataNaoEPregao
 from mercado.vault.nota import (
     PASTA_STAGING,
     Link,
@@ -108,10 +108,6 @@ class VazamentoNaCopia(RuntimeError):
         self.ocorrencias = ocorrencias
         lista = "; ".join(f"{arquivo}: '{nome}'" for arquivo, nome in ocorrencias)
         super().__init__(f"a cópia do Vault mencionaria notas ocultas em D: {lista}")
-
-
-class DataNaoEPregao(ValueError):
-    """A Data de decisão D não é pregão: a regra "data sem hora vale a partir do pregão seguinte" pede um pregão."""
 
 
 class CacheInvalido(RuntimeError):
@@ -445,6 +441,37 @@ def _gravar(destino: Path, d: date, digest: str, arquivos: dict[str, bytes], ori
     return final
 
 
+def _visiveis(raiz: Path, d: date, politica_licoes: PoliticaLicoes) -> dict[str, tuple[Nota, ModeloNota]]:
+    """As notas do Vault visíveis em `d` (nome → nota e modelo validado); frontmatter inválido não entra."""
+    visiveis: dict[str, tuple[Nota, ModeloNota]] = {}
+    for nome, nota in carregar_vault(raiz).items():
+        try:
+            modelo = validar_nota(nota)
+        except FrontmatterInvalido:
+            continue
+        if modelo_visivel_em(nota, modelo, d, politica_licoes):
+            visiveis[nome] = (nota, modelo)
+    return visiveis
+
+
+def _proibidos(raiz: Path, visiveis: Collection[str]) -> set[str]:
+    """Nome e aliases de toda nota fora da cópia, inclusive as do staging (que `carregar_vault` não lê): uma nota em
+    revisão pode ter o mesmo nome de uma visível, por isso o filtro é pelo nome e não pela lista de notas. Os Diários
+    ficam de fora (o nome deles é a data do pregão; ver o módulo)."""
+    return {
+        termo
+        for nota in listar_notas(raiz, incluir_staging=True)
+        if nota.nome not in visiveis and nota.meta.get("tipo") != "diario"
+        for termo in _termos_proibidos(nota)
+    }
+
+
+def termos_ocultos(raiz: Path, d: date, politica_licoes: PoliticaLicoes = licoes_ocultas) -> frozenset[str]:
+    """Nomes e aliases das notas ocultas em `d` (as que a cópia de `d` não traz): a lista que a guarda da cópia usa e
+    que o scanner de vazamento do Snapshot procura (`snapshot.vazamento`)."""
+    return frozenset(_proibidos(raiz, _visiveis(raiz, d, politica_licoes).keys()))
+
+
 def materializar(
     raiz: Path,
     d: date,
@@ -464,16 +491,8 @@ def materializar(
     """
     if calendario is not None and not calendario.eh_pregao(d):
         raise DataNaoEPregao(f"{d.isoformat()} não é pregão: a Data de decisão D é o fechamento de um pregão")
-    notas = carregar_vault(raiz)
+    visiveis = _visiveis(raiz, d, politica_licoes)
     anexos = anexos_por_nome(raiz)
-    visiveis: dict[str, tuple[Nota, ModeloNota]] = {}
-    for nome, nota in notas.items():
-        try:
-            modelo = validar_nota(nota)
-        except FrontmatterInvalido:
-            continue
-        if modelo_visivel_em(nota, modelo, d, politica_licoes):
-            visiveis[nome] = (nota, modelo)
     alvos = visiveis.keys() | anexos.keys()
 
     arquivos: dict[str, bytes] = {}
@@ -488,15 +507,7 @@ def materializar(
     for relativo in copiados:
         arquivos[relativo] = (raiz / relativo).read_bytes()
 
-    # Toda nota fora da cópia, inclusive as do staging (que `carregar_vault` não lê): uma nota em revisão pode
-    # ter o mesmo nome de uma visível, por isso o filtro é pelo nome e não pela lista de notas.
-    proibidos = {
-        termo
-        for nota in listar_notas(raiz, incluir_staging=True)
-        if nota.nome not in visiveis and nota.meta.get("tipo") != "diario"
-        for termo in _termos_proibidos(nota)
-    }
-    if vazamentos := _vazamentos(arquivos, proibidos):
+    if vazamentos := _vazamentos(arquivos, _proibidos(raiz, visiveis.keys())):
         raise VazamentoNaCopia(vazamentos)
 
     digest = _hash(arquivos)

@@ -32,6 +32,8 @@ estava processado com as mesmas Ordens (nada a fazer), 2 quando o avanço é rec
 pregão, pregão fora de ordem ou já processado com outras Ordens, Ordens de pregões diferentes ou com linhas inválidas,
 Conta inexistente, já existente com `--criar` ou em uso por outro avanço, configuração inválida) e 1 em erro (Ordens
 ou estado da Conta ilegíveis, calendário sem o pregão seguinte).
+
+Grupo `analista` (techspec `analista`): em `mercado.cli_analista` (códigos de saída no módulo).
 """
 
 from __future__ import annotations
@@ -71,6 +73,8 @@ from mercado.backtest.resultado import ResultadoRodada
 from mercado.backtest.rodada import PedidoRodada, RodadaGravada, rodar_e_gravar
 from mercado.backtest.splits import NOMES_SPLIT, SplitDesconhecido, SplitTravado
 from mercado.carga import log_da_carga, novo_carga_id
+from mercado.cli_analista import analista
+from mercado.cli_comum import FORMATO_DATA
 from mercado.config import AVALIACAO_PADRAO, COPIAS_VAULT_PADRAO, RUNS_AVALIACAO, VAULT_PADRAO, carregar_config
 from mercado.fontes import yahoo_conferencia
 from mercado.pit.base_em import BaseEm, BaseNaoApta
@@ -78,7 +82,7 @@ from mercado.problemas import Severidade, formatar_markdown, formatar_texto, tem
 from mercado.qualidade.estado import SAIDA_ERRO, SAIDA_NAO_APTA, codigo_de_saida
 from mercado.qualidade.execucao import executar_qualidade, gravar_qualidade
 from mercado.regras import FUSO_B3
-from mercado.regras.calendario import CalendarioIndisponivel, calendario_da_base
+from mercado.regras.calendario import CalendarioIndisponivel, DataNaoEPregao, calendario_da_base
 from mercado.tabelas.schemas import SchemaInvalido
 from mercado.vault.aprovar import ResultadoAprovacao, aprovar
 from mercado.vault.avaliacao import (
@@ -97,7 +101,7 @@ from mercado.vault.estado_lote import LoteInvalido, LoteNaoPronto, separar_topic
 from mercado.vault.guarda import ArvoreSuja, ErroGit, GuardaViolada
 from mercado.vault.integridade import PermitidosInvalido, checar_vault
 from mercado.vault.lote import ConfigLote, ResultadoLote, retomar_lote, rodar_lote
-from mercado.vault.materializar import CacheInvalido, DataNaoEPregao, VazamentoNaCopia, materializar
+from mercado.vault.materializar import CacheInvalido, VazamentoNaCopia, materializar
 from mercado.vault.nota import NomeDuplicado, carregar_vault
 from mercado.vault.nucleo import progresso
 from mercado.vault.relatorio_avaliacao import pct
@@ -117,8 +121,8 @@ vault = typer.Typer(help="Vault de conhecimento (knowledge/).", no_args_is_help=
 app.add_typer(vault, name="vault")
 backtest = typer.Typer(help="Motor de backtest (simulação; não é recomendação de investimento).", no_args_is_help=True)
 app.add_typer(backtest, name="backtest")
+app.add_typer(analista, name="analista")
 
-_FORMATO_DATA = ["%Y-%m-%d"]
 _INICIO = datetime.combine(orquestrador.INICIO, time())  # padrão de `carregar --desde`
 
 
@@ -192,7 +196,7 @@ def _executar_carga(
 @dados.command()
 def carregar(
     desde: Annotated[
-        datetime, typer.Option(formats=_FORMATO_DATA, help="Primeiro pregão da carga (AAAA-MM-DD).")
+        datetime, typer.Option(formats=FORMATO_DATA, help="Primeiro pregão da carga (AAAA-MM-DD).")
     ] = _INICIO,
     fontes: Annotated[list[str] | None, _OPCAO_FONTES] = None,
     conferir_yahoo: Annotated[bool, _OPCAO_YAHOO] = True,
@@ -257,7 +261,7 @@ def qualidade(
 @dados.command()
 def consultar(
     sql: Annotated[str, typer.Argument(help="Consulta SQL sobre as views ponto-no-tempo.")],
-    em: Annotated[datetime, typer.Option(formats=_FORMATO_DATA, help="Data de decisão D (AAAA-MM-DD).")],
+    em: Annotated[datetime, typer.Option(formats=FORMATO_DATA, help="Data de decisão D (AAAA-MM-DD).")],
     permitir_nao_apta: Annotated[
         bool,
         typer.Option(
@@ -359,7 +363,7 @@ def vault_topicos(
 
 @vault.command("materializar")
 def vault_materializar(
-    em: Annotated[datetime, typer.Option(formats=_FORMATO_DATA, help="Data de decisão D (AAAA-MM-DD), um pregão.")],
+    em: Annotated[datetime, typer.Option(formats=FORMATO_DATA, help="Data de decisão D (AAAA-MM-DD), um pregão.")],
     destino: Annotated[
         Path, typer.Option(help="Pasta das cópias; a cópia fica em <destino>/<hash do conteúdo>/.")
     ] = COPIAS_VAULT_PADRAO,
@@ -762,7 +766,7 @@ def backtest_avancar(
     pregao: Annotated[
         datetime | None,
         typer.Option(
-            formats=_FORMATO_DATA,
+            formats=FORMATO_DATA,
             help="Pregão a processar (AAAA-MM-DD); padrão: o das Ordens (sem nenhuma, o último fechamento) ou, sem "
             "--ordens, o seguinte da Conta. Para o pregão seguinte inteiro sem Ordens, informe-o. Com --criar, o "
             "primeiro pregão da Conta.",

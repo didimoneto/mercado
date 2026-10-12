@@ -48,11 +48,12 @@ from mercado.backtest.risco import (
     Avaliacao,
     Comprometido,
     FechamentoEstrutura,
+    LimitesConta,
     Recusada,
     arredondar_ao_lote_de_opcoes,
     dimensionar,
     gatilhos_fora_da_referencia,
-    risco_da_operacao,
+    limites_da_conta,
 )
 
 
@@ -136,9 +137,8 @@ def _avaliar_ajuste_estrutura(
 def _limites_do_instrumento(
     ordem: Ordem,
     conta: Conta,
-    cfg: CfgBacktest,
     *,
-    patrimonio: Decimal,
+    tetos: LimitesConta,
     reserva: Decimal,
     precos: Mapping[str, Decimal],
     comprometido: Comprometido,
@@ -153,7 +153,7 @@ def _limites_do_instrumento(
             no_ativo = (ZERO if posicao is None else posicao.quantidade * precos[objeto]) + (
                 ZERO if compra is None else compra.valor
             )
-            return {"teto por ativo": (patrimonio * cfg.risco.teto_ativo - no_ativo) / reserva}
+            return {"teto por ativo": (tetos.teto_ativo - no_ativo) / reserva}
         case "venda_coberta":
             return {"ações livres": Decimal(conta.acoes_livres(objeto) - comprometido.cobertas.get(objeto, 0))}
         case _:
@@ -212,7 +212,7 @@ def _avaliar_abertura_estrutura(
     if fora is not None:
         return Recusada(ordem, fora)
 
-    patrimonio = conta.patrimonio(precos)
+    tetos = limites_da_conta(conta.patrimonio(precos), cfg)
     perda = _perda_ate_o_stop(
         ordem.stop,
         ordem.referencia_gatilho,
@@ -224,17 +224,15 @@ def _avaliar_abertura_estrutura(
     reserva = reserva_unitaria(ordem.instrumento, pernas)
     limites: dict[str, Decimal] = {}
     if perda > 0:
-        limites[RISCO_DA_OPERACAO] = risco_da_operacao(patrimonio, ordem.conviccao, cfg) / perda
+        limites[RISCO_DA_OPERACAO] = tetos.risco_da_operacao(ordem.conviccao) / perda
     if debito > 0:
         investido = sum((premio_investido(e, precos) for e in conta.estruturas.values()), ZERO)
-        limites["prêmio máximo por operação"] = patrimonio * cfg.risco.premio_opcao_max / debito
-        limites["teto de prêmios em opções"] = (
-            patrimonio * cfg.risco.teto_premio_opcoes - investido - comprometido.premios
-        ) / debito
+        limites["prêmio máximo por operação"] = tetos.premio_max_operacao / debito
+        limites["teto de prêmios em opções"] = (tetos.margem_premios(investido) - comprometido.premios) / debito
     if debito + reserva > 0:
         limites["caixa livre"] = comprometido.caixa_livre(conta) / (debito + reserva)
     limites |= _limites_do_instrumento(
-        ordem, conta, cfg, patrimonio=patrimonio, reserva=reserva, precos=precos, comprometido=comprometido
+        ordem, conta, tetos=tetos, reserva=reserva, precos=precos, comprometido=comprometido
     )
     if not limites:  # trava com prêmio líquido zero: sem perda, débito nem reserva para dimensionar
         return Recusada(ordem, "estrutura sem perda, débito nem reserva nas referências de D: nada a dimensionar")

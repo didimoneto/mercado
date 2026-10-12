@@ -32,6 +32,12 @@ ARQUIVO_FERIADOS = RAIZ_PROJETO / "config" / "feriados.yaml"
 _UM_DIA = timedelta(days=1)
 
 
+class DataNaoEPregao(ValueError):
+    """A Data de decisão D não é pregão: D é o fechamento de um pregão (o Snapshot de D lê a base até ele, e a regra
+    "data sem hora vale a partir do pregão seguinte" da cópia do Vault pede um pregão). Levantada por
+    `vault.materializar` e `snapshot.leitura`, para quem chama tratar a mesma D com uma só exceção."""
+
+
 class CalendarioIndisponivel(LookupError):
     """A data está fora do que o calendário conhece (antes do COTAHIST ou ano sem feriados cadastrados)."""
 

@@ -1,0 +1,28 @@
+# Log da Tarefa 1 - Snapshot nomeado com indicadores técnicos, scanner de vazamento e canários
+Data: 2026-10-11T22:00:00-03:00
+Status: completed
+
+## Resumo da Execucao
+- `mercado.snapshot`: tecnicos (polars, janelas até D), conta (ContaView), formato, gerar (resumo/macro/carteira/
+  eventos/ativos + manifesto, determinístico, orçamento), vazamento (scanner), isolado (Snapshot avulso + scanner).
+- Base sintética do PRD com canários pós-D; teste de propriedade (hypothesis): sem canário e idêntico à base limpa.
+- `vault.materializar.termos_ocultos` (refatoração da guarda da cópia); CLI `mercado analista snapshot`.
+- 20 datas da base real (exploratório, base não apta) limpas no scanner e dentro do orçamento.
+- Review (Etapa 7) pulada por instrução do orquestrador.
+
+## Arquivos Modificados
+- src/mercado/snapshot/{__init__,tecnicos,conta,formato,gerar,vazamento,isolado}.py (novos)
+- src/mercado/vault/materializar.py, src/mercado/config.py, src/mercado/cli.py
+- tests/fixtures/base_sintetica/{__init__.py,LEIAME.md}
+- tests/unit/snapshot/test_snapshot_{tecnicos,conta,formato,gerar,vazamento}.py
+- tests/integracao/snapshot/test_snapshot_{canarios,cli,base_real}.py, tests/unit/vault/test_vault_termos_ocultos.py
+- tasks/prd-analista/{1_task.md,tasks.md,1_task_verification.md,memory/*,logs/*}, tasks/PENDENCIAS.md
+
+## Testes Executados
+- uv run pytest -q: 6 failed (pré-existentes, Vault real), 2633 passed, 37 deselected
+- snapshot + vault: 659 passed; -m lento base real: 1 passed; ruff/format/mypy limpos
+
+## Erros Encontrados
+- Scanner acusou datas futuras legítimas (data-com anunciada; data citada em Evento) → entraram em `datas_futuras`.
+- Id de teste com "canario" pego pelo scanner → renomeado.
+- valor_mercado nulo na base sintética → capital só da classe negociada.

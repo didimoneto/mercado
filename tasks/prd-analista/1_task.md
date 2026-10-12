@@ -1,5 +1,5 @@
 ---
-status: pending
+status: completed
 title: "Tarefa 1.0: Snapshot nomeado com indicadores técnicos, scanner de vazamento e canários"
 type: agent
 complexity: high
@@ -27,13 +27,13 @@ Gerar o Snapshot de uma Data de decisão: uma pasta de markdown determinística 
 
 ## Subtarefas
 
-- [ ] 1.1 Base sintética com canários
-- [ ] 1.2 Indicadores técnicos com testes de valor conhecido e de janela
-- [ ] 1.3 Gerador (estrutura, seções, determinismo, orçamento) com testes
-- [ ] 1.4 Scanner com testes positivos e negativos
-- [ ] 1.5 Teste de propriedade dos canários (hypothesis): para D aleatório, nenhum canário no Snapshot
-- [ ] 1.6 Comando CLI e geração em 20 datas da base real (quando disponível), com scanner e orçamento
-- [ ] 1.7 Rodar todos os testes
+- [x] 1.1 Base sintética com canários
+- [x] 1.2 Indicadores técnicos com testes de valor conhecido e de janela
+- [x] 1.3 Gerador (estrutura, seções, determinismo, orçamento) com testes
+- [x] 1.4 Scanner com testes positivos e negativos
+- [x] 1.5 Teste de propriedade dos canários (hypothesis): para D aleatório, nenhum canário no Snapshot
+- [x] 1.6 Comando CLI e geração em 20 datas da base real (quando disponível), com scanner e orçamento
+- [x] 1.7 Rodar todos os testes
 
 ## Detalhes de Implementação
 
@@ -47,8 +47,8 @@ Ver techspec: "Visão Geral dos Componentes" (`snapshot/`), "Modelos de Dados" (
 
 ## Testes da Tarefa
 
-- [ ] Testes de unidade: técnicos, gerador, scanner
-- [ ] Testes de integração: Snapshot na base sintética; canários; base real (se apta)
+- [x] Testes de unidade: técnicos, gerador, scanner
+- [x] Testes de integração: Snapshot na base sintética; canários; base real (se apta)
 
 <critical>SEMPRE CRIE E EXECUTE OS TESTES DA TAREFA ANTES DE CONSIDERÁ-LA FINALIZADA</critical>
 

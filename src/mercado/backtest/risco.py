@@ -41,7 +41,7 @@ from typing import Literal, NamedTuple
 from mercado.backtest.config import CfgBacktest, CfgLote
 from mercado.backtest.conta import ZERO, Conta, Posicao
 from mercado.backtest.estruturas import Sinal
-from mercado.backtest.ordens import Gatilhos, Ordem
+from mercado.backtest.ordens import CONVICCOES, Gatilhos, Ordem
 from mercado.backtest.painel import SerieOpcao, VisaoPregao
 
 
@@ -211,6 +211,53 @@ def risco_da_operacao(patrimonio: Decimal, conviccao: int, cfg: CfgBacktest) -> 
     return patrimonio * cfg.risco.risco_por_operacao * cfg.risco.fator(conviccao)
 
 
+@dataclass(frozen=True)
+class LimitesConta:
+    """Os tetos das Regras de risco em reais para um patrimônio (`limites_da_conta`): a fonte única das contas que o
+    motor usa para dimensionar (`_avaliar_abertura`, `risco_opcoes`) e que o Snapshot mostra (`snapshot.conta`). Só
+    valores derivados, nada da configuração."""
+
+    teto_ativo: Decimal
+    """Patrimônio × `teto_ativo`: o máximo num ativo (uma posição por ativo)."""
+    teto_setor: Decimal
+    """Patrimônio × `teto_setor`."""
+    teto_exposicao: Decimal
+    """Patrimônio × `exposicao_bruta_max`."""
+    teto_premios: Decimal
+    """Patrimônio × `teto_premio_opcoes`: o máximo em prêmios investidos em opções."""
+    premio_max_operacao: Decimal
+    """Patrimônio × `premio_opcao_max`: o débito máximo de uma estrutura."""
+    riscos_por_conviccao: tuple[Decimal, ...]
+    """A perda máxima até o stop de cada convicção (1 a 5, nessa ordem): `risco_da_operacao` do patrimônio."""
+
+    def margem_exposicao(self, exposicao: Decimal) -> Decimal:
+        """O que ainda cabe no teto de exposição bruta com `exposicao` (soma das posições em ações) já tomada."""
+        return self.teto_exposicao - exposicao
+
+    def margem_premios(self, investido: Decimal) -> Decimal:
+        """O que ainda cabe no teto de prêmios com `investido` (débito líquido das estruturas) já tomado."""
+        return self.teto_premios - investido
+
+    def risco_da_operacao(self, conviccao: int) -> Decimal:
+        """Perda máxima até o stop de uma operação com `conviccao` (1 a 5; fora disso, `ValueError`)."""
+        if conviccao not in CONVICCOES:
+            raise ValueError(f"convicção fora de 1 a 5: {conviccao}")
+        return self.riscos_por_conviccao[conviccao - 1]
+
+
+def limites_da_conta(patrimonio: Decimal, cfg: CfgBacktest) -> LimitesConta:
+    """Os tetos das Regras de risco de `cfg` em reais para `patrimonio`."""
+    r = cfg.risco
+    return LimitesConta(
+        teto_ativo=patrimonio * r.teto_ativo,
+        teto_setor=patrimonio * r.teto_setor,
+        teto_exposicao=patrimonio * r.exposicao_bruta_max,
+        teto_premios=patrimonio * r.teto_premio_opcoes,
+        premio_max_operacao=patrimonio * r.premio_opcao_max,
+        riscos_por_conviccao=tuple(risco_da_operacao(patrimonio, c, cfg) for c in CONVICCOES),
+    )
+
+
 def dimensionar_acao(
     ordem: Ordem,
     *,
@@ -346,18 +393,19 @@ def _avaliar_abertura(
     if fora is not None:
         return Recusada(ordem, fora)
     patrimonio = conta.patrimonio(precos)
+    tetos = limites_da_conta(patrimonio, cfg)
     setor = visao.setor(ordem.ativo)
     ficam = [p for p in conta.posicoes.values() if p.ativo not in comprometido.fechando]
     exposicao = sum((p.quantidade * precos[p.ativo] for p in ficam), ZERO)
     limites = {
         # Uma posição por ativo (a de cima recusa a segunda): o teto por ativo é o do ativo inteiro.
-        "teto por ativo": patrimonio * cfg.risco.teto_ativo,
-        "teto de exposição bruta": patrimonio * cfg.risco.exposicao_bruta_max - exposicao - comprometido.total,
+        "teto por ativo": tetos.teto_ativo,
+        "teto de exposição bruta": tetos.margem_exposicao(exposicao) - comprometido.total,
         "caixa livre": comprometido.caixa_livre(conta),
     }
     if setor is not None:
         no_setor = sum((p.quantidade * precos[p.ativo] for p in ficam if visao.setor(p.ativo) == setor), ZERO)
-        limites["teto por setor"] = patrimonio * cfg.risco.teto_setor - no_setor - comprometido.no_setor(setor)
+        limites["teto por setor"] = tetos.teto_setor - no_setor - comprometido.no_setor(setor)
     dimensionada = dimensionar_acao(ordem, patrimonio=patrimonio, preco_referencia=referencia, limites=limites, cfg=cfg)
     if isinstance(dimensionada, Abertura):
         comprometido.compras[ordem.ativo] = Compra(setor, dimensionada.quantidade * referencia)

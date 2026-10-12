@@ -11,11 +11,10 @@ from pathlib import Path
 import pytest
 import yaml
 
-from mercado.regras.calendario import Calendario, CalendarioIndisponivel, Feriados
+from mercado.regras.calendario import Calendario, CalendarioIndisponivel, DataNaoEPregao, Feriados
 from mercado.vault.materializar import (
     ARQUIVO_ORIGEM,
     CacheInvalido,
-    DataNaoEPregao,
     Origem,
     VazamentoNaCopia,
     ler_origem,

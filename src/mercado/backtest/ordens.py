@@ -163,9 +163,14 @@ def ler_ordem(texto: str) -> Ordem:
 
 def ler_ordens(caminho: Path) -> LeituraOrdens:
     """Ordens válidas e linhas recusadas (com o motivo) de um JSONL; linhas em branco são ignoradas."""
+    return ler_ordens_de_texto(caminho.read_text(encoding="utf-8"))
+
+
+def ler_ordens_de_texto(texto: str) -> LeituraOrdens:
+    """`ler_ordens` do conteúdo de um JSONL."""
     ordens: list[Ordem] = []
     invalidas: list[OrdemInvalida] = []
-    for numero, linha in enumerate(caminho.read_text(encoding="utf-8").splitlines(), start=1):
+    for numero, linha in enumerate(texto.splitlines(), start=1):
         if not linha.strip():
             continue
         try:

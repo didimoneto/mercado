@@ -64,7 +64,7 @@ from mercado.backtest.estado import (
 )
 from mercado.backtest.execucao import Execucao, NaoExecutada
 from mercado.backtest.motor import Motor
-from mercado.backtest.ordens import Ordem, linha_jsonl
+from mercado.backtest.ordens import LeituraOrdens, Ordem, ler_ordens_de_texto, linha_jsonl
 from mercado.backtest.painel import ATIVO_REFERENCIA, PainelPIT, SemPregoes, painel_da_base
 from mercado.backtest.persistencia import (
     SCHEMA_EVENTOS,
@@ -159,16 +159,31 @@ def ler_conta(diretorio: Path) -> EstadoConta:
     """O `estado.json` da Conta (`ContaInexistente` sem ele; `estado.EstadoInvalido` se não é um estado). Só lê, sem
     a trava: no instante entre os dois `rename` de uma troca (um avanço em curso, ou interrompido), lê a cópia
     anterior afastada (`.antigo-<conta>`) sem trazê-la de volta (isso é do próximo avanço, dentro da trava)."""
-    # a Conta no lugar; sem o diretório, a afastada; e de novo a no lugar (a troca pode terminar entre as leituras)
+    (estado,) = _ler_da_conta(diretorio, ARQUIVO_ESTADO)
+    return de_json(EstadoConta, estado)
+
+
+def ler_conta_e_ordens(diretorio: Path) -> tuple[EstadoConta, LeituraOrdens]:
+    """O estado e as Ordens da Conta (`ordens.jsonl`, na ordem de recebimento) lidos **da mesma cópia** (a no lugar
+    ou, no meio de uma troca, a afastada), como `ler_conta` lê o estado (`ContaInexistente` sem a Conta). É a única
+    leitura das Ordens: duas leituras separadas podem pegar lados diferentes de uma troca em curso (o estado novo com
+    as Ordens antigas, e a posição recém-aberta sem a Ordem dela)."""
+    estado, ordens = _ler_da_conta(diretorio, ARQUIVO_ESTADO, ARQUIVO_ORDENS)
+    return de_json(EstadoConta, estado), ler_ordens_de_texto(ordens)
+
+
+def _ler_da_conta(diretorio: Path, *nomes: str) -> tuple[str, ...]:
+    """Os `nomes` lidos todos da mesma cópia da Conta: a no lugar; sem o diretório, a afastada; e de novo a no lugar
+    (a troca pode terminar entre as leituras, e a afastada some logo depois). Um arquivo que falta numa cópia passa
+    à seguinte com todos os nomes de novo."""
     for caminho in (diretorio, diretorio_afastado(diretorio), diretorio):
         if caminho != diretorio and diretorio.exists():
             continue
         try:
-            texto = (caminho / ARQUIVO_ESTADO).read_text(encoding="utf-8")
+            return tuple((caminho / nome).read_text(encoding="utf-8") for nome in nomes)
         except (FileNotFoundError, NotADirectoryError):
             continue
-        return de_json(EstadoConta, texto)
-    raise ContaInexistente(f"{diretorio} não tem uma Conta do Paper trading ({ARQUIVO_ESTADO})")
+    raise ContaInexistente(f"{diretorio} não tem uma Conta do Paper trading ({', '.join(nomes)})")
 
 
 def avancar_conta(

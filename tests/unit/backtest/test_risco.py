@@ -19,6 +19,7 @@ from mercado.backtest.risco import (
     arredondar_ao_lote,
     avaliar_ordem,
     dimensionar_acao,
+    limites_da_conta,
     risco_da_operacao,
 )
 
@@ -54,6 +55,21 @@ def _avaliar(ordem, cfg=None, conta=None, t=None, comprometido=None, precos=None
 @pytest.mark.parametrize(("conviccao", "risco"), [(1, "200"), (2, "400"), (3, "600"), (4, "800"), (5, "1000")])
 def test_risco_por_conviccao(conviccao: int, risco: str):
     assert risco_da_operacao(D("100000"), conviccao, cfg_backtest_padrao()) == D(risco)
+
+
+def test_limites_da_conta_pelas_regras():
+    cfg = _cfg(fator_conviccao=(D("0.1"), D("0.2"), D("0.3"), D("0.4"), D("0.5")))
+    r = cfg.risco
+    t = limites_da_conta(D("200000"), cfg)
+    assert t.teto_ativo == D("200000") * r.teto_ativo and t.teto_setor == D("200000") * r.teto_setor
+    assert t.margem_exposicao(D("50000")) == D("200000") * r.exposicao_bruta_max - D("50000")
+    assert t.margem_premios(D("3000")) == D("200000") * r.teto_premio_opcoes - D("3000")
+    assert t.premio_max_operacao == D("200000") * r.premio_opcao_max
+    assert t.risco_da_operacao(5) == risco_da_operacao(D("200000"), 5, cfg) == D("200000") * r.risco_por_operacao / 2
+    assert t.riscos_por_conviccao == tuple(risco_da_operacao(D("200000"), c, cfg) for c in range(1, 6))
+    for fora in (0, 6):  # sem índice negativo nem estouro silencioso
+        with pytest.raises(ValueError, match="convicção fora de 1 a 5"):
+            t.risco_da_operacao(fora)
 
 
 def _dimensionar(stop, conviccao, limites, cfg=None, preco="20"):  # type: ignore[no-untyped-def]
