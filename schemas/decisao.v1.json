@@ -1,0 +1,175 @@
+{
+  "title": "Decisao",
+  "additionalProperties": false,
+  "description": "A Decisão do analista numa Data de decisão (`schemas/decisao.v1.json`).",
+  "properties": {
+    "versao": {
+      "const": 1,
+      "type": "integer"
+    },
+    "cenario": {
+      "description": "A leitura do cenário em D.",
+      "minLength": 1,
+      "type": "string"
+    },
+    "revisao": {
+      "description": "Exatamente uma revisão por posição aberta.",
+      "items": {
+        "additionalProperties": false,
+        "description": "A revisão de uma posição aberta: manter, ajustar stop/alvo ou fechar, sempre com justificativa.",
+        "properties": {
+          "id_posicao": {
+            "description": "O id da posição como está em carteira.md.",
+            "minLength": 1,
+            "type": "string"
+          },
+          "acao": {
+            "enum": [
+              "manter",
+              "ajustar",
+              "fechar"
+            ],
+            "type": "string"
+          },
+          "novo_stop": {
+            "anyOf": [
+              {
+                "exclusiveMinimum": 0,
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Só em `ajustar`: o novo stop (nulo mantém o atual). Até 2 casas."
+          },
+          "novo_alvo": {
+            "anyOf": [
+              {
+                "exclusiveMinimum": 0,
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Só em `ajustar`: o novo alvo (nulo mantém o atual). Até 2 casas."
+          },
+          "justificativa": {
+            "minLength": 1,
+            "type": "string"
+          }
+        },
+        "required": [
+          "id_posicao",
+          "acao",
+          "justificativa"
+        ],
+        "type": "object"
+      },
+      "type": "array"
+    },
+    "novas": {
+      "description": "De 0 a 3 operações novas.",
+      "items": {
+        "additionalProperties": false,
+        "description": "Uma operação nova com Tese, stop, alvo e gatilho de invalidação.",
+        "properties": {
+          "instrumento": {
+            "enum": [
+              "acao",
+              "call",
+              "put",
+              "trava_alta",
+              "trava_baixa",
+              "venda_coberta",
+              "put_coberta"
+            ],
+            "type": "string"
+          },
+          "ativo": {
+            "description": "A ação/ETF ou, em opções, o ativo-objeto.",
+            "minLength": 1,
+            "type": "string"
+          },
+          "series": {
+            "default": [],
+            "description": "Séries de opção (vazio em ação; 1 em call, put, venda_coberta e put_coberta; 2 nas travas).",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "stop": {
+            "description": "Até 2 casas, no preço de `referencia_gatilho`.",
+            "exclusiveMinimum": 0,
+            "type": "number"
+          },
+          "alvo": {
+            "description": "Até 2 casas, no preço de `referencia_gatilho`.",
+            "exclusiveMinimum": 0,
+            "type": "number"
+          },
+          "referencia_gatilho": {
+            "description": "`objeto`: stop e alvo no preço do ativo/objeto; `premio`: no prêmio da opção (só opções).",
+            "enum": [
+              "objeto",
+              "premio"
+            ],
+            "type": "string"
+          },
+          "conviccao": {
+            "maximum": 5,
+            "minimum": 1,
+            "type": "integer"
+          },
+          "prazo_pregoes": {
+            "description": "Pregões até a saída por prazo.",
+            "minimum": 1,
+            "type": "integer"
+          },
+          "tese": {
+            "minLength": 1,
+            "type": "string"
+          },
+          "invalidacao": {
+            "description": "O que, se acontecer, mostra que a Tese estava errada.",
+            "minLength": 1,
+            "type": "string"
+          }
+        },
+        "required": [
+          "instrumento",
+          "ativo",
+          "stop",
+          "alvo",
+          "referencia_gatilho",
+          "conviccao",
+          "prazo_pregoes",
+          "tese",
+          "invalidacao"
+        ],
+        "type": "object"
+      },
+      "maxItems": 3,
+      "type": "array"
+    },
+    "notas_vault": {
+      "default": [],
+      "description": "As notas do Vault consultadas.",
+      "items": {
+        "type": "string"
+      },
+      "type": "array"
+    }
+  },
+  "required": [
+    "versao",
+    "cenario",
+    "revisao",
+    "novas"
+  ],
+  "type": "object"
+}

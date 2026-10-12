@@ -1,0 +1,34 @@
+# Log da Tarefa 3 - Decisão: schema, validação, conversão em Ordens e markdown
+Data: 2026-10-12T02:22:29-03:00
+Status: completed
+
+## Resumo da Execucao
+- Etapa 0: nenhum conflito PRD/TechSpec; sem dependências.
+- Modelos pydantic Decisao/RevisaoPosicao/OperacaoNova e schemas/decisao.v1.json (gerado do modelo, sem $defs).
+- Validação em duas camadas: schema com mensagens em português (erros_de_schema) e regras de D (regras) contra um
+  ContextoDecisao (Conta + Universo + preço/série/prêmio de D), reusando as funções de risco do motor.
+- Conversão para Ordens v1 (para_ordens: porta única, tudo ou nada, gancho Desanonimizador).
+- decisao.md (render.decisao_md) com aviso de simulação, cenário, revisão, novas com Tese/invalidação e notas.
+- Integração no mercado de brinquedo: Decisões → Ordens → Motor.receber_ordens sem recusa.
+
+## Arquivos Modificados
+- Novos: src/mercado/analista/{__init__,decisao,conversao,render}.py, schemas/decisao.v1.json,
+  tests/fixtures/decisoes_analista.py, tests/unit/analista/test_analista_{decisao,conversao,render}.py,
+  tests/integracao/analista/test_analista_decisao_motor.py,
+  tasks/prd-analista/{3_task_verification.md,memory/task_3.md,logs/task_3_output.log}.
+- Modificados: tasks/prd-analista/{3_task.md,tasks.md,memory/MEMORY.md}, tasks/PENDENCIAS.md (append).
+
+## Testes Executados
+- uv run pytest -q tests/unit/analista tests/integracao/analista: 69 passed.
+- uv run pytest -q (suíte inteira): 6 failed, 2796 passed, 37 deselected (as 6 falhas são as mesmas do baseline:
+  Vault real com 'drawdown' sem nota aprovada, PRD memoria-vault, pendência [backtest #1]).
+- ruff check / ruff format --check / mypy src/mercado/analista: ok.
+
+## Erros Encontrados
+- Fechar uma estrutura sobre o objeto bloqueava a venda coberta (as ações contavam como "fechando"): corrigido, com
+  teste de regressão.
+- Mensagens com Decimal cru do motor (39.6400000000): número normalizado antes da comparação.
+- Estratégia hypothesis só gerava Decisões válidas sem novas: reescrita para mirar perto das referências.
+- Context7 indisponível: pydantic 2.14 por introspecção.
+- Revisão final (advisor): o motor recusa stop de ação afrouxado além do risco da convicção da abertura; a regra
+  entrou na validação (ContextoDecisao.cfg; contexto_do_pregao recebe o CfgBacktest inteiro), com teste.

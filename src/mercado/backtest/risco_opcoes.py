@@ -21,8 +21,9 @@ em D, chamadas por `risco.avaliar_ordem` (os tipos, o `Comprometido` e o dimensi
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import replace
+from datetime import date
 from decimal import Decimal
 
 from mercado.backtest.config import CfgBacktest
@@ -68,6 +69,28 @@ def referencia_do_gatilho(
     (`estruturas.premio_de_referencia`: o da perna; nas travas, o débito ou, na de crédito, o custo de recompra)."""
     alta = alta_do_gatilho(instrumento, referencia, pernas[0][0].tipo)
     return (objeto if referencia == "objeto" else premio_de_referencia(instrumento, pernas, premios)), alta
+
+
+def resolver_series(
+    tickers: Sequence[str], objeto: str, serie_opcao: Callable[[str], SerieOpcao | None], t: date
+) -> tuple[list[SerieOpcao], list[str]]:
+    """As séries vivas em `t` de uma abertura sobre `objeto` (`serie_opcao` = `VisaoPregao.serie_opcao`) e o motivo de
+    cada ticker que não serve: sem negócio até `t` (ou vencida), opção de outro objeto ou vencimento em `t` (sem pregão
+    para executar). Fonte única do motor (`_avaliar_abertura_estrutura`, que recusa pelo primeiro motivo) e da
+    validação da Decisão do analista (`analista.regras`, que mostra todos)."""
+    series: list[SerieOpcao] = []
+    motivos: list[str] = []
+    for ticker in tickers:
+        serie = serie_opcao(ticker)
+        if serie is None:
+            motivos.append(f"série {ticker} sem negócio até {t} (ou já vencida)")
+        elif serie.objeto != objeto:
+            motivos.append(f"série {ticker} é opção de {serie.objeto}, não de {objeto}")
+        elif serie.vencimento <= t:
+            motivos.append(f"série {ticker} vence em {serie.vencimento}: sem pregão para executar")
+        else:
+            series.append(serie)
+    return series, motivos
 
 
 def _perda_ate_o_stop(
@@ -184,16 +207,9 @@ def _avaliar_abertura_estrutura(
         return Recusada(ordem, f"{objeto} não é objeto de opções do Universo em {t}")
     if ordem.id_tese in conta.estruturas or ordem.id_tese in comprometido.estruturas:
         return Recusada(ordem, f"já há estrutura da Tese {ordem.id_tese} (use ajustar ou fechar)")
-    series: list[SerieOpcao] = []
-    for ticker in ordem.series:
-        serie = visao.serie_opcao(ticker)
-        if serie is None:
-            return Recusada(ordem, f"série {ticker} sem negócio até {t} (ou já vencida)")
-        if serie.objeto != objeto:
-            return Recusada(ordem, f"série {ticker} é opção de {serie.objeto}, não de {objeto}")
-        if serie.vencimento <= t:
-            return Recusada(ordem, f"série {ticker} vence em {serie.vencimento}: sem pregão para executar")
-        series.append(serie)
+    series, motivos = resolver_series(ordem.series, objeto, visao.serie_opcao, t)
+    if motivos:
+        return Recusada(ordem, motivos[0])
     pernas = montar_pernas(ordem.instrumento, series)
     if isinstance(pernas, str):
         return Recusada(ordem, pernas)

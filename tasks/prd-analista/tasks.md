@@ -17,7 +17,7 @@
 
 - [x] 1.0 Snapshot nomeado com indicadores técnicos, scanner de vazamento e canários
 - [x] 2.0 Opções no Snapshot
-- [ ] 3.0 Decisão: schema, validação, conversão em Ordens e markdown
+- [x] 3.0 Decisão: schema, validação, conversão em Ordens e markdown
 - [ ] 4.0 Versões, workspace e chamada do analista
 - [ ] 5.0 Orquestrador da Rodada amostrada com retomada
 - [ ] 6.0 Modo anonimizado, pares completos e indicador de contaminação

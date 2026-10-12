@@ -1,5 +1,5 @@
 ---
-status: pending
+status: completed
 title: "Tarefa 3.0: Decisão — schema, validação, conversão em Ordens e markdown"
 type: agent
 complexity: medium
@@ -30,11 +30,11 @@ Definir a Decisão (o que o analista responde), validá-la em duas camadas (sche
 
 ## Subtarefas
 
-- [ ] 3.1 Schema e modelos com testes (válidos e inválidos)
-- [ ] 3.2 Validação semântica: um teste por regra
-- [ ] 3.3 Conversão em Ordens com testes por tipo, validadas contra `schemas/ordem.v1.json` (PRD 3)
-- [ ] 3.4 Render com teste de conteúdo
-- [ ] 3.5 Rodar todos os testes
+- [x] 3.1 Schema e modelos com testes (válidos e inválidos)
+- [x] 3.2 Validação semântica: um teste por regra
+- [x] 3.3 Conversão em Ordens com testes por tipo, validadas contra `schemas/ordem.v1.json` (PRD 3)
+- [x] 3.4 Render com teste de conteúdo
+- [x] 3.5 Rodar todos os testes
 
 ## Detalhes de Implementação
 
@@ -47,8 +47,8 @@ Ver techspec: "Interfaces Principais" (Decisao) e "Decisões Principais" (valida
 
 ## Testes da Tarefa
 
-- [ ] Testes de unidade: schema, regras, conversão, render
-- [ ] Testes de integração: Decisão → Ordens → motor no mercado de brinquedo (quando o PRD 3 estiver disponível)
+- [x] Testes de unidade: schema, regras, conversão, render
+- [x] Testes de integração: Decisão → Ordens → motor no mercado de brinquedo (quando o PRD 3 estiver disponível)
 
 <critical>SEMPRE CRIE E EXECUTE OS TESTES DA TAREFA ANTES DE CONSIDERÁ-LA FINALIZADA</critical>
 

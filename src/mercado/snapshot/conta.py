@@ -19,11 +19,12 @@ from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from datetime import date
 from decimal import Decimal
+from typing import TypedDict
 
 from mercado.backtest.config import CfgBacktest
 from mercado.backtest.conta import ZERO, Conta, Posicao
 from mercado.backtest.estruturas import Estrutura, premio_investido
-from mercado.backtest.ordens import CONVICCOES
+from mercado.backtest.ordens import CONVICCOES, Instrumento, ReferenciaGatilho
 from mercado.backtest.risco import limites_da_conta
 
 
@@ -33,7 +34,7 @@ class PosicaoView:
 
     id_posicao: str
     """O id da Tese da posição: é por ele que a Decisão revisa a posição."""
-    instrumento: str
+    instrumento: Instrumento
     ativo: str
     """O ativo (ação/ETF) ou o objeto das opções."""
     pernas: tuple[str, ...]
@@ -52,11 +53,14 @@ class PosicaoView:
     stop: Decimal | None
     alvo: Decimal | None
     prazo_pregoes: int | None
-    referencia_gatilho: str
+    referencia_gatilho: ReferenciaGatilho
     conviccao: int
     tese: str | None
     vencimento: date | None
     """O vencimento das opções da estrutura (nulo numa ação)."""
+    acoes_cobertas: int
+    """Numa ação: quantas das ações estão travadas como cobertura de vendas cobertas, pelo motor
+    (`Conta.acoes_cobertas`, calculado na montagem da visão); zero numa estrutura."""
 
     @property
     def resultado(self) -> Decimal:
@@ -96,6 +100,49 @@ class RiscoView:
     def exposicao_pct(self) -> Decimal:
         return ZERO if self.patrimonio == 0 else self.exposicao_bruta / self.patrimonio
 
+    def das_regras(self, cfg: CfgBacktest) -> bool:
+        """Se este quadro foi montado com as Regras de risco de `cfg`: confere cada número que vem das Regras
+        (recalculado por `_numeros_das_regras`, a mesma função que `conta_view` usa para montar o quadro, sobre o
+        patrimônio e o que está investido) e as Regras copiadas."""
+        esperado = _numeros_das_regras(self.patrimonio, self.exposicao_bruta, self.premios_investidos, cfg)
+        return all(getattr(self, campo) == valor for campo, valor in esperado.items())
+
+
+class _NumerosDasRegras(TypedDict):
+    """Os campos de `RiscoView` que vêm das Regras de risco (mesmos nomes e tipos; o mypy confere o `**` em
+    `conta_view`)."""
+
+    margem_exposicao: Decimal
+    teto_ativo: Decimal
+    teto_setor_pct: Decimal
+    margem_premios: Decimal
+    premio_max_operacao: Decimal
+    risco_por_operacao: Decimal
+    fatores_conviccao: tuple[Decimal, ...]
+    exigir_stop: bool
+    instrumentos_permitidos: tuple[str, ...]
+
+
+def _numeros_das_regras(
+    patrimonio: Decimal, exposicao: Decimal, investido: Decimal, cfg: CfgBacktest
+) -> _NumerosDasRegras:
+    """Os campos de `RiscoView` que vêm das Regras de risco de `cfg` (margens e tetos de `limites_da_conta` sobre o
+    `patrimonio`, a `exposicao` bruta e os prêmios `investido`s, e as Regras copiadas). Fonte única: `conta_view` monta
+    o quadro com ela e `RiscoView.das_regras` confere o quadro contra ela."""
+    r = cfg.risco
+    tetos = limites_da_conta(patrimonio, cfg)
+    return _NumerosDasRegras(
+        margem_exposicao=tetos.margem_exposicao(exposicao),
+        teto_ativo=tetos.teto_ativo,
+        teto_setor_pct=r.teto_setor,
+        margem_premios=tetos.margem_premios(investido),
+        premio_max_operacao=tetos.premio_max_operacao,
+        risco_por_operacao=tetos.risco_da_operacao(CONVICCAO_MAXIMA),
+        fatores_conviccao=tuple(r.fator_conviccao),
+        exigir_stop=r.exigir_stop,
+        instrumentos_permitidos=tuple(r.instrumentos_permitidos),
+    )
+
 
 @dataclass(frozen=True)
 class ContaView:
@@ -104,6 +151,25 @@ class ContaView:
     d: date
     posicoes: tuple[PosicaoView, ...]
     risco: RiscoView
+
+    def acao(self, ativo: str) -> PosicaoView | None:
+        """A posição em ação aberta em `ativo` (uma por ativo), se houver."""
+        return next((p for p in self.posicoes if p.instrumento == "acao" and p.ativo == ativo), None)
+
+    def vendas_cobertas(self, ativo: str) -> tuple[PosicaoView, ...]:
+        """As vendas cobertas abertas sobre `ativo` (para citar os ids nas mensagens; a contagem das ações travadas é a
+        do motor, `acoes_cobertas`)."""
+        return tuple(p for p in self.posicoes if p.instrumento == "venda_coberta" and p.ativo == ativo)
+
+    def acoes_cobertas(self, ativo: str) -> int:
+        """Ações de `ativo` travadas como cobertura (`Conta.acoes_cobertas` do motor, gravado na montagem da visão)."""
+        p = self.acao(ativo)
+        return 0 if p is None else p.acoes_cobertas
+
+    def acoes_livres(self, ativo: str) -> int:
+        """Ações de `ativo` na carteira que não cobrem nenhuma venda coberta (`Conta.acoes_livres` do motor)."""
+        p = self.acao(ativo)
+        return 0 if p is None else p.quantidade - p.acoes_cobertas
 
     @classmethod
     def vazia(cls, d: date, cfg: CfgBacktest) -> ContaView:
@@ -132,7 +198,10 @@ def conta_view(
     os `pregoes` até D (para os dias em aberto) e o texto das `teses` por id (o que a Decisão de abertura escreveu)."""
     teses = teses or {}
     try:
-        posicoes = [_posicao_acao(p, d, precos, pregoes, teses) for p in conta.posicoes.values()]
+        posicoes = [
+            _posicao_acao(p, d, precos, pregoes, teses, cobertas=conta.acoes_cobertas(p.ativo))
+            for p in conta.posicoes.values()
+        ]
         posicoes += [_posicao_estrutura(e, d, precos, pregoes, teses) for e in conta.estruturas.values()]
         valor_posicoes = conta.valor_posicoes(precos)
         exposicao = sum((p.quantidade * precos[p.ativo] for p in conta.posicoes.values()), ZERO)
@@ -140,8 +209,6 @@ def conta_view(
     except KeyError as erro:
         raise PrecoAusente(f"sem preço de fechamento de {d} para {erro.args[0]}") from erro
     patrimonio = conta.caixa + valor_posicoes
-    r = cfg.risco
-    tetos = limites_da_conta(patrimonio, cfg)
     risco = RiscoView(
         patrimonio=patrimonio,
         caixa=conta.caixa,
@@ -149,16 +216,8 @@ def conta_view(
         caixa_livre=conta.caixa_livre,
         ir_a_pagar=conta.ir_a_pagar,
         exposicao_bruta=exposicao,
-        margem_exposicao=tetos.margem_exposicao(exposicao),
-        teto_ativo=tetos.teto_ativo,
-        teto_setor_pct=r.teto_setor,
         premios_investidos=investido,
-        margem_premios=tetos.margem_premios(investido),
-        premio_max_operacao=tetos.premio_max_operacao,
-        risco_por_operacao=tetos.risco_da_operacao(CONVICCAO_MAXIMA),
-        fatores_conviccao=tuple(r.fator_conviccao),
-        exigir_stop=r.exigir_stop,
-        instrumentos_permitidos=tuple(r.instrumentos_permitidos),
+        **_numeros_das_regras(patrimonio, exposicao, investido, cfg),
     )
     return ContaView(d=d, posicoes=tuple(sorted(posicoes, key=lambda p: p.id_posicao)), risco=risco)
 
@@ -168,7 +227,13 @@ def _dias(aberta_em: date, d: date, pregoes: Sequence[date]) -> int:
 
 
 def _posicao_acao(
-    p: Posicao, d: date, precos: Mapping[str, Decimal], pregoes: Sequence[date], teses: Mapping[str, str]
+    p: Posicao,
+    d: date,
+    precos: Mapping[str, Decimal],
+    pregoes: Sequence[date],
+    teses: Mapping[str, str],
+    *,
+    cobertas: int,
 ) -> PosicaoView:
     preco = precos[p.ativo]
     return PosicaoView(
@@ -189,6 +254,7 @@ def _posicao_acao(
         conviccao=p.conviccao,
         tese=teses.get(p.id_tese),
         vencimento=None,
+        acoes_cobertas=cobertas,
     )
 
 
@@ -214,4 +280,5 @@ def _posicao_estrutura(
         conviccao=e.conviccao,
         tese=teses.get(e.id_tese),
         vencimento=e.vencimento,
+        acoes_cobertas=0,
     )

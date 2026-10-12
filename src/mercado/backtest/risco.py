@@ -341,6 +341,24 @@ def gatilhos_fora_da_referencia(
     return None
 
 
+def stop_afrouxado_demais(
+    quantidade: int, referencia: Decimal, stop_atual: Decimal, novo_stop: Decimal, *, conviccao: int, risco: Decimal
+) -> str | None:
+    """O motivo de recusa de um stop de ação afrouxado (`novo_stop` abaixo de `stop_atual`) cuja perda até ele,
+    `quantidade` × (`referencia` − `novo_stop`), passa do `risco` da operação da `conviccao` da abertura; nulo se o
+    stop não afrouxa ou se a perda cabe. Fonte única do motor (`_avaliar_ajuste`) e da validação da Decisão do
+    analista (`analista.regras`)."""
+    if novo_stop >= stop_atual:
+        return None
+    perda = quantidade * (referencia - novo_stop)
+    if perda <= risco:
+        return None
+    return (
+        f"stop afrouxado de {stop_atual} para {novo_stop}: perda até o stop ({perda:.2f}) passa do risco da "
+        f"operação da convicção da abertura ({conviccao}: {risco:.2f})"
+    )
+
+
 def _avaliar_ajuste(
     ordem: Ordem, posicao: Posicao, conta: Conta, cfg: CfgBacktest, *, precos: Mapping[str, Decimal]
 ) -> Ajuste | Recusada:
@@ -356,14 +374,12 @@ def _avaliar_ajuste(
         if cfg.risco.exigir_stop:
             return Recusada(ordem, f"ajuste deixaria {ordem.ativo} sem stop (as Regras de risco exigem stop)")
     elif atual.stop is not None and stop < atual.stop:
-        perda = posicao.quantidade * (referencia - stop)
         risco = risco_da_operacao(conta.patrimonio(precos), posicao.conviccao, cfg)
-        if perda > risco:
-            return Recusada(
-                ordem,
-                f"stop afrouxado de {atual.stop} para {stop}: perda até o stop ({perda:.2f}) passa do risco da "
-                f"operação da convicção da abertura ({posicao.conviccao}: {risco:.2f})",
-            )
+        afrouxado = stop_afrouxado_demais(
+            posicao.quantidade, referencia, atual.stop, stop, conviccao=posicao.conviccao, risco=risco
+        )
+        if afrouxado is not None:
+            return Recusada(ordem, afrouxado)
     fora = gatilhos_fora_da_referencia(stop, gatilhos.alvo, referencia)
     if fora is not None:
         return Recusada(ordem, fora)
