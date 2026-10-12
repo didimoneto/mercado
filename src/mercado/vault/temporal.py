@@ -45,13 +45,19 @@ def licoes_ocultas(nota: Nota, d: date) -> bool:
 
 
 def modelo_visivel_em(
-    nota: Nota, modelo: ModeloNota, d: date, politica_licoes: PoliticaLicoes = licoes_ocultas
+    nota: Nota,
+    modelo: ModeloNota,
+    d: date,
+    politica_licoes: PoliticaLicoes = licoes_ocultas,
+    *,
+    casos: bool = True,
 ) -> bool:
-    """`visivel_em` para uma nota cujo frontmatter já foi validado (`modelo = validar_nota(nota)`)."""
+    """`visivel_em` para uma nota cujo frontmatter já foi validado (`modelo = validar_nota(nota)`). `casos=False`
+    esconde todo Caso (modo anonimizado do PRD `analista`, RF-07: um Caso identifica empresa e época)."""
     if isinstance(modelo, Diario) or modelo.status != "aprovada":
         return False
     if isinstance(modelo, Caso):
-        return modelo.data_conhecimento < d
+        return casos and modelo.data_conhecimento < d
     if isinstance(modelo, Regra):
         return modelo.vigencia.inicio <= d
     if isinstance(modelo, Licao):

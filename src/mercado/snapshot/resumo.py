@@ -18,6 +18,7 @@ from mercado.snapshot.celulas import cdi_anual, como_float, por_ticker, relativo
 from mercado.snapshot.conta import CONVICCAO_MAXIMA, ContaView
 from mercado.snapshot.leitura import TITULOS_CURVA, Dados, Macro, Mercado, Selecao, inicio_janela
 from mercado.snapshot.opcoes_md import secao_opcoes_resumo
+from mercado.snapshot.rotulos import NOMEADOS, Rotulos
 from mercado.snapshot.tabelas import CABECALHO_PROVENTOS, focus_tabela, prazo_anos, proventos_linhas
 
 PREGOES_EVENTOS_RESUMO = 5
@@ -86,7 +87,7 @@ def _altas_baixas(d: date, selecao: Selecao, mercado: Mercado) -> tuple[int, int
     return altas, baixas
 
 
-def _curva(macro: Macro) -> str:
+def _curva(macro: Macro, rot: Rotulos) -> str:
     if macro.curva.is_empty() or macro.data_curva is None:
         return ""
     partes = []
@@ -99,33 +100,33 @@ def _curva(macro: Macro) -> str:
             for r in do_titulo.iter_rows(named=True)
         ]
         partes.append(f"{titulo} ({'; '.join(pontos)})")
-    return f"Curva do Tesouro em {f.data(macro.data_curva)} (prazo em anos: taxa a.a.): " + " · ".join(partes) + "."
+    return f"Curva do Tesouro em {rot.data(macro.data_curva)} (prazo em anos: taxa a.a.): " + " · ".join(partes) + "."
 
 
-def _secao_macro(dados: Dados) -> list[str]:
+def _secao_macro(dados: Dados, rot: Rotulos) -> list[str]:
     macro = dados.macro
     linhas = ["## Macro", ""]
     itens = []
     cdi = macro.ultimos("cdi", 1)
     if cdi:
-        itens.append(f"CDI {f.pct(cdi_anual(cdi[0][1]), 2)} a.a. ({f.data(cdi[0][0])})")
+        itens.append(f"CDI {f.pct(cdi_anual(cdi[0][1]), 2)} a.a. ({rot.data(cdi[0][0])})")
     selic = macro.ultimos("selic_meta", 1)
     if selic:
-        itens.append(f"Selic meta {f.num(selic[0][1], 2)}% a.a. (desde {f.data(selic[0][0])})")
+        itens.append(f"Selic meta {f.num(selic[0][1], 2)}% a.a. (desde {rot.data(selic[0][0])})")
     ipca = macro.ipca_12m()
     if ipca is not None:
-        itens.append(f"IPCA 12 meses {f.pct(ipca[1], 2)} (até {ipca[0].strftime('%Y-%m')})")
+        itens.append(f"IPCA 12 meses {f.pct(ipca[1], 2)} (até {rot.mes(ipca[0])})")
     ptax = macro.ultimos("ptax_venda", 1)
     if ptax:
-        itens.append(f"PTAX venda R$ {f.num(ptax[0][1], 4)} ({f.data(ptax[0][0])})")
+        itens.append(f"PTAX venda R$ {f.num(ptax[0][1], 4)} ({rot.data(ptax[0][0])})")
     pib = macro.ultimos("pib_var_trimestral", 1)
     if pib:
-        itens.append(f"PIB {f.num(pib[0][1], 1)}% no trimestre de {pib[0][0].strftime('%Y-%m')}")
+        itens.append(f"PIB {f.num(pib[0][1], 1)}% no trimestre de {rot.mes(pib[0][0])}")
     linhas += [f"- {item}" for item in itens] or ["Sem séries macro até D."]
-    focus = focus_tabela(macro, (str(dados.d.year), str(dados.d.year + 1)))
+    focus = focus_tabela(macro, (str(dados.d.year), str(dados.d.year + 1)), rot)
     if focus is not None:
         linhas += ["", focus]
-    curva = _curva(macro)
+    curva = _curva(macro, rot)
     if curva:
         linhas += ["", curva]
     return [*linhas, ""]
@@ -183,20 +184,20 @@ def _secao_universo(selecao: Selecao, mercado: Mercado) -> list[str]:
     ]
 
 
-def _secao_eventos(dados: Dados) -> list[str]:
+def _secao_eventos(dados: Dados, rot: Rotulos) -> list[str]:
     d, agenda = dados.d, dados.agenda
     linhas = [secoes.AGENDA, ""]
     limite = inicio_janela(dados.pregoes, PREGOES_EVENTOS_RESUMO)
     recentes = agenda.eventos.filter(pl.col("data_entrega") >= limite).head(EVENTOS_NO_RESUMO)
     if recentes.is_empty():
-        linhas.append(f"Nenhum Evento (IPE) das companhias do Universo desde {f.data(limite)}.")
+        linhas.append(f"Nenhum Evento (IPE) das companhias do Universo desde {rot.data(limite)}.")
     else:
         linhas.append(
             f.tabela(
                 ["Entrega", "Ticker", "Categoria", "Assunto"],
                 [
                     [
-                        f.data(r["data_entrega"]),
+                        rot.data(r["data_entrega"]),
                         str(r["ticker"]),
                         f.texto(r["categoria"], f.CHARS_CATEGORIA),
                         f.texto(r["assunto"], f.CHARS_ASSUNTO_RESUMO),
@@ -215,7 +216,7 @@ def _secao_eventos(dados: Dados) -> list[str]:
             "",
             f.tabela(
                 ["Ticker", *CABECALHO_PROVENTOS],
-                proventos_linhas(anunciados.head(PROVENTOS_NO_RESUMO), com_ticker=True),
+                proventos_linhas(anunciados.head(PROVENTOS_NO_RESUMO), com_ticker=True, rot=rot),
             ),
         ]
     if not agenda.vencimentos.is_empty():
@@ -226,14 +227,14 @@ def _secao_eventos(dados: Dados) -> list[str]:
             .head(VENCIMENTOS_NO_RESUMO)
         )
         itens = [
-            f"{f.data(r['vencimento'])} ({(r['vencimento'] - d).days} dias corridos; {', '.join(r['objeto'])})"
+            f"{rot.data(r['vencimento'])} ({(r['vencimento'] - d).days} dias corridos; {', '.join(r['objeto'])})"
             for r in proximos.iter_rows(named=True)
         ]
         linhas += ["", "Próximos vencimentos de opções (qualquer tipo, semanais inclusive): " + "; ".join(itens) + "."]
     return [*linhas, "", "Mais em `eventos.md`.", ""]
 
 
-def _secao_carteira(conta: ContaView) -> list[str]:
+def _secao_carteira(conta: ContaView, rot: Rotulos) -> list[str]:
     r = conta.risco
     linhas = [
         "## Carteira",
@@ -254,7 +255,7 @@ def _secao_carteira(conta: ContaView) -> list[str]:
                     f.texto(p.id_posicao, f.CHARS_ID),
                     p.instrumento,
                     p.ativo,
-                    str(p.quantidade),
+                    rot.quantidade(p.quantidade),
                     f.reais(p.resultado),
                     f.pct_sinal(p.resultado_pct),
                     str(p.dias_em_aberto),
@@ -269,17 +270,17 @@ def _secao_carteira(conta: ContaView) -> list[str]:
     return [*linhas, "", "Toda posição aberta precisa ser revisada na Decisão (manter, ajustar ou fechar).", ""]
 
 
-def resumo_md(dados: Dados, conta: ContaView, schema: str) -> str:
-    linhas = f.cabecalho(f"Snapshot de {f.data(dados.d)}", dados.d)
+def resumo_md(dados: Dados, conta: ContaView, schema: str, rot: Rotulos = NOMEADOS) -> str:
+    linhas = f.cabecalho(f"Snapshot de {rot.data(dados.d)}", rot.data(dados.d))
     linhas += [
         f"Schema do Snapshot: {schema}. Detalhes: `macro.md`, `carteira.md`, `eventos.md`, `ativos/<TICKER>.md` e "
         "`opcoes/<OBJETO>.md`.",
         "",
     ]
     linhas += _secao_mercado(dados.d, dados.selecao, dados.mercado)
-    linhas += _secao_macro(dados)
+    linhas += _secao_macro(dados, rot)
     linhas += _secao_universo(dados.selecao, dados.mercado)
-    linhas += secao_opcoes_resumo(dados.selecao.objetos, dados.opcoes)
-    linhas += _secao_eventos(dados)
-    linhas += _secao_carteira(conta)
+    linhas += secao_opcoes_resumo(dados.selecao.objetos, dados.opcoes, rot)
+    linhas += _secao_eventos(dados, rot)
+    linhas += _secao_carteira(conta, rot)
     return f.documento(linhas)

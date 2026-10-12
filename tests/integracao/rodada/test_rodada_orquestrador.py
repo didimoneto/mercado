@@ -238,9 +238,9 @@ def test_vazamento_no_snapshot_invalida_a_rodada(
 ) -> None:
     """Canário forçado: o gerador do Snapshot "escapa" uma data posterior a D em `resumo.md` na 2ª Data; o scanner
     acha, a Rodada fica inválida, o analista não é chamado e `retomar` recusa."""
-    from mercado.analista import isolada
+    from mercado.snapshot import modo
 
-    original = isolada.gerar_snapshot
+    original = modo.gerar_snapshot
 
     def gerar_com_canario(d: date, base: Any, conta: Any, schema: Any, destino: Path) -> Any:
         manifesto = original(d, base, conta, schema, destino)
@@ -249,7 +249,7 @@ def test_vazamento_no_snapshot_invalida_a_rodada(
                 arquivo.write(f"\nPróximo resultado em {s.CANARIO_DATA.isoformat()}.\n")
         return manifesto
 
-    monkeypatch.setattr(isolada, "gerar_snapshot", gerar_com_canario)
+    monkeypatch.setattr(modo, "gerar_snapshot", gerar_com_canario)
     claude_falso.passos(*_roteiro())
     desfecho = o.rodar(PEDIDO, _amb(area))
     assert desfecho.estado.status == "invalida" and "vazamento no Snapshot" in (desfecho.estado.motivo or "")
@@ -285,8 +285,8 @@ def test_recusas_antes_de_criar_a_rodada(area: dict[str, Path], claude_falso: Cl
     runs = area["raiz"] / "runs"
     with pytest.raises(SplitTravado):
         o.rodar(o.PedidoRodada(versao="v001", split="teste", tipo="amostrada"), _amb(area))
-    with pytest.raises(m.RodadaRecusada, match="anonimizado"):
-        o.rodar(o.PedidoRodada(versao="v001", split="treino", tipo="amostrada", anonimizado=True), _amb(area))
+    with pytest.raises(m.RodadaRecusada, match="semente só vale no modo anonimizado"):
+        o.rodar(o.PedidoRodada(versao="v001", split="treino", tipo="amostrada", semente=7), _amb(area))
     prompt = area["raiz"] / "p3.md"
     prompt.write_text("rascunho\n", encoding="utf-8")
     nova_versao(area["repo"] / "versoes", prompt=prompt, de="v001")

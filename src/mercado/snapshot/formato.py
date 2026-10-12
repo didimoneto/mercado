@@ -141,9 +141,11 @@ def tabela_cortada(cabecalho: Sequence[str], linhas: Sequence[Sequence[str]], li
     return tabela(cabecalho, cabidas)
 
 
-def cabecalho(titulo: str, d: date) -> list[str]:
-    """As primeiras linhas de todo arquivo do Snapshot: título, aviso de simulação e D."""
-    return [f"# {titulo}", "", AVISO, "", f"Data de decisão (D): {data(d)}, no fechamento do pregão.", ""]
+def cabecalho(titulo: str, d: date | str) -> list[str]:
+    """As primeiras linhas de todo arquivo do Snapshot: título, aviso de simulação e D (a data, ou o rótulo de D já
+    escrito, como o `P0` do modo anonimizado)."""
+    rotulo = d if isinstance(d, str) else data(d)
+    return [f"# {titulo}", "", AVISO, "", f"Data de decisão (D): {rotulo}, no fechamento do pregão.", ""]
 
 
 def documento(linhas: Sequence[str]) -> str:

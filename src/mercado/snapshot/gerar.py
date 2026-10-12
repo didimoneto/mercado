@@ -1,4 +1,4 @@
-"""Gerador do Snapshot nomeado (RF-01 a RF-05): uma pasta de markdown determinística derivada só de `BaseEm(D)` e da
+"""Gerador do Snapshot (RF-01 a RF-06): uma pasta de markdown determinística derivada só de `BaseEm(D)` e da
 `ContaView` em D.
 
 `gerar_snapshot(d, base, conta, schema, destino)` lê a base (`snapshot.leitura`), renderiza o `resumo.md`
@@ -16,6 +16,10 @@ locais delas, pela consulta independente de `snapshot.conhecidas` (o manifesto n
 **Determinismo**: ordem fixa em todas as listas, formatação de `snapshot.formato`, JSON com chaves fixas. Mesmo D,
 mesma base e mesma Conta → mesmos bytes (e mesmo `Manifesto.hash`).
 
+**Modo anonimizado** (`gerar_snapshot_anonimizado`, PRD F2): os mesmos `Dados` e a mesma `ContaView` traduzidos
+pelo `snapshot.anonimizar.MapaAnonimo` de D e renderizados pelos mesmos renderizadores com os rótulos do anonimizado
+(`snapshot.rotulos`); o manifesto não leva D e lista os códigos. O nomeado não muda (rótulos padrão).
+
 **Orçamento** (techspec, "Modelos de Dados"): `resumo.md` ≤ `ORCAMENTO_RESUMO` tokens aproximados e cada detalhe ≤
 `ORCAMENTO_DETALHE`; as listas longas (Eventos, proventos) são cortadas com aviso do que ficou de fora, e um arquivo
 que ainda passe do orçamento levanta `OrcamentoExcedido` (nada é gravado).
@@ -25,6 +29,7 @@ from __future__ import annotations
 
 from datetime import date
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 from mercado.pit.base_em import BaseEm
 from mercado.snapshot import formato as f
@@ -34,6 +39,10 @@ from mercado.snapshot.leitura import Dados, ler
 from mercado.snapshot.manifesto import Manifesto, gravar, montar_manifesto
 from mercado.snapshot.opcoes_md import opcoes_md
 from mercado.snapshot.resumo import resumo_md
+from mercado.snapshot.rotulos import NOMEADOS, Rotulos
+
+if TYPE_CHECKING:
+    from mercado.snapshot.anonimizar import Anonimizador, MapaAnonimo
 
 SCHEMA_SNAPSHOT = "1"
 SCHEMAS_SUPORTADOS = (SCHEMA_SNAPSHOT,)
@@ -46,18 +55,18 @@ class OrcamentoExcedido(RuntimeError):
     """Um arquivo do Snapshot passou do orçamento de tokens mesmo depois de cortar as listas longas."""
 
 
-def _renderizar(dados: Dados, conta: ContaView, schema: str) -> dict[str, str]:
+def _renderizar(dados: Dados, conta: ContaView, schema: str, rot: Rotulos) -> dict[str, str]:
     """Os arquivos do Snapshot (caminho relativo → texto, em ordem), sem o manifesto."""
     arquivos = {
-        ARQUIVO_RESUMO: resumo_md(dados, conta, schema),
-        "macro.md": macro_md(dados.d, dados.macro),
-        "carteira.md": carteira_md(conta),
-        "eventos.md": eventos_md(dados.d, dados.pregoes, dados.agenda),
+        ARQUIVO_RESUMO: resumo_md(dados, conta, schema, rot),
+        "macro.md": macro_md(dados.d, dados.macro, rot),
+        "carteira.md": carteira_md(conta, rot),
+        "eventos.md": eventos_md(dados.d, dados.pregoes, dados.agenda, rot),
     }
     for ticker in dados.selecao.ativos:
-        arquivos[f"ativos/{ticker}.md"] = ativo_md(dados, ticker, conta)
+        arquivos[f"ativos/{ticker}.md"] = ativo_md(dados, ticker, conta, rot)
     for objeto in dados.selecao.objetos:
-        arquivos[f"opcoes/{objeto}.md"] = opcoes_md(dados.d, dados.opcoes[objeto])
+        arquivos[f"opcoes/{objeto}.md"] = opcoes_md(dados.d, dados.opcoes[objeto], rot)
     return dict(sorted(arquivos.items()))
 
 
@@ -69,12 +78,7 @@ def _conferir_orcamento(arquivos: dict[str, str]) -> None:
             raise OrcamentoExcedido(f"{caminho}: ~{tokens} tokens, acima do orçamento de {limite}")
 
 
-def gerar_snapshot(d: date, base: BaseEm, conta: ContaView, schema: str, destino: Path) -> Manifesto:
-    """Gera o Snapshot de `d` em `destino` (pasta inexistente ou vazia) e devolve o manifesto (ver o módulo).
-
-    `base` precisa ser `BaseEm(d)` e `conta` a `ContaView` de `d`. Levanta `regras.calendario.DataNaoEPregao`,
-    `OrcamentoExcedido`, `ValueError` (schema desconhecido, base ou Conta de outra data) e `FileExistsError` (destino
-    não vazio). Nada é gravado em caso de erro."""
+def _conferir_pedido(d: date, base: BaseEm, conta: ContaView, schema: str, destino: Path) -> None:
     if destino.exists() and (not destino.is_dir() or any(destino.iterdir())):
         raise FileExistsError(f"{destino} já existe e não é uma pasta vazia")
     if schema not in SCHEMAS_SUPORTADOS:
@@ -83,12 +87,15 @@ def gerar_snapshot(d: date, base: BaseEm, conta: ContaView, schema: str, destino
         raise ValueError(f"a base é BaseEm({base.d.isoformat()}), não BaseEm({d.isoformat()})")
     if conta.d != d:
         raise ValueError(f"a ContaView é de {conta.d.isoformat()}, não de {d.isoformat()}")
-    dados = ler(base, d, conta)
-    arquivos = _renderizar(dados, conta, schema)
+
+
+def _gravar(dados: Dados, conta: ContaView, schema: str, destino: Path, rot: Rotulos) -> Manifesto:
+    arquivos = _renderizar(dados, conta, schema, rot)
     _conferir_orcamento(arquivos)
     manifesto = montar_manifesto(
         schema=schema,
-        d=d,
+        d=rot.d_manifesto(dados.d),
+        modo=rot.modo,
         universo=dados.selecao.acoes,
         objetos_opcoes=dados.selecao.objetos,
         ativos=dados.selecao.ativos,
@@ -96,3 +103,26 @@ def gerar_snapshot(d: date, base: BaseEm, conta: ContaView, schema: str, destino
     )
     gravar(destino, arquivos, manifesto)
     return manifesto
+
+
+def gerar_snapshot(d: date, base: BaseEm, conta: ContaView, schema: str, destino: Path) -> Manifesto:
+    """Gera o Snapshot de `d` em `destino` (pasta inexistente ou vazia) e devolve o manifesto (ver o módulo).
+
+    `base` precisa ser `BaseEm(d)` e `conta` a `ContaView` de `d`. Levanta `regras.calendario.DataNaoEPregao`,
+    `OrcamentoExcedido`, `ValueError` (schema desconhecido, base ou Conta de outra data) e `FileExistsError` (destino
+    não vazio). Nada é gravado em caso de erro."""
+    _conferir_pedido(d, base, conta, schema, destino)
+    return _gravar(ler(base, d, conta), conta, schema, destino, NOMEADOS)
+
+
+def gerar_snapshot_anonimizado(
+    d: date, base: BaseEm, conta: ContaView, schema: str, destino: Path, anon: Anonimizador
+) -> tuple[Manifesto, MapaAnonimo]:
+    """O Snapshot de `d` no modo anonimizado (`snapshot.anonimizar`): os mesmos `Dados` e a mesma `ContaView`,
+    traduzidos pelo `MapaAnonimo` de D (que volta junto: ele desfaz a Decisão e precisa ficar **fora** de `destino`),
+    renderizados com os rótulos do anonimizado. O manifesto não tem D (`d` nulo) e lista os códigos. Os mesmos erros
+    de `gerar_snapshot`, mais `anonimizar.AtivoSemCodigo` (ativo fora da lista da Rodada)."""
+    _conferir_pedido(d, base, conta, schema, destino)
+    dados = ler(base, d, conta)
+    mapa = anon.mapa(base, dados, conta)
+    return _gravar(mapa.dados(dados), mapa.conta(conta), schema, destino, mapa.rotulos()), mapa

@@ -10,6 +10,7 @@ longo, mantém a posição nas seguintes e, na 3ª, responde duas vezes fora do 
 from __future__ import annotations
 
 import shutil
+from collections.abc import Mapping
 from datetime import date
 from pathlib import Path
 from typing import Any
@@ -32,12 +33,17 @@ LIMITE = {"is_error": True, "resultado": "Claude AI usage limit reached|17600000
 """Resposta do Claude falso que bate no limite de uso do plano (pausa)."""
 
 
-def preparar(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> dict[str, Path]:
-    """A área: `dados/` (base sintética apta), `repo/` (Vault limpo + `versoes/v001` congelada)."""
+def preparar(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, notas_extras: Mapping[str, str] | None = None
+) -> dict[str, Path]:
+    """A área: `dados/` (base sintética apta), `repo/` (Vault limpo, mais as `notas_extras` (caminho em
+    `knowledge/` → texto), + `versoes/v001` congelada com elas)."""
     monkeypatch.setenv("MERCADO_DATA", str(tmp_path / "dados"))
     s.gravar(tmp_path / "dados")
     repo = tmp_path / "repo"
     shutil.copytree(FIXTURES / "vault" / "limpo", repo / "knowledge")
+    for caminho, texto in (notas_extras or {}).items():
+        (repo / "knowledge" / caminho).write_text(texto, encoding="utf-8")
     iniciar_repo(repo)
     prompt = tmp_path / "prompt.md"
     prompt.write_text("Você é o analista de teste.\n", encoding="utf-8")

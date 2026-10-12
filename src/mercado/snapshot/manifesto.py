@@ -15,9 +15,9 @@ import shutil
 from collections.abc import Mapping
 from datetime import date
 from pathlib import Path
-from typing import Literal
+from typing import Literal, Self
 
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel, ConfigDict, model_validator
 
 from mercado.snapshot.formato import tokens_aprox
 
@@ -36,13 +36,21 @@ class Manifesto(BaseModel):
 
     model_config = ConfigDict(frozen=True, extra="forbid")
     schema_snapshot: str
-    d: date
-    modo: Literal["nomeado"]
+    d: date | None
+    """D (nulo no modo anonimizado: nenhuma data absoluta no Snapshot)."""
+    modo: Literal["nomeado", "anonimizado"]
     universo: tuple[str, ...]
     objetos_opcoes: tuple[str, ...]
     ativos: tuple[str, ...]
     arquivos: dict[str, ArquivoManifesto]
     hash: str
+
+    @model_validator(mode="after")
+    def _d_do_modo(self) -> Self:
+        """D existe só no nomeado: no anonimizado, nenhuma data absoluta."""
+        if (self.d is None) != (self.modo == "anonimizado"):
+            raise ValueError(f"manifesto {self.modo} com d={self.d}: D é nulo se e só se o modo é anonimizado")
+        return self
 
 
 def _sha256(conteudo: bytes) -> str:
@@ -52,7 +60,8 @@ def _sha256(conteudo: bytes) -> str:
 def montar_manifesto(
     *,
     schema: str,
-    d: date,
+    d: date | None,
+    modo: Literal["nomeado", "anonimizado"] = "nomeado",
     universo: tuple[str, ...],
     objetos_opcoes: tuple[str, ...],
     ativos: tuple[str, ...],
@@ -70,7 +79,7 @@ def montar_manifesto(
     return Manifesto(
         schema_snapshot=schema,
         d=d,
-        modo="nomeado",
+        modo=modo,
         universo=universo,
         objetos_opcoes=objetos_opcoes,
         ativos=ativos,

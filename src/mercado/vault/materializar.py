@@ -20,6 +20,9 @@
   `periodo_evidencia` saem das Lições (evidência; CONTEXT.md e `knowledge/licoes/README.md`);
 - **regras**: `vigencia.fim` posterior a D (ou nulo) sai, porque o fim futuro é informação futura; com
   `fim <= D` a nota ganha `revogada: true` e um aviso no topo do corpo;
+- **cópia sem Casos** (`copia=SEM_CASOS`, a `PoliticaCopia` do modo anonimizado): além de não ter Casos, não leva
+  a vigência das Regras (só `revogada: true` e um aviso sem datas), nem o `consultado_em` das fontes. A prosa das
+  notas fica como está (pode citar leis e anos: vazamento de época aceito e registrado);
 - **anexos** (`![[payoff.png]]`) só entram se uma nota visível ainda os linka.
 
 Nunca entram: notas ocultas, staging (`_lotes/`), `_modelos/`, `_config/`, `licoes/_evidencia/`, pastas
@@ -99,6 +102,23 @@ _FOLHAS = frozenset({"paragraph", "heading", "tr", "fence", "code_block", "html_
 """Blocos que guardam texto (onde um link pode estar); os outros só agrupam blocos."""
 _REMOVIDO = object()
 """Marca de valor do frontmatter que sai inteiro da cópia (texto que citava nota oculta)."""
+
+
+@dataclass(frozen=True)
+class PoliticaCopia:
+    """O que a cópia leva, decidido uma vez pelo modo de quem materializa (`COM_CASOS` ou `SEM_CASOS`)."""
+
+    casos: bool
+    """Os Casos visíveis em D entram (senão nenhum entra e todos contam como ocultos)."""
+    datas: bool
+    """As datas que o materializador escreve ou que são campo de frontmatter entram (vigência das Regras, aviso de
+    revogada com as datas, `consultado_em` das fontes; ver `_renderizar`)."""
+
+
+COM_CASOS = PoliticaCopia(casos=True, datas=True)
+"""A cópia de sempre (o modo nomeado)."""
+SEM_CASOS = PoliticaCopia(casos=False, datas=False)
+"""A cópia do modo anonimizado do PRD `analista` (RF-07): sem Casos e sem as datas acima."""
 
 
 class VazamentoNaCopia(RuntimeError):
@@ -324,15 +344,30 @@ def _limpar_mapa(valor: Mapping[str, object], alvos: Collection[str]) -> dict[st
     return {chave: item for chave, item in limpos if item is not _REMOVIDO}
 
 
+AVISO_REVOGADA_SEM_DATAS = "> **Revogada**: esta versão da regra não vale mais."
+"""O aviso de Regra revogada na cópia sem Casos (modo anonimizado: sem as datas da vigência)."""
+
+
 def _aviso_de_revogada(inicio: date, fim: date) -> str:
     return f"> **Revogada**: esta versão da regra vigorou de {inicio.isoformat()} a {fim.isoformat()} e não vale mais."
 
 
-def _renderizar(nota: Nota, modelo: ModeloNota, d: date, alvos: Collection[str]) -> str:
-    """Texto da nota na cópia: frontmatter limpo e corpo reescrito (docstring do módulo)."""
+def _sem_data_de_consulta(fontes: object) -> object:
+    """`fontes` sem o `consultado_em` de cada fonte (a cópia sem Casos não leva datas que o curador escreveu)."""
+    if not isinstance(fontes, list):
+        return fontes
+    return [{k: v for k, v in f.items() if k != "consultado_em"} if isinstance(f, dict) else f for f in fontes]
+
+
+def _renderizar(nota: Nota, modelo: ModeloNota, d: date, alvos: Collection[str], *, datas: bool = True) -> str:
+    """Texto da nota na cópia: frontmatter limpo e corpo reescrito (docstring do módulo). Sem `datas` (a cópia sem
+    Casos do modo anonimizado), a vigência das Regras (o início dela limitaria D por baixo), o aviso de revogada com
+    as datas e o `consultado_em` das fontes ficam de fora; a prosa das notas não é tocada."""
     retirar = CAMPOS_DE_CURADORIA + (CAMPOS_DE_EVIDENCIA if isinstance(modelo, Licao) else ())
     meta = _limpar_mapa({campo: valor for campo, valor in nota.meta.items() if campo not in retirar}, alvos)
     corpo = reescrever_corpo(nota.corpo, nota.links, alvos)
+    if not datas and "fontes" in meta:
+        meta["fontes"] = _sem_data_de_consulta(meta["fontes"])
     if isinstance(modelo, Regra):
         inicio, fim = modelo.vigencia.inicio, modelo.vigencia.fim
         if fim is None or fim > d:
@@ -340,7 +375,10 @@ def _renderizar(nota: Nota, modelo: ModeloNota, d: date, alvos: Collection[str])
         else:
             meta["vigencia"] = {"inicio": inicio, "fim": fim}
             meta["revogada"] = True
-            corpo = f"{_aviso_de_revogada(inicio, fim)}\n\n{corpo}".rstrip("\n")
+            aviso = _aviso_de_revogada(inicio, fim) if datas else AVISO_REVOGADA_SEM_DATAS
+            corpo = f"{aviso}\n\n{corpo}".rstrip("\n")
+        if not datas:
+            del meta["vigencia"]
     bruto = yaml.safe_dump(meta, sort_keys=False, allow_unicode=True, default_flow_style=False)
     return f"---\n{bruto}---\n\n{corpo}\n" if corpo else f"---\n{bruto}---\n"
 
@@ -441,15 +479,18 @@ def _gravar(destino: Path, d: date, digest: str, arquivos: dict[str, bytes], ori
     return final
 
 
-def _visiveis(raiz: Path, d: date, politica_licoes: PoliticaLicoes) -> dict[str, tuple[Nota, ModeloNota]]:
-    """As notas do Vault visíveis em `d` (nome → nota e modelo validado); frontmatter inválido não entra."""
+def _visiveis(
+    raiz: Path, d: date, politica_licoes: PoliticaLicoes, *, casos: bool = True
+) -> dict[str, tuple[Nota, ModeloNota]]:
+    """As notas do Vault visíveis em `d` (nome → nota e modelo validado); frontmatter inválido não entra. `casos=False`:
+    nenhum Caso (modo anonimizado)."""
     visiveis: dict[str, tuple[Nota, ModeloNota]] = {}
     for nome, nota in carregar_vault(raiz).items():
         try:
             modelo = validar_nota(nota)
         except FrontmatterInvalido:
             continue
-        if modelo_visivel_em(nota, modelo, d, politica_licoes):
+        if modelo_visivel_em(nota, modelo, d, politica_licoes, casos=casos):
             visiveis[nome] = (nota, modelo)
     return visiveis
 
@@ -466,10 +507,13 @@ def _proibidos(raiz: Path, visiveis: Collection[str]) -> set[str]:
     }
 
 
-def termos_ocultos(raiz: Path, d: date, politica_licoes: PoliticaLicoes = licoes_ocultas) -> frozenset[str]:
-    """Nomes e aliases das notas ocultas em `d` (as que a cópia de `d` não traz): a lista que a guarda da cópia usa e
-    que o scanner de vazamento do Snapshot procura (`snapshot.vazamento`)."""
-    return frozenset(_proibidos(raiz, _visiveis(raiz, d, politica_licoes).keys()))
+def termos_ocultos(
+    raiz: Path, d: date, politica_licoes: PoliticaLicoes = licoes_ocultas, *, copia: PoliticaCopia = COM_CASOS
+) -> frozenset[str]:
+    """Nomes e aliases das notas ocultas em `d` (as que a cópia de `d` com a política `copia` não traz): a lista que a
+    guarda da cópia usa e que o scanner de vazamento do Snapshot procura (`snapshot.vazamento`). Com `SEM_CASOS`, todo
+    Caso conta como oculto."""
+    return frozenset(_proibidos(raiz, _visiveis(raiz, d, politica_licoes, casos=copia.casos).keys()))
 
 
 def materializar(
@@ -479,6 +523,7 @@ def materializar(
     destino: Path = COPIAS_VAULT_PADRAO,
     *,
     calendario: Calendario | None,
+    copia: PoliticaCopia = COM_CASOS,
 ) -> Path:
     """Grava (ou reaproveita) a cópia do Vault em `raiz` como visto em `d` dentro de `destino` e devolve o caminho.
 
@@ -488,17 +533,22 @@ def materializar(
     também `NomeDuplicado` (nomes repetidos de notas ou de anexos), `VazamentoNaCopia` (nome ou alias de nota
     oculta que a reescrita não alcança), `CacheInvalido` (pasta da cópia corrompida), `CalendarioIndisponivel`
     (`d` fora do calendário) e `FileNotFoundError` (Vault inexistente).
+
+    `copia=SEM_CASOS` (modo anonimizado do PRD `analista`, RF-07): nenhum Caso entra, todos contam como ocultos (o
+    que os cita sai da cópia, e a guarda procura os nomes deles), e as datas que o materializador escreve ou que são
+    campo de frontmatter saem (vigência das Regras, aviso de revogada, `consultado_em` das fontes; ver
+    `_renderizar`). O cache separa as duas cópias pelo conteúdo.
     """
     if calendario is not None and not calendario.eh_pregao(d):
         raise DataNaoEPregao(f"{d.isoformat()} não é pregão: a Data de decisão D é o fechamento de um pregão")
-    visiveis = _visiveis(raiz, d, politica_licoes)
+    visiveis = _visiveis(raiz, d, politica_licoes, casos=copia.casos)
     anexos = anexos_por_nome(raiz)
     alvos = visiveis.keys() | anexos.keys()
 
     arquivos: dict[str, bytes] = {}
     linkados: set[str] = set()
     for nota, modelo in visiveis.values():
-        texto = _renderizar(nota, modelo, d, alvos)
+        texto = _renderizar(nota, modelo, d, alvos, datas=copia.datas)
         arquivos[nota.caminho.relative_to(raiz).as_posix()] = texto.encode("utf-8")
         # Links que sobreviveram à reescrita, do corpo e do frontmatter: só esses anexos entram na cópia.
         linkados |= {lk.nome for lk in extrair_links(texto) if lk.nome in anexos and lk.nome not in visiveis}

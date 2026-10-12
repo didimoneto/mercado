@@ -34,6 +34,7 @@ from mercado.snapshot.leitura import (
     inicio_janela,
 )
 from mercado.snapshot.opcoes import PREGOES_NEGOCIO_OPCOES
+from mercado.snapshot.rotulos import NOMEADOS, Rotulos
 from mercado.snapshot.tabelas import CABECALHO_PROVENTOS, focus_tabela, prazo_anos, proventos_linhas
 
 PREGOES_DIARIOS = 63
@@ -56,6 +57,10 @@ SERIES_MACRO_DETALHE: tuple[tuple[str, str, int, Callable[[Decimal], str]], ...]
     ("pib_var_trimestral", "PIB (% no trimestre)", 6, lambda v: f.num(v, 1)),
     ("desemprego_movel", "Desemprego (% trimestre móvel)", 6, lambda v: f.num(v, 1)),
 )
+
+SERIES_MENSAIS = frozenset({"ipca", "pib_var_trimestral", "desemprego_movel"})
+"""As séries de `SERIES_MACRO_DETALHE` com referência mensal ou trimestral (`Rotulos.referencia_mensal`; as outras
+são diárias ou por reunião do Copom, `Rotulos.data`)."""
 
 TECNICOS_ROTULOS: tuple[tuple[str, str, Callable[[float | None], str]], ...] = (
     ("mm21", "Média móvel 21", lambda v: f.num(v)),
@@ -97,22 +102,23 @@ FUNDAMENTOS_ROTULOS: tuple[tuple[str, str, Callable[[float | None], str]], ...] 
 # --- macro.md ------------------------------------------------------------------------------------------------------
 
 
-def macro_md(d: date, macro: Macro) -> str:
-    linhas = f.cabecalho(f"Macro em {f.data(d)}", d)
+def macro_md(d: date, macro: Macro, rot: Rotulos = NOMEADOS) -> str:
+    linhas = f.cabecalho(f"Macro em {rot.data(d)}", rot.data(d))
     for serie, rotulo, n, fmt in SERIES_MACRO_DETALHE:
         ultimos = macro.ultimos(serie, n)
         linhas += [f"## {rotulo}", ""]
         if not ultimos:
             linhas += ["Nada divulgado até D.", ""]
             continue
-        linhas += [f.tabela(["Referência", "Valor"], [[f.data(ref), fmt(v)] for ref, v in reversed(ultimos)]), ""]
+        referencia = rot.referencia_mensal if serie in SERIES_MENSAIS else rot.data
+        linhas += [f.tabela(["Referência", "Valor"], [[referencia(ref), fmt(v)] for ref, v in reversed(ultimos)]), ""]
     ipca = macro.ipca_12m()
     if ipca is not None:
-        linhas += [f"IPCA acumulado em 12 meses até {ipca[0].strftime('%Y-%m')}: {f.pct(ipca[1], 2)}.", ""]
+        linhas += [f"IPCA acumulado em 12 meses até {rot.mes(ipca[0])}: {f.pct(ipca[1], 2)}.", ""]
     linhas += ["## Focus (medianas)", ""]
     anos = sorted({str(a) for a in macro.focus["data_referencia"].to_list()}) if not macro.focus.is_empty() else []
     anos = [a for a in anos if a.isdigit() and d.year <= int(a) <= d.year + ANOS_FOCUS_DETALHE]
-    focus = focus_tabela(macro, anos) if anos else None
+    focus = focus_tabela(macro, anos, rot) if anos else None
     linhas += [focus or "Sem Focus até D.", ""]
     linhas += ["## Curva do Tesouro (taxa de compra)", ""]
     if macro.curva.is_empty() or macro.data_curva is None:
@@ -120,7 +126,7 @@ def macro_md(d: date, macro: Macro) -> str:
     else:
         ref = macro.data_curva
         linhas += [
-            f"Data: {f.data(ref)}. Prazo em anos até o vencimento.",
+            f"Data: {rot.data(ref)}. Prazo em anos até o vencimento.",
             "",
             f.tabela(
                 ["Título", "Prazo (anos)", "Taxa (% a.a.)"],
@@ -167,7 +173,7 @@ def _quadro_risco(conta: ContaView) -> str:
     )
 
 
-def _posicao(p: PosicaoView) -> list[str]:
+def _posicao(p: PosicaoView, rot: Rotulos) -> list[str]:
     return [
         f"### {p.id_posicao}",
         "",
@@ -177,14 +183,14 @@ def _posicao(p: PosicaoView) -> list[str]:
                 ["Instrumento", p.instrumento],
                 ["Ativo / objeto", p.ativo],
                 ["Pernas", ", ".join(p.pernas) if p.pernas else "—"],
-                ["Vencimento", f.data(p.vencimento) if p.vencimento else "—"],
-                ["Quantidade", str(p.quantidade)],
+                ["Vencimento", rot.data(p.vencimento) if p.vencimento else "—"],
+                ["Quantidade", rot.quantidade(p.quantidade)],
                 ["Custo (R$)", f.reais(p.custo)],
                 ["Preço/prêmio no fechamento de D", f.num(p.preco, 2)],
                 ["Valor em D (R$)", f.reais(p.valor)],
                 ["P&L (R$)", f.reais(p.resultado)],
                 ["P&L (%)", f.pct_sinal(p.resultado_pct)],
-                ["Aberta em", f.data(p.aberta_em)],
+                ["Aberta em", rot.data(p.aberta_em)],
                 ["Dias em aberto (pregões)", str(p.dias_em_aberto)],
                 ["Stop", f.num(p.stop)],
                 ["Alvo", f.num(p.alvo)],
@@ -199,28 +205,28 @@ def _posicao(p: PosicaoView) -> list[str]:
     ]
 
 
-def carteira_md(conta: ContaView) -> str:
-    linhas = f.cabecalho(f"Carteira em {f.data(conta.d)}", conta.d)
+def carteira_md(conta: ContaView, rot: Rotulos = NOMEADOS) -> str:
+    linhas = f.cabecalho(f"Carteira em {rot.data(conta.d)}", rot.data(conta.d))
     linhas += ["## Regras de risco e margens", "", _quadro_risco(conta), "", secoes.POSICOES, ""]
     if not conta.posicoes:
         linhas.append("Sem posições abertas.")
     for p in conta.posicoes:
-        linhas += _posicao(p)
+        linhas += _posicao(p, rot)
     return f.documento(linhas)
 
 
 # --- eventos.md ----------------------------------------------------------------------------------------------------
 
 
-def eventos_md(d: date, pregoes: Sequence[date], agenda: Agenda) -> str:
-    linhas = f.cabecalho(f"Eventos em {f.data(d)}", d)
-    desde = f.data(inicio_janela(pregoes, PREGOES_EVENTOS))
+def eventos_md(d: date, pregoes: Sequence[date], agenda: Agenda, rot: Rotulos = NOMEADOS) -> str:
+    linhas = f.cabecalho(f"Eventos em {rot.data(d)}", rot.data(d))
+    desde = rot.data(inicio_janela(pregoes, PREGOES_EVENTOS))
     linhas += [f"{secoes.EVENTOS_IPE} desde {desde} (Universo e carteira)", ""]
     if agenda.eventos.is_empty():
         linhas += ["Nenhum.", ""]
     else:
         tabela = [
-            [f.data(r["data_entrega"]), str(r["ticker"]), f.texto(r["categoria"], f.CHARS_CATEGORIA),
+            [rot.data(r["data_entrega"]), str(r["ticker"]), f.texto(r["categoria"], f.CHARS_CATEGORIA),
              f.texto(r["tipo"], f.CHARS_TIPO_EVENTO), f.texto(r["assunto"], f.CHARS_ASSUNTO)]
             for r in agenda.eventos.iter_rows(named=True)
         ]  # fmt: skip
@@ -236,7 +242,7 @@ def eventos_md(d: date, pregoes: Sequence[date], agenda: Agenda) -> str:
         linhas += [
             f.tabela_cortada(
                 ["Ticker", *CABECALHO_PROVENTOS],
-                proventos_linhas(recentes, com_ticker=True),
+                proventos_linhas(recentes, com_ticker=True, rot=rot),
                 LIMITE_PROVENTOS,
                 "proventos",
             ),
@@ -258,7 +264,7 @@ def eventos_md(d: date, pregoes: Sequence[date], agenda: Agenda) -> str:
                 [
                     [
                         str(r["objeto"]),
-                        f.data(r["vencimento"]),
+                        rot.data(r["vencimento"]),
                         "mensal" if r["mensal"] else "semanal",
                         str((r["vencimento"] - d).days),
                         str(r["series"]),
@@ -289,59 +295,68 @@ def _semanas(historico: pl.DataFrame) -> pl.DataFrame:
     )
 
 
-def _papel(ticker: str, selecao: Selecao, conta: ContaView) -> str:
+def _papel(ticker: str, selecao: Selecao, conta: ContaView, rot: Rotulos) -> str:
     papeis = []
     if ticker in selecao.acoes:
         papeis.append(f"no Universo (posição {selecao.acoes.index(ticker) + 1} por volume)")
-    if ticker in selecao.objetos:
-        papeis.append("objeto de opções")
-    if any(p.ativo == ticker for p in conta.posicoes):
+    if rot.objeto_do_ativo(ticker) in selecao.objetos:
+        papeis.append(rot.papel_objeto(ticker))
+    if any(rot.ativo_do_codigo(p.ativo) == ticker for p in conta.posicoes):
         papeis.append("na carteira")
     papel = "; ".join(papeis) or "fora do Universo"
     return f"{papel[0].upper()}{papel[1:]}"
 
 
-def _secao_tecnicos(ticker: str, mercado: Mercado) -> list[str]:
+def _secao_tecnicos(ticker: str, mercado: Mercado, rot: Rotulos) -> list[str]:
     linhas = ["## Técnicos", ""]
     tec = por_ticker(mercado.tecnicos).get(ticker)
     if tec is None:
         return [*linhas, "Sem preço até D.", ""]
     return [
         *linhas,
-        f"Último pregão com negócio: {f.data(tec['data'])} · fechamento {f.num(como_float(tec['fechamento']))}.",
+        f"Último pregão com negócio: {rot.data(tec['data'])} · fechamento {f.num(como_float(tec['fechamento']))}.",
         "",
-        f.tabela(["Indicador", "Valor"], [[rot, fmt(como_float(tec[col]))] for col, rot, fmt in TECNICOS_ROTULOS]),
+        f.tabela(
+            ["Indicador", "Valor"], [[rotulo, fmt(como_float(tec[col]))] for col, rotulo, fmt in TECNICOS_ROTULOS]
+        ),
         "",
     ]
 
 
-def _secao_fundamentos(ticker: str, mercado: Mercado) -> list[str]:
+def _secao_fundamentos(ticker: str, mercado: Mercado, rot: Rotulos) -> list[str]:
     linhas = ["## Fundamentos", ""]
     ind = por_ticker(mercado.indicadores).get(ticker)
     if ind is None or ind.get("dt_refer") is None:
         return [*linhas, "Sem demonstrações liberadas até D.", ""]
     return [
         *linhas,
-        f"Último documento (ITR/DFP) liberado até D: referência {f.data(ind['dt_refer'])}; preço de "
-        f"{f.data(ind['data_preco'])}.",
+        f"Último documento (ITR/DFP) liberado até D: referência {rot.data(ind['dt_refer'])}; preço de "
+        f"{rot.data(ind['data_preco'])}.",
         "",
-        f.tabela(["Indicador", "Valor"], [[rot, fmt(como_float(ind[col]))] for col, rot, fmt in FUNDAMENTOS_ROTULOS]),
+        f.tabela(
+            ["Indicador", "Valor"],
+            [
+                [rotulo, fmt(como_float(ind[col]))]
+                for col, rotulo, fmt in FUNDAMENTOS_ROTULOS
+                if rot.fundamento_visivel(col)
+            ],
+        ),
         "",
     ]
 
 
-def _secao_proventos_ativo(ticker: str, agenda: Agenda) -> list[str]:
+def _secao_proventos_ativo(ticker: str, agenda: Agenda, rot: Rotulos) -> list[str]:
     linhas = [f"{secoes.PROVENTOS} (últimos 12 meses e anunciados)", ""]
     proventos = agenda.proventos.filter(pl.col("ticker") == ticker).sort(["data_com", "tipo"], descending=[True, False])
     if proventos.is_empty():
         return [*linhas, "Nenhum.", ""]
     tabela = f.tabela_cortada(
-        CABECALHO_PROVENTOS, proventos_linhas(proventos, com_ticker=False), LIMITE_PROVENTOS_ATIVO, "proventos"
+        CABECALHO_PROVENTOS, proventos_linhas(proventos, com_ticker=False, rot=rot), LIMITE_PROVENTOS_ATIVO, "proventos"
     )
     return [*linhas, tabela, ""]
 
 
-def _secoes_historico(ticker: str, mercado: Mercado) -> list[str]:
+def _secoes_historico(ticker: str, mercado: Mercado, rot: Rotulos) -> list[str]:
     historico = mercado.precos.filter(pl.col("ticker") == ticker).sort("data").tail(PREGOES_SEMANAIS)
     diario = historico.tail(PREGOES_DIARIOS).sort("data", descending=True)
     linhas = [f"## Histórico diário (últimos {PREGOES_DIARIOS} pregões com negócio, ajustado por proventos até D)", ""]
@@ -350,15 +365,15 @@ def _secoes_historico(ticker: str, mercado: Mercado) -> list[str]:
     else:
         linhas += [
             f.tabela(
-                ["Data", "Abert.", "Máx.", "Mín.", "Fech.", "Vol. R$ mi"],
+                ["Data", "Abert.", "Máx.", "Mín.", "Fech.", rot.cabecalho_volume],
                 [
                     [
-                        f.data(r["data"]),
+                        rot.data(r["data"]),
                         f.num(como_float(r["abertura"])),
                         f.num(como_float(r["maxima"])),
                         f.num(como_float(r["minima"])),
                         f.num(como_float(r["fechamento"])),
-                        f.milhoes(como_float(r["vol_financeiro"])),
+                        rot.volume(r["vol_financeiro"]),
                     ]
                     for r in diario.iter_rows(named=True)
                 ],
@@ -376,7 +391,7 @@ def _secoes_historico(ticker: str, mercado: Mercado) -> list[str]:
             ["Semana até", "Fech.", "Máx.", "Mín."],
             [
                 [
-                    f.data(r["data"]),
+                    rot.data(r["data"]),
                     f.num(como_float(r["fechamento"])),
                     f.num(como_float(r["maxima"])),
                     f.num(como_float(r["minima"])),
@@ -388,14 +403,16 @@ def _secoes_historico(ticker: str, mercado: Mercado) -> list[str]:
     ]
 
 
-def ativo_md(dados: Dados, ticker: str, conta: ContaView) -> str:
+def ativo_md(dados: Dados, ticker: str, conta: ContaView, rot: Rotulos = NOMEADOS) -> str:
     empresa = dados.mercado.empresas.filter(pl.col("ticker") == ticker)
     nome = f.texto(empresa["denominacao"][0]) if empresa.height else ticker
     setor = f.texto(empresa["setor"][0]) if empresa.height else f.AUSENTE
-    linhas = f.cabecalho(f"{ticker} — {nome}", dados.d)
-    linhas += [f"Setor: {setor}. {_papel(ticker, dados.selecao, conta)}.", ""]
-    linhas += _secao_tecnicos(ticker, dados.mercado)
-    linhas += _secao_fundamentos(ticker, dados.mercado)
-    linhas += _secao_proventos_ativo(ticker, dados.agenda)
-    linhas += _secoes_historico(ticker, dados.mercado)
+    linhas = f.cabecalho(f"{ticker} — {nome}", rot.data(dados.d))
+    porte = rot.porte(ticker)
+    porte_txt = f" Porte: {porte}." if porte is not None else ""
+    linhas += [f"Setor: {setor}.{porte_txt} {_papel(ticker, dados.selecao, conta, rot)}.", ""]
+    linhas += _secao_tecnicos(ticker, dados.mercado, rot)
+    linhas += _secao_fundamentos(ticker, dados.mercado, rot)
+    linhas += _secao_proventos_ativo(ticker, dados.agenda, rot)
+    linhas += _secoes_historico(ticker, dados.mercado, rot)
     return f.documento(linhas)

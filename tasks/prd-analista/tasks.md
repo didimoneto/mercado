@@ -20,6 +20,6 @@
 - [x] 3.0 Decisão: schema, validação, conversão em Ordens e markdown
 - [x] 4.0 Versões, workspace e chamada do analista
 - [x] 5.0 Orquestrador da Rodada amostrada com retomada
-- [ ] 6.0 Modo anonimizado, pares completos e indicador de contaminação
+- [x] 6.0 Modo anonimizado, pares completos e indicador de contaminação
 - [ ] 7.0 Relatório da Rodada, exportação ao revisor e reuso de Decisões
 - [ ] 8.0 Prompt v001 e Rodadas da linha de base

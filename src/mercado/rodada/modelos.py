@@ -7,13 +7,15 @@ define a Rodada; nada muda depois de criada) e `estado.json` (`EstadoRodada`, pr
 `rodada.yaml` fora do formato é `RodadaDivergente` (ilegível), nunca um valor padrão.
 
 `causa` separa os desfechos que o status junta (techspec: `rodando|pausada|concluida|invalida`): numa `pausada`,
-`limite_de_uso` ou `vault_divergente`; numa `invalida`, `vazamento` e `violacao` (RF-26: contaminação) de
-`divergencia` (a retomada não reproduz o gravado: motor mudado entre a pausa e a retomada, Conta ou Decisões editadas
-por fora), que o relatório não deve ler como contaminação.
+`limite_de_uso`, `vault_divergente` ou `agendada` (a anonimizada de um par de Rodadas completas, criada junto com a
+nomeada e rodada depois dela: `rodada.par.rodar_par`); numa `invalida`, `vazamento` e `violacao` (RF-26:
+contaminação) de `divergencia` (a retomada não reproduz o gravado: motor mudado entre a pausa e a retomada, Conta ou
+Decisões editadas por fora), que o relatório não deve ler como contaminação.
 """
 
 from __future__ import annotations
 
+import logging
 import re
 from collections.abc import Iterator
 from contextlib import contextmanager
@@ -30,10 +32,14 @@ from mercado.backtest.splits import NomeSplit
 from mercado.config import RUNS_PADRAO
 from mercado.rodada.datas import TipoRodada
 
+logger = logging.getLogger(__name__)
+
 ARQUIVO_RODADA = "rodada.yaml"
 ARQUIVO_ESTADO = "estado.json"
 ARQUIVO_LOG = "rodada.log"
 ARQUIVO_VAZAMENTO = "vazamento.json"
+ARQUIVO_ANONIMIZACAO = "anonimizacao.json"
+"""`decisoes/<D>/anonimizacao.json`: o `MapaAnonimo` de D no modo anonimizado (fora do `ws/`)."""
 ARQUIVO_SNAPSHOT = "snapshot.tar.zst"
 PASTA_CONTA = "conta"
 PASTA_DECISOES = "decisoes"
@@ -45,7 +51,7 @@ _ID = re.compile(
 
 StatusRodada = Literal["rodando", "pausada", "concluida", "invalida"]
 FaseRodada = Literal["motor", "decisao"]
-CausaParada = Literal["limite_de_uso", "vault_divergente", "vazamento", "violacao", "divergencia"]
+CausaParada = Literal["limite_de_uso", "vault_divergente", "agendada", "vazamento", "violacao", "divergencia"]
 
 
 class RodadaRecusada(ValueError):
@@ -96,6 +102,7 @@ class ConfigRodada(_Modelo):
     tipo: TipoRodada
     anonimizado: bool
     semente: int | None
+    """A semente dos códigos do modo anonimizado (`snapshot.anonimizar.Anonimizador`; nula na nomeada)."""
     inicio: date
     fim: date
     pregoes: int
@@ -104,6 +111,8 @@ class ConfigRodada(_Modelo):
     carga_id: str | None
     codigo: Codigo
     """O código na criação (a retomada aceita outro: ver `orquestrador`)."""
+    par: str | None = None
+    """A outra Rodada do par completo (nomeada ↔ anonimizada, mesmas Datas; `rodada.par.rodar_par`)."""
 
     def yaml(self) -> str:
         return yaml.safe_dump(self.model_dump(mode="json"), sort_keys=False, allow_unicode=True)
@@ -202,6 +211,13 @@ def ler_estado(diretorio: Path) -> EstadoRodada:
 
 def gravar_estado(diretorio: Path, estado: EstadoRodada) -> None:
     gravar_atomico(diretorio / ARQUIVO_ESTADO, estado.model_dump_json(indent=2) + "\n")
+
+
+def anotar_log(diretorio: Path, linha: str) -> None:
+    """Acrescenta `linha` ao `rodada.log` (sem data/hora) e ao log do processo."""
+    logger.info("%s", linha)
+    with (diretorio / ARQUIVO_LOG).open("a", encoding="utf-8") as arquivo:
+        arquivo.write(linha.rstrip("\n") + "\n")
 
 
 def listar_rodadas(runs: Path = RUNS_PADRAO) -> list[Path]:

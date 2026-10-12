@@ -17,6 +17,9 @@ Manter apenas contexto duravel e cross-task. Nao duplicar fatos obvios do reposi
 - Tarefa 5.0 concluída (2026-10-12): `mercado.rodada.{datas,compactar,orquestrador}`, CLI `mercado rodada
   rodar|retomar|status`, `backtest.rodada.rodar_decisor_e_gravar`. Nenhuma Rodada real rodou (falta v001, base apta,
   Vault real materializando).
+- Tarefa 6.0 concluída (2026-10-12): `snapshot.{anonimizar,rotulos}`, `gerar.gerar_snapshot_anonimizado`, scanner do
+  anonimizado (`vazamento.ProibidosAnonimizado`), Vault sem Casos (`casos=False`), `analista.conversao.Desanonimizacao`,
+  `rodada.contaminacao`, `orquestrador.rodar_par`, CLI `--anonimizado`/`--semente`. Detalhes em `memory/task_6.md`.
 
 ## Decisoes Compartilhadas
 - Snapshot: `gerar_snapshot(d, BaseEm(d), ContaView, "1", destino) -> Manifesto` (destino novo ou vazio; gravação
@@ -55,6 +58,14 @@ Manter apenas contexto duravel e cross-task. Nao duplicar fatos obvios do reposi
   `metrica_alvo`. Decisão na Rodada via `analista.isolada.contexto_de_d` (painel próprio: o do motor não pode ser
   lido, `acessos_painel` entra no `metricas.json`). Detalhes em `memory/task_5.md`.
 
+- Modo anonimizado: renderizadores recebem `rot: Rotulos` (padrão `NOMEADOS`, bytes do nomeado inalterados);
+  tradução por `MapaAnonimo` de D (`Anonimizador(semente, tickers).mapa(base, dados, conta)`) aplicada aos `Dados` e à
+  `ContaView` antes de renderizar. Escala base 100 = fechamento bruto mais recente até D (stop/alvo voltam ×
+  referência/100). Códigos `A07`/`O07` (mesmo número), séries `O07-<8hex>`, Teses `T-<8hex>`. O mapa nunca entra no
+  `ws/` (`decisoes/<D>/anonimizacao.json`). Decisões gravadas (`decisao.json`, `ordens.jsonl`) são as reais.
+- Par completo: `ConfigRodada.par` liga nomeada ↔ anonimizada; a anonimizada espera `pausada` (`causa: agendada`);
+  `contaminacao.json` sai quando as duas concluem (Δ = nomeada − anonimizada).
+
 ## Aprendizados Compartilhados
 - **Claude Code 2.1.296 headless** (verificado com chamada real, tarefa 4): `--output-format stream-json` exige
   `--verbose`; eventos `system/init`, `assistant` (`tool_use` com `file_path` absoluto; com `--json-schema` aparece a
@@ -70,6 +81,8 @@ Manter apenas contexto duravel e cross-task. Nao duplicar fatos obvios do reposi
   conter "canario". Canários bons: o Snapshot de D sobre a base com canários é byte a byte igual ao da base limpa.
 - Base real: `empresas` (FCA) só desde 2018 → antes disso, sem setor, fundamentos e Eventos no Snapshot.
 - Context7 indisponível nas sessões autônomas: APIs conferidas por introspecção.
+- `/tmp` pode lotar com `/tmp/pytest-of-<usuário>` (GBs de execuções antigas) e derrubar a captura do Bash: rodar o
+  pytest com `--basetemp=<scratchpad>/bt` e apagar no fim. Suíte inteira ~12 min.
 - Sem calendário futuro no Snapshot: `config/feriados.yaml` só cobre 2025–2027, então `Calendario` não projeta datas
   históricas. Prazos de opções em pregões vêm de `opcoes_gregas.du_venc` (do pregão do cálculo) menos os pregões até D.
 - Base sintética com opções ricas: `s.com_cadeia_ampla(s.quadros())`, `s.D_CADEIA`; o teste de canários roda sobre ela
@@ -83,6 +96,8 @@ Manter apenas contexto duravel e cross-task. Nao duplicar fatos obvios do reposi
   com o usuário sobre restringir a Casos (PRD RF-26).
 
 ## Handoffs
+- Tarefa 6 → 7/8: ver `memory/task_6.md` "Pronto para Proxima Execucao" (o `relatorio.md` deve incluir o
+  `contaminacao.json` do par; nas anonimizadas o Snapshot compactado é o que o analista viu).
 - Tarefa 5 → 6/7: ver `memory/task_5.md` "Pronto para Proxima Execucao" (`anonimizado` recusado em `rodar`; id já
   aceita `-anon`; `--reusar-decisoes` = o caminho da retomada com todas as Datas decididas).
 - Tarefa 3 → 4/5/6: ver `memory/task_3.md` "Pronto para Proxima Execucao" (mensagem da nova tentativa =
@@ -99,5 +114,5 @@ Manter apenas contexto duravel e cross-task. Nao duplicar fatos obvios do reposi
   `datas_futuras`); ocorrência → Rodada `invalida`.
 - Tarefa 4 → 5: ver `memory/task_4.md` "Pronto para Proxima Execucao" e "Follow-up Notes" (a guarda de `git status`
   quebra quando `runs/<id>/decisoes/` sair do `.gitignore`).
-- Tarefa 1 → 6: `Manifesto.modo` só aceita "nomeado"; o anonimizado não pode usar `datas_futuras` (qualquer data
-  absoluta é vazamento lá).
+- Tarefa 1 → 6 (feito): `Manifesto.modo` aceita "anonimizado" (com `d` nulo); o scanner do anonimizado recusa
+  `datas_permitidas`.

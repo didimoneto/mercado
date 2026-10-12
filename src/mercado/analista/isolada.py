@@ -25,7 +25,8 @@ from pathlib import Path
 from typing import NamedTuple
 
 from mercado.analista.chamar import TIMEOUT_DECISAO_S, ResultadoDecisao, decidir
-from mercado.analista.regras import ContextoDecisao, RegrasDivergentes, contexto_do_pregao
+from mercado.analista.conversao import Desanonimizacao
+from mercado.analista.regras import ContextoDecisao, Desanonimizador, RegrasDivergentes, contexto_do_pregao
 from mercado.analista.versao import (
     VersaoAnalista,
     VersaoInvalida,
@@ -42,12 +43,12 @@ from mercado.config import COPIAS_VAULT_PADRAO, DECISOES_PADRAO, VAULT_PADRAO, V
 from mercado.llm.claude import ExecutorClaude
 from mercado.pit.base_em import BaseEm
 from mercado.regras.calendario import calendario_da_base
-from mercado.snapshot.conhecidas import datas_conhecidas_em_d
 from mercado.snapshot.conta import ContaView
-from mercado.snapshot.gerar import SCHEMA_SNAPSHOT, gerar_snapshot
+from mercado.snapshot.gerar import SCHEMA_SNAPSHOT
 from mercado.snapshot.isolado import visao_da_conta_persistida
 from mercado.snapshot.leitura import pregoes_ate
-from mercado.snapshot.vazamento import DataFutura, Ocorrencia, escanear
+from mercado.snapshot.modo import NOMEADO, Modo, SnapshotDeD
+from mercado.snapshot.vazamento import Ocorrencia
 from mercado.vault.materializar import materializar, termos_ocultos
 
 
@@ -76,9 +77,15 @@ def pasta_da_decisao(raiz: Path, versao_id: str, d: date) -> Path:
 
 class ContextoDeD(NamedTuple):
     ctx: ContextoDecisao
-    conhecidas: tuple[DataFutura, ...]
+    snapshot: SnapshotDeD
+    """O Snapshot de D gravado em `ws/snapshot/`, com o scanner, o rótulo de D e o mapa do modo dele
+    (`snapshot.modo`)."""
     aviso: str | None
     """O aviso de base não apta (só com `permitir_nao_apta`)."""
+
+    def desanonimizador(self) -> Desanonimizador | None:
+        """O `regras.Desanonimizador` de D (nulo no nomeado: a Decisão já vem nos ativos e preços reais)."""
+        return self.snapshot.com_mapa(Desanonimizacao)
 
 
 def contexto_de_d(
@@ -89,9 +96,11 @@ def contexto_de_d(
     conta: Path | None,
     cfg_dados: Config,
     permitir_nao_apta: bool,
+    modo: Modo = NOMEADO,
 ) -> ContextoDeD:
-    """O Snapshot de D em `ws/snapshot/`, o contexto de validação de D, as datas futuras conhecidas em D (as que o
-    scanner aceita) e o aviso de base não apta (se houver), com a base aberta só aqui."""
+    """O Snapshot de D em `ws/snapshot/` no `modo` (`snapshot.modo`: o scanner e o mapa de D vêm com ele), o
+    contexto de validação de D e o aviso de base não apta (se houver), com a base aberta só aqui. O contexto de
+    validação é sempre o real: no anonimizado, a Decisão é desanonimizada antes das regras."""
     cfg = versao.cfg()
     calendario = calendario_da_base(cfg_dados.parquet_dir)
     with BaseEm(d, cfg=cfg_dados, permitir_nao_apta=permitir_nao_apta) as base:
@@ -104,13 +113,12 @@ def contexto_de_d(
             estado, ordens = ler_conta_e_ordens(conta)  # uma leitura só: a visão e o painel da mesma cópia
             visao = visao_da_conta_persistida(estado, ordens, conta, d, pregoes)
             painel = painel_da_conta(base, estado.motor, d, calendario)
-        gerar_snapshot(d, base, visao, versao.dados.schema_snapshot, ws.snapshot)
-        conhecidas = datas_conhecidas_em_d(base, d)
+        snapshot = modo.gerar(d, base, visao, versao.dados.schema_snapshot, ws.snapshot)
     try:
         ctx = contexto_do_pregao(painel.em(d), visao, cfg)
     except RegrasDivergentes as erro:
         raise ContaIncompativel(f"a Conta {conta} não usa as Regras de risco da Versão {versao.id}: {erro}") from erro
-    return ContextoDeD(ctx, conhecidas, aviso)
+    return ContextoDeD(ctx, snapshot, aviso)
 
 
 def decidir_isolada(
@@ -150,12 +158,10 @@ def decidir_isolada(
     if pasta.exists() and any(pasta.iterdir()):
         raise FileExistsError(f"a pasta da Decisão {pasta} já existe e não está vazia")
     ws = criar_workspace(pasta / "ws", copia)
-    ctx, conhecidas, aviso_base = contexto_de_d(
-        d, ws, versao, conta=conta, cfg_dados=cfg_dados, permitir_nao_apta=permitir_nao_apta
-    )
-    if aviso_base is not None:
-        avisos.append(aviso_base)
-    ocorrencias = tuple(escanear(ws.snapshot, d, notas_ocultas=ocultas, datas_permitidas=conhecidas))
+    contexto_d = contexto_de_d(d, ws, versao, conta=conta, cfg_dados=cfg_dados, permitir_nao_apta=permitir_nao_apta)
+    if contexto_d.aviso is not None:
+        avisos.append(contexto_d.aviso)
+    ocorrencias = tuple(contexto_d.snapshot.escanear(ws.snapshot, notas_ocultas=ocultas))
     gravar_atomico(pasta / "vazamento.json", texto_json([asdict(o) for o in ocorrencias]))
     contexto = {
         "d": d.isoformat(),
@@ -172,9 +178,10 @@ def decidir_isolada(
     resultado = decidir(
         versao,
         ws,
-        ctx,
+        contexto_d.ctx,
         registro=pasta,
-        rotulo_data=d.isoformat(),
+        rotulo_data=contexto_d.snapshot.rotulo_d,
+        anon=contexto_d.desanonimizador(),
         executor=executor,
         timeout_s=timeout_s,
         repo=repo,

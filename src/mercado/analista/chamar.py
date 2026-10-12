@@ -364,12 +364,16 @@ def prompt_inicial(rotulo: str) -> str:
     return PROMPT.format(rotulo=rotulo)
 
 
-def prompt_nova_tentativa(rotulo: str, anterior: Tentativa) -> str:
-    """O prompt da 2ª tentativa: os erros de validação e a Decisão recusada, ou o aviso de que não houve Decisão."""
+def prompt_nova_tentativa(rotulo: str, anterior: Tentativa, anon: Desanonimizador | None = None) -> str:
+    """O prompt da 2ª tentativa: os erros de validação e a Decisão recusada, ou o aviso de que não houve Decisão. No
+    modo anonimizado (`anon`), os erros (que citam tickers, datas e preços reais) e a Decisão recusada passam pela
+    limpeza do `Desanonimizador`."""
     base = prompt_inicial(rotulo)
     if anterior.falha == "validacao":
         recusada = json.dumps(anterior.bruto, ensure_ascii=False, indent=2)
         erros = lista_de_erros(anterior.erros_validacao)
+        if anon is not None:
+            recusada, erros = anon.anonimizar_texto(recusada), anon.anonimizar_erros(erros)
         return (
             f"{base}\n\nA sua Decisão anterior foi recusada pela validação:\n{erros}\n\n"
             f"Decisão recusada:\n```json\n{recusada}\n```\n\n"
@@ -587,7 +591,9 @@ def chamar_analista(
     desfecho: tuple[Status, str] | None = None
     while desfecho is None:
         numero = len(tentativas) + 1
-        prompt = prompt_inicial(rotulo_data) if numero == 1 else prompt_nova_tentativa(rotulo_data, tentativas[-1])
+        prompt = (
+            prompt_inicial(rotulo_data) if numero == 1 else prompt_nova_tentativa(rotulo_data, tentativas[-1], anon)
+        )
         tentativas.append(_tentar(numero, prompt, rodar=rodar, ws=ws, ctx=ctx, anon=anon))
         desfecho = _desfecho(tentativas)
     lidas: list[str] = []

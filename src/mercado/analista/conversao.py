@@ -19,18 +19,48 @@ da validação se ela não passou). Uma Ordem que o contrato recusasse mesmo dep
 `DecisaoInvalida` (rede de segurança: nunca uma conversão parcial).
 Ordem das Ordens: as revisões na ordem da Decisão (fechamentos liberam margem antes das aberturas no passo 10) e
 depois as novas.
+
+**Modo anonimizado** (RF-08): `Desanonimizacao(mapa)` é o `regras.Desanonimizador` de D, que `validar` aplica entre
+o schema e as regras, antes de qualquer Ordem: códigos de ativo e de objeto (`A07`/`O07`), séries (`O07-…`) e Teses
+(`T-…`) voltam aos reais pelo `snapshot.anonimizar.MapaAnonimo` de D, e stop, alvo, `novo_stop` e `novo_alvo` voltam
+da escala base 100 do ativo/objeto aos reais (× referência / 100, ao centavo: a mesma escala vale para a referência
+pelo objeto e pelo prêmio, que está em % do objeto). Um ativo ou série que não é código do Snapshot de D (inclusive
+um ticker real que o analista tenha adivinhado) é violação: a Ordem nunca sai num ativo que o analista não viu.
+As mensagens de erro que voltam ao analista na nova tentativa passam por `anonimizar_erros`: a limpeza de texto do
+mapa (códigos no lugar de tickers, séries e Teses; datas fora) e os números com casas decimais (preços, prêmios e
+valores reais das regras) trocados por `[valor]`; se o scanner do anonimizado ainda achar algo, só o aviso genérico
+`ERROS_OMITIDOS` volta.
 """
 
 from __future__ import annotations
 
+import re
+from dataclasses import dataclass
 from datetime import date
 
 from pydantic import ValidationError
 
-from mercado.analista.decisao import DecisaoInvalida, ErroDecisao, OperacaoNova, RevisaoPosicao, em_reais
+from mercado.analista.decisao import (
+    Decisao,
+    DecisaoInvalida,
+    ErroDecisao,
+    OperacaoNova,
+    RevisaoPosicao,
+    em_reais,
+)
 from mercado.analista.regras import Validacao
 from mercado.backtest.ordens import CONTRATO_ORDEM, Ordem, motivo_de_validacao
+from mercado.snapshot.anonimizar import MapaAnonimo
 from mercado.snapshot.conta import PosicaoView
+from mercado.snapshot.vazamento import escanear_texto
+
+VALOR_OMITIDO = "[valor]"
+ERROS_OMITIDOS = (
+    "- a Decisão foi recusada pelas regras de D (detalhes omitidos no modo anonimizado); confira cada operação "
+    "contra o Snapshot: códigos de ativos e séries, lado do stop e do alvo na escala base 100, uma revisão por "
+    "posição aberta"
+)
+_DECIMAL = re.compile(r"(?<![\w.])-?\d+\.\d+(?![\w.])")
 
 
 def id_tese_nova(d: date, indice: int, ativo: str) -> str:
@@ -101,3 +131,76 @@ def para_ordens(validacao: Validacao) -> list[Ordem]:
     if falhas:
         raise DecisaoInvalida(falhas)
     return ordens
+
+
+# --- modo anonimizado ------------------------------------------------------------------------------------------
+
+
+@dataclass(frozen=True)
+class Desanonimizacao:
+    """O `regras.Desanonimizador` de uma Data de decisão do modo anonimizado (ver o módulo)."""
+
+    mapa: MapaAnonimo
+
+    def desfazer(self, decisao: Decisao) -> Decisao:
+        erros: list[ErroDecisao] = []
+        revisao = tuple(self._revisao(r, f"revisao[{i}]", erros) for i, r in enumerate(decisao.revisao))
+        novas = tuple(self._nova(op, f"novas[{i}]", erros) for i, op in enumerate(decisao.novas))
+        if erros:
+            raise DecisaoInvalida(erros)
+        return decisao.model_copy(update={"revisao": revisao, "novas": novas})
+
+    def _revisao(self, r: RevisaoPosicao, local: str, erros: list[ErroDecisao]) -> RevisaoPosicao:
+        real = self.mapa.tese_real(r.id_posicao)
+        if real is None:
+            erros.append(ErroDecisao(f"{local}.id_posicao", "não é o id de uma posição aberta do Snapshot (T-…)"))
+            return r
+        ativo = self.mapa.posicoes[real]
+        return r.model_copy(
+            update={
+                "id_posicao": real,
+                "novo_stop": self._preco_real(ativo, r.novo_stop, f"{local}.novo_stop", erros),
+                "novo_alvo": self._preco_real(ativo, r.novo_alvo, f"{local}.novo_alvo", erros),
+            }
+        )
+
+    def _nova(self, op: OperacaoNova, local: str, erros: list[ErroDecisao]) -> OperacaoNova:
+        ativo = self.mapa.ativo_real(op.ativo)
+        if ativo is None:
+            erros.append(ErroDecisao(f"{local}.ativo", "não é código de ativo (A…) ou objeto (O…) deste Snapshot"))
+            return op
+        series: list[str] = []
+        for j, codigo in enumerate(op.series):
+            serie = self.mapa.serie_real(codigo)
+            if serie is None:
+                erros.append(ErroDecisao(f"{local}.series[{j}]", "não é código de série deste Snapshot (O…-…)"))
+            series.append(serie or codigo)
+        return op.model_copy(
+            update={
+                "ativo": ativo,
+                "series": tuple(series),
+                "stop": self._preco_real(ativo, op.stop, f"{local}.stop", erros),
+                "alvo": self._preco_real(ativo, op.alvo, f"{local}.alvo", erros),
+            }
+        )
+
+    def _preco_real(self, ativo: str, valor: float | None, local: str, erros: list[ErroDecisao]) -> float | None:
+        """`MapaAnonimo.para_real`, com um valor que vira zero no centavo (pequeno demais na escala base 100 de um
+        ativo barato) como erro da Decisão: o `model_copy` não valida de novo, e a Ordem sairia com stop ou alvo 0."""
+        real = self.mapa.para_real(ativo, valor)
+        if valor is not None and valor > 0 and real is not None and real <= 0:
+            erros.append(
+                ErroDecisao(local, "pequeno demais na escala base 100: fica abaixo de um centavo no preço real")
+            )
+        return real
+
+    def _limpo(self, texto: str) -> bool:
+        return not escanear_texto(texto, self.mapa.d, datas=self.mapa.proibidos())
+
+    def anonimizar_erros(self, texto: str) -> str:
+        limpo = _DECIMAL.sub(VALOR_OMITIDO, self.mapa.texto(texto) or "")
+        return limpo if self._limpo(limpo) else ERROS_OMITIDOS
+
+    def anonimizar_texto(self, texto: str) -> str:
+        limpo = self.mapa.texto(texto) or ""
+        return limpo if self._limpo(limpo) else "(omitido no modo anonimizado)"

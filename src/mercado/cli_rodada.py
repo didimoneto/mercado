@@ -1,15 +1,19 @@
 """Grupo `rodada` da linha de comando `mercado` (techspec `analista`, "Interfaces de Linha de Comando"), registrado em
 `mercado.cli`.
 
-`rodar --versao vNNN --split S --tipo amostrada|completa` cria e roda uma Rodada do analista (`mercado.rodada`): uma
-linha de progresso por Decisão (Decisões feitas/total, uso acumulado, tempo médio e estimado) e, no fim, o resumo
-(Métrica-alvo, pasta dos artefatos). `retomar <id>` continua uma Rodada pausada ou interrompida; `status [<id>]`
-mostra o progresso de uma Rodada (ou uma linha por Rodada; "ilegível" para uma sem `estado.json` legível).
+`rodar --versao vNNN --split S --tipo amostrada|completa [--anonimizado]` cria e roda uma Rodada do analista
+(`mercado.rodada`): uma linha de progresso por Decisão (Decisões feitas/total, uso acumulado, tempo médio e estimado)
+e, no fim, o resumo (Métrica-alvo, pasta dos artefatos). `--tipo completa` sem `--anonimizado` agenda o par
+(`rodada.par.rodar_par`): a nomeada e, depois dela, a anonimizada com as mesmas Datas, e no fim o indicador de
+contaminação (Δ da Métrica-alvo e da taxa de acerto das Teses). `retomar <id>` continua uma Rodada pausada ou
+interrompida (inclusive a anonimizada agendada de um par); `status [<id>]` mostra o progresso de uma Rodada (ou uma
+linha por Rodada; "ilegível" para uma sem `estado.json` legível).
 
 Saídas: 0 = Rodada concluída (ou `status` lido); 1 = Rodada pausada (limite de uso ou Vault alterado no meio: retome
 depois) ou inválida (vazamento, violação da guarda, retomada divergente), ou erro; 2 = recusada (Versão
 rascunho/alterada, Vault divergente ou com problema crítico, base não apta, Teste sem `--incluir-teste`, Split
-desconhecido, modo anonimizado, Rodada inexistente, já inválida ou em execução por outro processo).
+desconhecido, `--semente` sem `--anonimizado` numa Rodada avulsa, Rodada inexistente, já inválida ou em execução por
+outro processo). No par (`--tipo completa` sem `--anonimizado`), `--semente` é aceita e vale para a anonimizada.
 
 Não importa nada de `mercado.cli` (que importa este módulo).
 """
@@ -25,18 +29,17 @@ import typer
 
 from mercado.analista.chamar import RegistroInvalido
 from mercado.analista.regras import RegrasDivergentes
-from mercado.analista.versao import VaultComProblemas, VaultDivergente, VersaoAlterada, VersaoInvalida
 from mercado.analista.workspace import WorkspaceInvalido
 from mercado.backtest.estado import EstadoInvalido
 from mercado.backtest.painel import PregaoAusente, SemPregoes
 from mercado.backtest.relatorio.pagina import AVISO as AVISO_SIMULACAO
-from mercado.backtest.splits import NOMES_SPLIT, SplitDesconhecido, SplitTravado
+from mercado.backtest.splits import NOMES_SPLIT
 from mercado.config import COPIAS_VAULT_PADRAO, RAIZ_PROJETO, RUNS_PADRAO, VAULT_PADRAO, VERSOES_PADRAO
-from mercado.pit.base_em import BaseNaoApta
 from mercado.qualidade.estado import SAIDA_ERRO, SAIDA_NAO_APTA
 from mercado.rodada import modelos as m
 from mercado.rodada import orquestrador as o
 from mercado.rodada.datas import TipoRodada
+from mercado.rodada.par import DesfechoPar, rodar_par
 from mercado.snapshot.conta import PrecoAusente
 from mercado.snapshot.gerar import OrcamentoExcedido
 from mercado.tabelas.schemas import SchemaInvalido
@@ -46,10 +49,7 @@ from mercado.vault.nota import NomeDuplicado
 
 rodada = typer.Typer(help="Rodadas do analista sobre um Split (simulação).", no_args_is_help=True)
 
-_RECUSAS = (
-    m.RodadaRecusada, m.RodadaInexistente, m.RodadaEmUso, VersaoInvalida, VersaoAlterada, VaultDivergente,
-    VaultComProblemas, SplitTravado, SplitDesconhecido, BaseNaoApta,
-)  # fmt: skip
+_RECUSAS = o.RECUSAS
 _ERROS = (
     m.RodadaDivergente, RegistroInvalido, SemPregoes, PregaoAusente, OrcamentoExcedido, WorkspaceInvalido,
     CacheInvalido, ErroGit, RegrasDivergentes, PrecoAusente, EstadoInvalido, NomeDuplicado, SchemaInvalido,
@@ -80,31 +80,62 @@ def _ambiente(runs: Path, versoes: Path, vault: Path, copias: Path) -> o.Ambient
     return o.Ambiente(runs=runs, versoes=versoes, vault=vault, copias=copias, repo=RAIZ_PROJETO)
 
 
-def _informar(desfecho: o.DesfechoRodada) -> None:
-    e, rodada_id = desfecho.estado, desfecho.config.id
+def _contaminacao(desfecho: o.DesfechoRodada) -> None:
+    c = desfecho.contaminacao
+    if c is not None:
+        typer.echo(f"contaminação do par {c.nomeada.rodada} × {c.anonimizada.rodada}: {c.resumo()}")
+
+
+def _contagem(e: m.EstadoRodada) -> str:
     c = e.decisoes
-    contagem = (
+    return (
         f"{c.feitas}/{c.total} Decisões ({c.valida} válidas, {c.sem_novas_posicoes} sem novas posições, "
         f"{c.pausas} pausas); uso US$ {e.uso.custo_usd:.4f} em {e.uso.tentativas} chamadas"
     )
+
+
+def _resumo(desfecho: o.DesfechoRodada) -> None:
+    """As linhas de uma Rodada: concluída (contagem, Sharpe sobre o CDI, pasta dos artefatos), pausada ou inválida.
+    Não imprime o aviso de simulação nem a contaminação (ficam com quem chama) e não decide a saída (`_informar`)."""
+    e, rodada_id = desfecho.estado, desfecho.config.id
     if e.status == "concluida":
-        typer.echo(AVISO_SIMULACAO)
         sharpe = "—" if e.metrica_alvo is None else f"{e.metrica_alvo:.2f}"
         violacao = " (VIOLA o limite de drawdown)" if e.violacao_drawdown else ""
-        typer.echo(f"Rodada {rodada_id} concluída: {contagem}")
+        typer.echo(f"Rodada {rodada_id} concluída: {_contagem(e)}")
         typer.echo(f"Sharpe sobre o CDI: {sharpe}{violacao}")
         typer.echo(f"artefatos: {desfecho.diretorio / (e.backtest or m.PASTA_BACKTEST)}")
-        return
-    if e.status == "pausada":
+    elif e.status == "pausada":
         typer.echo(f"Rodada {rodada_id} pausada ({e.causa}): {e.motivo}", err=True)
-        typer.echo(f"{contagem}; retome com `mercado rodada retomar {rodada_id}`")
+        typer.echo(f"{_contagem(e)}; retome com `mercado rodada retomar {rodada_id}`")
     else:
         typer.echo(f"Rodada {rodada_id} INVÁLIDA ({e.causa}): {e.motivo}", err=True)
-        typer.echo(contagem)
-    raise typer.Exit(code=SAIDA_ERRO)
+        typer.echo(_contagem(e))
 
 
-def _executar(rodar: Callable[[], o.DesfechoRodada]) -> o.DesfechoRodada:
+def _informar(*desfechos: o.DesfechoRodada) -> None:
+    """O resumo de cada Rodada (o aviso de simulação antes, se alguma concluiu), a contaminação da última e a saída:
+    0 se todas concluíram, senão 1."""
+    if any(d.estado.status == "concluida" for d in desfechos):
+        typer.echo(AVISO_SIMULACAO)
+    for desfecho in desfechos:
+        _resumo(desfecho)
+    _contaminacao(desfechos[-1])
+    if any(d.estado.status != "concluida" for d in desfechos):
+        raise typer.Exit(code=SAIDA_ERRO)
+
+
+def _informar_par(par: DesfechoPar) -> None:
+    typer.echo(f"par completo: {par.nomeada.config.id} (nomeada) e {par.anonimizada.config.id} (anonimizada)")
+    if par.nomeada.estado.status != "concluida":
+        typer.echo(f"a anonimizada {par.anonimizada.config.id} fica agendada até a nomeada concluir", err=True)
+        _informar(par.nomeada)
+        return
+    if par.recusa is not None:
+        typer.echo(f"a anonimizada {par.anonimizada.config.id} não foi retomada: {par.recusa}", err=True)
+    _informar(par.nomeada, par.anonimizada)
+
+
+def _executar[T](rodar: Callable[[], T]) -> T:
     try:
         return rodar()
     except _RECUSAS as erro:
@@ -122,7 +153,17 @@ def rodada_rodar(
     tipo: Annotated[
         TipoRodada, typer.Option(help="amostrada (1 Decisão a cada 10 pregões) ou completa (todo pregão).")
     ] = "amostrada",
-    anonimizado: Annotated[bool, typer.Option(help="Modo anonimizado (ainda não implementado: Tarefa 6).")] = False,
+    anonimizado: Annotated[
+        bool,
+        typer.Option(help="Modo anonimizado (códigos no lugar de tickers, datas relativas, preços base 100)."),
+    ] = False,
+    semente: Annotated[
+        int | None,
+        typer.Option(
+            help="Semente dos códigos do anonimizado (padrão: sorteada e gravada no rodada.yaml). Exige "
+            "--anonimizado, menos no par (--tipo completa), em que vale para a anonimizada."
+        ),
+    ] = None,
     incluir_teste: Annotated[
         bool, typer.Option(help="Pede explicitamente o Split Teste (travado sem esta opção, ADR 0002).")
     ] = False,
@@ -133,12 +174,15 @@ def rodada_rodar(
 ) -> None:
     """Cria e roda uma Rodada do analista (motor ↔ analista pregão a pregão); grava em runs/<id>/.
 
-    Saída 0 = concluída, 1 = pausada (limite de uso ou Vault alterado), inválida ou erro, 2 = recusada.
+    `--tipo completa` sem `--anonimizado` agenda o par nomeada + anonimizada (mesmas Datas) e mede a contaminação;
+    lá `--semente` é a da anonimizada. Saída 0 = concluída (no par: as duas), 1 = pausada (limite de uso ou Vault
+    alterado), inválida ou erro, 2 = recusada.
     """
-    pedido = o.PedidoRodada(versao, split, tipo, anonimizado=anonimizado, incluir_teste=incluir_teste)
-    if tipo == "completa" and not anonimizado:
-        typer.echo("aviso: o par anonimizado da Rodada completa ainda não é agendado (Tarefa 6)", err=True)
+    pedido = o.PedidoRodada(versao, split, tipo, anonimizado=anonimizado, incluir_teste=incluir_teste, semente=semente)
     amb = _ambiente(runs, versoes, vault, copias_vault)
+    if tipo == "completa" and not anonimizado:  # o par: a `semente` vale para a anonimizada
+        _informar_par(_executar(lambda: rodar_par(pedido, amb, ao_decidir=_progresso)))
+        return
     _informar(_executar(lambda: o.rodar(pedido, amb, ao_decidir=_progresso)))
 
 
@@ -197,9 +241,11 @@ def rodada_status(
     c, u = e.decisoes, e.uso
     causa = f"{e.causa}: " if e.causa else ""
     typer.echo(f"Rodada {config.id}: {_situacao(pasta, e)}" + (f" ({causa}{e.motivo})" if e.motivo else ""))
+    modo = f", anonimizada (semente {config.semente})" if config.anonimizado else ""
+    par = f"; par: {config.par}" if config.par else ""
     typer.echo(
         f"Versão {config.versao} ({config.modelo}/{config.esforco}), Split {config.split} "
-        f"{config.inicio}..{config.fim}, {config.tipo}"
+        f"{config.inicio}..{config.fim}, {config.tipo}{modo}{par}"
     )
     ultimo = "nenhum" if e.ultimo_pregao is None else e.ultimo_pregao.isoformat()
     fase = "motor" if e.fase == "motor" or e.decisao_em is None else f"Decisão de {e.decisao_em}"

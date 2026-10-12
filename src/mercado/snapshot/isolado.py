@@ -6,6 +6,10 @@ abertura), gera o Snapshot e passa o scanner de vazamento com as datas conhecida
 independente (`snapshot.conhecidas`) e os nomes das notas do Vault ocultas em D. Devolve o
 manifesto e as ocorrências (vazia = limpo); o chamador decide o que fazer com um vazamento (a CLI sai com 1).
 
+Com `semente` (modo anonimizado, PRD F2): o Snapshot anonimizado (`snapshot.anonimizar`, códigos de todo ticker de
+Universo até D pela semente), o scanner do anonimizado (nenhuma data absoluta, ticker ou denominação real; notas
+ocultas da cópia sem Casos) e o `MapaAnonimo` de D em `<destino>.anonimizacao.json`, ao lado da pasta (nunca dentro).
+
 As notas ocultas são uma garantia de integridade (ADR 0008/0009): um Vault que não pode ser lido é erro
 (`OSError`, `NomeDuplicado`), nunca um aviso. Sem Vault só com `vault=None` explícito (a CLI exige `--sem-vault`), e o
 resultado diz que o scanner rodou sem notas ocultas (`ResultadoSnapshot.notas_conferidas`).
@@ -25,12 +29,13 @@ from mercado.backtest.estado import EstadoInvalido
 from mercado.backtest.ordens import LeituraOrdens, Ordem
 from mercado.config import Config, carregar_config
 from mercado.pit.base_em import BaseEm
-from mercado.snapshot.conhecidas import datas_conhecidas_em_d
+from mercado.snapshot.anonimizar import tickers_de_universo
 from mercado.snapshot.conta import ContaView, conta_view
-from mercado.snapshot.gerar import SCHEMA_SNAPSHOT, gerar_snapshot
+from mercado.snapshot.gerar import SCHEMA_SNAPSHOT
 from mercado.snapshot.leitura import pregoes_ate
 from mercado.snapshot.manifesto import Manifesto
-from mercado.snapshot.vazamento import Ocorrencia, escanear
+from mercado.snapshot.modo import modo_de
+from mercado.snapshot.vazamento import Ocorrencia
 from mercado.vault.materializar import termos_ocultos
 
 
@@ -46,6 +51,18 @@ class ResultadoSnapshot:
     avisos: tuple[str, ...]
     notas_conferidas: bool
     """O scanner procurou as notas ocultas de um Vault (falso só com `vault=None`)."""
+    mapa: Path | None = None
+    """O `anonimizacao.json` do modo anonimizado (ao lado do destino; nulo no nomeado)."""
+
+
+INICIO_DOS_CODIGOS = date(1990, 1, 1)
+"""O Snapshot isolado anonimizado dá código a todo ticker de Universo desde aqui até D (a Conta pode ter posições em
+ativos de Universos antigos)."""
+
+
+def arquivo_do_mapa(destino: Path) -> Path:
+    """Onde o Snapshot isolado anonimizado grava o mapa de D: ao lado da pasta, nunca dentro."""
+    return destino.with_name(f"{destino.name}.anonimizacao.json")
 
 
 def teses_de_abertura(ordens: Iterable[Ordem], conta: Conta) -> dict[str, str]:
@@ -97,17 +114,20 @@ def snapshot_isolado(
     cfg: Config | None = None,
     conta: Path | None = None,
     permitir_nao_apta: bool = False,
+    semente: int | None = None,
 ) -> ResultadoSnapshot:
     """Gera o Snapshot de `d` em `destino` e passa o scanner (ver o módulo). `vault=None` (explícito) pula as notas
-    ocultas; um Vault ilegível levanta o erro da leitura (`OSError`, `vault.nota.NomeDuplicado`)."""
+    ocultas; um Vault ilegível levanta o erro da leitura (`OSError`, `vault.nota.NomeDuplicado`). `semente`: modo
+    anonimizado."""
     avisos: list[str] = []
-    ocultas = termos_ocultos(vault, d) if vault is not None else frozenset[str]()
     with BaseEm(d, cfg=cfg if cfg is not None else carregar_config(), permitir_nao_apta=permitir_nao_apta) as base:
         if base.motivo_nao_apta is not None:
             avisos.append(f"{base.motivo_nao_apta}; Snapshot só para exploração")
         pregoes = pregoes_ate(base)
         visao = ContaView.vazia(d, carregar_cfg_backtest()) if conta is None else conta_persistida(conta, d, pregoes)
-        manifesto = gerar_snapshot(d, base, visao, SCHEMA_SNAPSHOT, destino)
-        conhecidas = datas_conhecidas_em_d(base, d)
-    ocorrencias = escanear(destino, d, notas_ocultas=ocultas, datas_permitidas=conhecidas)
-    return ResultadoSnapshot(destino, manifesto, tuple(ocorrencias), tuple(avisos), vault is not None)
+        modo = modo_de(semente, tickers_de_universo(base, INICIO_DOS_CODIGOS))
+        ocultas = termos_ocultos(vault, d, copia=modo.copia) if vault is not None else frozenset[str]()
+        snapshot = modo.gerar(d, base, visao, SCHEMA_SNAPSHOT, destino)
+    mapa = snapshot.gravar_mapa(arquivo_do_mapa(destino))
+    ocorrencias = snapshot.escanear(destino, notas_ocultas=ocultas)
+    return ResultadoSnapshot(destino, snapshot.manifesto, tuple(ocorrencias), tuple(avisos), vault is not None, mapa)

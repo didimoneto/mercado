@@ -14,7 +14,7 @@ from fixtures import mercado_brinquedo as b
 from mercado.config import Config
 from mercado.pit.base_em import BaseEm
 from mercado.snapshot.conhecidas import datas_conhecidas_em_d
-from mercado.snapshot.vazamento import DataFutura, Local, escanear_texto
+from mercado.snapshot.vazamento import DataFutura, DatasFuturas, Local, escanear_texto
 
 D_JANEIRO = b.PREGOES[10]
 """Entre a liberação (pregão 6) e a data-com (pregão 14) do dividendo e do JCP de BBDC4 do mercado de brinquedo."""
@@ -47,8 +47,8 @@ def test_provento_anunciado_so_nos_locais_do_proprio_ticker(cfg_base: Config):
 def test_scanner_aponta_a_data_com_no_ativo_de_outro_ticker(cfg_base: Config):
     conhecidas = _conhecidas(cfg_base, D_JANEIRO)
     texto = f"## Proventos (últimos 12 meses e anunciados)\n| dividendo | {DATA_COM_BBDC4.isoformat()} |\n"
-    assert escanear_texto(texto, D_JANEIRO, datas_permitidas=conhecidas, arquivo="ativos/BBDC4.md") == []
-    ocorrencias = escanear_texto(texto, D_JANEIRO, datas_permitidas=conhecidas, arquivo="ativos/VALE3.md")
+    assert escanear_texto(texto, D_JANEIRO, datas=DatasFuturas(tuple(conhecidas)), arquivo="ativos/BBDC4.md") == []
+    ocorrencias = escanear_texto(texto, D_JANEIRO, datas=DatasFuturas(tuple(conhecidas)), arquivo="ativos/VALE3.md")
     assert [(o.arquivo, o.linha, o.regra, o.trecho) for o in ocorrencias] == [
         ("ativos/VALE3.md", 2, "data_futura", DATA_COM_BBDC4.isoformat())
     ]
@@ -80,5 +80,5 @@ def test_mes_por_extenso_em_evento_vira_so_mes(tmp_path: Path):
     assert DataFutura(data=date(2012, 2, 15), origem=origem, so_mes=False, locais=locais) in conhecidas
     # o mês liberado só vale por extenso: "2012-04-01" no mesmo local continua vazamento
     texto = "## Eventos (IPE) desde 2012-01-02\nAGE em abril de 2012 (2012-04-01)\n"
-    ocorrencias = escanear_texto(texto, D_JANEIRO, datas_permitidas=conhecidas, arquivo="eventos.md")
+    ocorrencias = escanear_texto(texto, D_JANEIRO, datas=DatasFuturas(tuple(conhecidas)), arquivo="eventos.md")
     assert [o.trecho for o in ocorrencias] == ["2012-04-01"]

@@ -21,7 +21,7 @@ from mercado.snapshot import gerar as g
 from mercado.snapshot import secoes
 from mercado.snapshot.conhecidas import datas_conhecidas_em_d
 from mercado.snapshot.conta import ContaView
-from mercado.snapshot.vazamento import escanear
+from mercado.snapshot.vazamento import DatasFuturas, escanear
 
 D = s.D_CADEIA
 DEPOIS = b.PREGOES[b.PREGOES.index(D) + 1]
@@ -41,7 +41,7 @@ def _gerar(cfg: Config, d: date, destino: Path) -> Path:
     with BaseEm(d, cfg=cfg) as base:
         g.gerar_snapshot(d, base, ContaView.vazia(d, cfg_backtest_padrao()), "1", destino)
         conhecidas = datas_conhecidas_em_d(base, d)
-    assert escanear(destino, d, canarios=s.CANARIOS, datas_permitidas=conhecidas) == []
+    assert escanear(destino, d, canarios=s.CANARIOS, datas=DatasFuturas(tuple(conhecidas))) == []
     return destino
 
 

@@ -4,5 +4,7 @@
   "alwaysUpdateLinks": true,
   "newFileLocation": "current",
   "showUnsupportedFiles": false,
-  "userIgnoreFilters": ["_config/"]
+  "userIgnoreFilters": [
+    "_config/"
+  ]
 }

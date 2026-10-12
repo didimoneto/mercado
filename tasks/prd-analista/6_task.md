@@ -1,5 +1,5 @@
 ---
-status: pending
+status: completed
 title: "Tarefa 6.0: Modo anonimizado, pares completos e indicador de contaminação"
 type: agent
 complexity: high
@@ -28,12 +28,12 @@ Implementar o Modo anonimizado do Snapshot e do Vault, a tradução reversa das 
 
 ## Subtarefas
 
-- [ ] 6.1 Anonimizador com testes (estabilidade, ida e volta, faixas de porte)
-- [ ] 6.2 Scanner do anonimizado com testes
-- [ ] 6.3 Vault sem Casos no anonimizado, com teste
-- [ ] 6.4 Par completo com o Claude falso e relatório de contaminação
-- [ ] 6.5 Teste de propriedade: Snapshot anonimizado de D aleatório não contém nenhum ticker, nome ou data real
-- [ ] 6.6 Rodar todos os testes
+- [x] 6.1 Anonimizador com testes (estabilidade, ida e volta, faixas de porte)
+- [x] 6.2 Scanner do anonimizado com testes
+- [x] 6.3 Vault sem Casos no anonimizado, com teste
+- [x] 6.4 Par completo com o Claude falso e relatório de contaminação
+- [x] 6.5 Teste de propriedade: Snapshot anonimizado de D aleatório não contém nenhum ticker, nome ou data real
+- [x] 6.6 Rodar todos os testes
 
 ## Detalhes de Implementação
 
@@ -46,8 +46,8 @@ Ver techspec: `snapshot/anonimizar.py`, "Integridade da Avaliação" (scanner, c
 
 ## Testes da Tarefa
 
-- [ ] Testes de unidade: anonimizador, scanner
-- [ ] Testes de integração: par completo com o Claude falso; propriedade
+- [x] Testes de unidade: anonimizador, scanner
+- [x] Testes de integração: par completo com o Claude falso; propriedade
 
 <critical>SEMPRE CRIE E EXECUTE OS TESTES DA TAREFA ANTES DE CONSIDERÁ-LA FINALIZADA</critical>
 

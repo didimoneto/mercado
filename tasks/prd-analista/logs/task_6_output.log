@@ -1,0 +1,29 @@
+# Log da Tarefa 6 - Modo anonimizado, pares completos e indicador de contaminação
+Data: 2026-10-12T00:00:00-03:00
+Status: completed
+
+## Resumo da Execucao
+- Etapa 0: nenhum conflito PRD/TechSpec/ADRs; dependência 5 `completed`.
+- Rótulos trocáveis nos renderizadores do Snapshot (`snapshot/rotulos.py`); nomeado byte a byte igual ao do HEAD.
+- `snapshot/anonimizar.py`: Anonimizador (códigos estáveis pela semente), MapaAnonimo de D (Dados/Conta/texto),
+  escala base 100, datas relativas, porte; `gerar_snapshot_anonimizado`; manifesto sem D.
+- Scanner do anonimizado (`data_absoluta`, `ticker_real`, `nome_real`) em `snapshot/vazamento.py`.
+- Vault sem Casos (`casos=False` em temporal/materializar/termos_ocultos).
+- `analista.conversao.Desanonimizacao` (desfazer + mensagens da nova tentativa limpas); `validar` trata código
+  desconhecido como violação; `chamar.prompt_nova_tentativa(..., anon)`.
+- Orquestrador: Rodada anonimizada (semente, `-anon`, mapa por D, cópia sem Casos, scanners, prompt P0) e
+  `rodar_par` (par completo com a anonimizada agendada) + `rodada/contaminacao.py`.
+- CLI: `rodada rodar --tipo completa` agenda o par; `--anonimizado`, `--semente`; `analista snapshot --anonimizado`.
+- Etapa 7 (review) pulada por instrução do orquestrador (outra etapa faz a review).
+
+## Arquivos Modificados
+- Ver `memory/task_6.md` ("Arquivos e Superficies Afetadas").
+
+## Testes Executados
+- Ver `6_task_verification.md` (suíte completa, testes novos, `-m lento` do anonimizado na base real).
+
+## Erros Encontrados
+- `/tmp` cheio (6 GB de `/tmp/pytest-of-didimo` antigos) derrubou a captura do Bash: apagados os diretórios antigos
+  do pytest; execuções seguintes com `--basetemp` no scratchpad.
+- `manifesto.json` acusado como data (números JSON 19xx/20xx): exceção para valor sozinho.
+- Roteiro do teste do par com id de Tese errado: corrigido.

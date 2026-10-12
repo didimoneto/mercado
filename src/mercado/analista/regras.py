@@ -446,10 +446,20 @@ def regras(dec: Decisao, ctx: ContextoDecisao) -> tuple[ErroDecisao, ...]:
 
 
 class Desanonimizador(Protocol):
-    """Desfaz o modo anonimizado (tarefa 6): devolve a Decisão nos ativos, séries e preços reais (códigos `A01…`,
-    preços base 100 e prêmios em % do objeto traduzidos de volta) antes das regras e da conversão."""
+    """O modo anonimizado na validação e na nova tentativa (implementação: `analista.conversao.Desanonimizacao`).
+
+    `desfazer` devolve a Decisão nos ativos, séries, Teses e preços reais (códigos `A01…`/`O01…`, séries e Teses
+    codificadas, preços na escala base 100 traduzidos de volta) antes das regras e da conversão; um código que não é
+    do Snapshot de D (inclusive um ticker real escrito pelo analista) é `DecisaoInvalida`. `anonimizar_erros` e
+    `anonimizar_texto` escrevem o que volta ao analista na nova tentativa (as mensagens das regras citam tickers,
+    datas e preços reais; a Decisão recusada é o texto do próprio analista) sem nada que identifique empresa ou
+    época."""
 
     def desfazer(self, decisao: Decisao) -> Decisao: ...
+
+    def anonimizar_erros(self, texto: str) -> str: ...
+
+    def anonimizar_texto(self, texto: str) -> str: ...
 
 
 @dataclass(frozen=True)
@@ -479,12 +489,12 @@ class Validacao:
 def validar(
     bruto: str | bytes | Mapping[str, Any] | Decisao, ctx: ContextoDecisao, anon: Desanonimizador | None = None
 ) -> Validacao:
-    """Camada 1 (schema); se ela passa, o `anon` (modo anonimizado: a Decisão volta aos ativos e preços reais) e a
-    camada 2 (regras de D) sobre a Decisão real."""
+    """Camada 1 (schema); se ela passa, o `anon` (modo anonimizado: a Decisão volta aos ativos e preços reais; um
+    código desconhecido é violação, como as do schema) e a camada 2 (regras de D) sobre a Decisão real."""
     try:
         decisao = ler_decisao(bruto)
+        if anon is not None:
+            decisao = anon.desfazer(decisao)
     except DecisaoInvalida as erro:
         return Validacao(None, erro.erros, ctx)
-    if anon is not None:
-        decisao = anon.desfazer(decisao)
     return Validacao(decisao, regras(decisao, ctx), ctx)

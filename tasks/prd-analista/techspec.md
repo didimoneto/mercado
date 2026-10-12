@@ -74,6 +74,22 @@ def decidir(versao: Versao, ws: Path) -> ResultadoDecisao: ...   # inclui tentat
 def para_ordens(dec: Decisao, d: date, conta: ContaView, anon: Anonimizador | None) -> list[Ordem]: ...
 ```
 
+**Desvios de interface da implementação** (Tarefa 6, registrados na review): as assinaturas acima são as do plano;
+o código ficou assim, com a mesma responsabilidade:
+
+- `gerar_snapshot(d, base, conta, schema, destino) -> Manifesto` é só o nomeado, e o anonimizado é
+  `gerar_snapshot_anonimizado(d, base, conta, schema, destino, anon) -> (Manifesto, MapaAnonimo)`: o `MapaAnonimo`
+  de D (códigos ↔ reais, referências da escala base 100) é produzido junto com o Snapshot e precisa voltar a quem
+  chama, que o grava **fora** do workspace e o usa para desfazer a Decisão; com `anon` opcional o retorno mudaria de
+  tipo conforme o argumento. Por cima dos dois, `snapshot.modo` (`Nomeado`/`Anonimizado`, e o Snapshot de D gerado
+  em cada um: `escanear`, `escanear_vault`, `rotulo_d`, `gravar_mapa`, `com_mapa`) é o que a Rodada, a Decisão
+  isolada e o Snapshot isolado usam, sem perguntar em que modo estão (`analista.isolada.ContextoDeD(ctx, snapshot,
+  aviso)`, com `desanonimizador()`).
+- `para_ordens(dec, d, conta, anon)` virou `regras.validar(bruto, ctx, anon: Desanonimizador | None) -> Validacao`
+  seguido de `conversao.para_ordens(validacao)`: a desanonimização (`conversao.Desanonimizacao(mapa)`) tem de rodar
+  **antes** das regras de D (que conferem stop, alvo e ativo nos valores reais) e uma vez só, então fica na porta
+  única da validação, e a conversão só aceita uma `Validacao` (não há como converter contra outra Conta ou outro D).
+
 **Mudança exigida no PRD 3** (tarefa 9.0 do backtest): `Motor.avancar` passa a ter duas fases públicas, `processar_ate_fechamento(t)` (passos 1–9) e `receber_ordens(t, ordens)` (passo 10). `avancar(t, ordens)` continua existindo como atalho para as duas.
 
 ### Modelos de Dados

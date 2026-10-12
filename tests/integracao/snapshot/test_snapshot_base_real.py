@@ -47,3 +47,15 @@ def test_snapshot_de_20_datas_da_base_real(tmp_path: Path):
         assert len(r.manifesto.universo) >= 20, f"{d}: Universo com {len(r.manifesto.universo)} ativos"
     for linha in relatorio:
         print("snapshot real", *linha)
+
+
+def test_snapshot_anonimizado_de_20_datas_da_base_real(tmp_path: Path):
+    """As mesmas 20 datas no modo anonimizado: o scanner do anonimizado (nenhuma data absoluta, ticker ou denominação
+    real da base; notas ocultas da cópia sem Casos) fica limpo e o orçamento continua valendo."""
+    for d in _datas():
+        r = snapshot_isolado(d, tmp_path / d.isoformat(), vault=VAULT_PADRAO, permitir_nao_apta=True, semente=SEMENTE)
+        tokens = {c: e.tokens_aprox for c, e in r.manifesto.arquivos.items()}
+        assert r.ocorrencias == (), f"{d}: {r.ocorrencias[:5]}"
+        assert r.mapa is not None and r.mapa.exists() and r.manifesto.d is None
+        assert tokens["resumo.md"] <= g.ORCAMENTO_RESUMO
+        assert all(v <= g.ORCAMENTO_DETALHE for c, v in tokens.items() if c != "resumo.md")

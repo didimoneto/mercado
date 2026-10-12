@@ -26,7 +26,7 @@ from mercado.pit.base_em import BaseEm
 from mercado.snapshot.conhecidas import datas_conhecidas_em_d
 from mercado.snapshot.conta import ContaView, conta_view
 from mercado.snapshot.gerar import gerar_snapshot
-from mercado.snapshot.vazamento import escanear
+from mercado.snapshot.vazamento import DatasFuturas, escanear
 
 
 @pytest.fixture(scope="module")
@@ -60,7 +60,7 @@ def test_nenhum_canario_no_snapshot(base_limpa: Config, d: date, com_posicao: bo
         with BaseEm(d, cfg=cfg) as base:
             manifesto = gerar_snapshot(d, base, conta, "1", raiz / "canarios")
             conhecidas = datas_conhecidas_em_d(base, d)
-        assert escanear(raiz / "canarios", d, canarios=s.CANARIOS, datas_permitidas=conhecidas) == []
+        assert escanear(raiz / "canarios", d, canarios=s.CANARIOS, datas=DatasFuturas(tuple(conhecidas))) == []
         with BaseEm(d, cfg=base_limpa) as base:
             limpo = gerar_snapshot(d, base, conta, "1", raiz / "limpa")
         assert limpo.hash == manifesto.hash

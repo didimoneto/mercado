@@ -29,6 +29,7 @@ from mercado.snapshot import formato as f
 from mercado.snapshot import opcoes as op
 from mercado.snapshot import secoes
 from mercado.snapshot.celulas import como_float
+from mercado.snapshot.rotulos import NOMEADOS, Rotulos
 
 TETO_TOKENS = 2900
 """Teto do `opcoes/<OBJETO>.md` em tokens aproximados, com folga sob `gerar.ORCAMENTO_DETALHE` (testado)."""
@@ -118,10 +119,10 @@ def _texto_volatilidade(analise: op.OpcoesObjeto) -> list[str]:
     ]
 
 
-def _tabela_termo(d: date, vencimentos: tuple[op.Vencimento, ...]) -> list[str]:
+def _tabela_termo(d: date, vencimentos: tuple[op.Vencimento, ...], rot: Rotulos) -> list[str]:
     tabela = [
         [
-            f.data(v.data),
+            rot.vencimento(v.data, v.pregoes),
             f.AUSENTE if v.pregoes is None else str(v.pregoes),
             str((v.data - d).days),
             "sim" if v.trimestral else "não",
@@ -143,12 +144,12 @@ def _tabela_termo(d: date, vencimentos: tuple[op.Vencimento, ...]) -> list[str]:
     ]
 
 
-def _secao_proventos(analise: op.OpcoesObjeto) -> list[str]:
+def _secao_proventos(analise: op.OpcoesObjeto, rot: Rotulos) -> list[str]:
     linhas = [f"{secoes.DIVIDENDOS_OPCOES} (anunciados até D, data-ex depois de D)", ""]
     if analise.proventos.is_empty():
         return [*linhas, "Nenhum com data-ex até o último vencimento mostrado.", ""]
     tabela = [
-        [f.texto(r["tipo"]), f.data(r["data_com"]), f.data(r["data_ex"]), f.num(como_float(r["valor"]), 4)]
+        [f.texto(r["tipo"]), rot.data(r["data_com"]), rot.data(r["data_ex"]), f.num(como_float(r["valor"]), 4)]
         for r in analise.proventos.iter_rows(named=True)
     ]
     return [*linhas, f.tabela(["Tipo", "Data-com", "Data-ex", "Valor/ação"], tabela), ""]
@@ -167,12 +168,12 @@ def _sem_series(analise: op.OpcoesObjeto) -> str:
     )
 
 
-def opcoes_md(d: date, analise: op.OpcoesObjeto) -> str:
+def opcoes_md(d: date, analise: op.OpcoesObjeto, rot: Rotulos = NOMEADOS) -> str:
     """O `opcoes/<OBJETO>.md` de `analise` (ver o módulo)."""
-    linhas = f.cabecalho(f"Opções sobre {analise.objeto} em {f.data(d)}", d)
+    linhas = f.cabecalho(f"Opções sobre {analise.objeto} em {rot.data(d)}", rot.data(d))
     if analise.spot is not None:
         linhas += [
-            f"Fechamento bruto do objeto: {f.num(como_float(analise.spot))} em {f.data(analise.data_spot)} (strike e "
+            f"Fechamento bruto do objeto: {f.num(como_float(analise.spot))} em {rot.data(analise.data_spot)} (strike e "
             "moneyness comparam com ele; sem ajuste por proventos).",
             "",
         ]
@@ -181,30 +182,33 @@ def opcoes_md(d: date, analise: op.OpcoesObjeto) -> str:
         f"{op.VENCIMENTOS_PROXIMOS} próximos e o 1º trimestral depois deles) e strike entre "
         f"{f.pct(op.MONEYNESS_MINIMO, 0)} e {f.pct(op.MONEYNESS_MAXIMO, 0)} do fechamento. Por série: último preço, "
         f"negócios somados nos {op.PREGOES_NEGOCIO_OPCOES} pregões, há quantos pregões foi o último negócio (0 = em D) "
-        "e IV e gregas desse pregão (IV ao ano na base 252; Δ e Γ por R$ 1 do objeto; Θ = variação do prêmio por dia "
-        "útil; ν = variação do prêmio por 1 p.p. de vol; n/d sem cálculo). Mny = strike / fechamento; Est. A = "
-        "americana, E = europeia.",
+        f"e IV e gregas desse pregão (IV ao ano na base 252; Δ e Γ por {rot.unidade_preco} do objeto; Θ = variação do "
+        "prêmio por dia útil; ν = variação do prêmio por 1 p.p. de vol; n/d sem cálculo). Mny = strike / fechamento; "
+        "Est. A = americana, E = europeia.",
         "",
     ]
     if analise.sem_series:
         return f.documento([*linhas, _sem_series(analise), "", *_texto_volatilidade(analise)])
     linhas += _texto_volatilidade(analise)
-    linhas += _tabela_termo(d, analise.vencimentos)
-    linhas += _secao_proventos(analise)
-    titulos = [_titulo_vencimento(d, v) for v in analise.vencimentos]
+    linhas += _tabela_termo(d, analise.vencimentos, rot)
+    linhas += _secao_proventos(analise, rot)
+    titulos = [_titulo_vencimento(d, v, rot) for v in analise.vencimentos]
     limite = _limite_por_vencimento(linhas, titulos)
     for titulo, v in zip(titulos, analise.vencimentos, strict=True):
         linhas += [titulo, "", tabela_series(v.series, limite), ""]
     return f.documento(linhas)
 
 
-def _titulo_vencimento(d: date, v: op.Vencimento) -> str:
+def _titulo_vencimento(d: date, v: op.Vencimento, rot: Rotulos) -> str:
     prazo = f.AUSENTE if v.pregoes is None else str(v.pregoes)
     trimestral = " · trimestral" if v.trimestral else ""
-    return f"## Vencimento {f.data(v.data)} · {prazo} pregões ({(v.data - d).days} dias corridos){trimestral}"
+    vencimento = rot.vencimento(v.data, v.pregoes)
+    return f"## Vencimento {vencimento} · {prazo} pregões ({(v.data - d).days} dias corridos){trimestral}"
 
 
-def secao_opcoes_resumo(objetos: Sequence[str], analises: Mapping[str, op.OpcoesObjeto]) -> list[str]:
+def secao_opcoes_resumo(
+    objetos: Sequence[str], analises: Mapping[str, op.OpcoesObjeto], rot: Rotulos = NOMEADOS
+) -> list[str]:
     """A seção `## Opções` do `resumo.md` (ver o módulo)."""
     linhas = [secoes.OPCOES, ""]
     if not objetos:
@@ -219,7 +223,10 @@ def secao_opcoes_resumo(objetos: Sequence[str], analises: Mapping[str, op.Opcoes
             continue
         v = a.vencimentos[0]
         prazo = f.AUSENTE if v.pregoes is None else str(v.pregoes)
-        tabela.append([objeto, f.data(v.data), prazo, f.pct(v.iv_atm), f.pct(h.atual), percentil, _pp(v.skew_25d)])
+        tabela.append(
+            [objeto, rot.vencimento(v.data, v.pregoes), prazo, f.pct(v.iv_atm), f.pct(h.atual), percentil,
+             _pp(v.skew_25d)]
+        )  # fmt: skip
     cabecalho = ["Objeto", "Próx. vencimento", "Pregões", "IV ATM", "IV ref.", f"Percentil {op.PREGOES_HISTORICO_IV}",
                  "Skew 25Δ (p.p.)"]  # fmt: skip
     return [

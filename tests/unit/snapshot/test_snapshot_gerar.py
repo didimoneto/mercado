@@ -24,7 +24,7 @@ from mercado.snapshot.conta import ContaView, conta_view
 from mercado.snapshot.detalhes import PREGOES_DIARIOS
 from mercado.snapshot.formato import tokens_aprox
 from mercado.snapshot.manifesto import Manifesto, ler_manifesto
-from mercado.snapshot.vazamento import DataFutura, escanear
+from mercado.snapshot.vazamento import DataFutura, DatasFuturas, escanear
 
 D_MARCO = date(2012, 3, 1)
 D_JANEIRO = date(2012, 1, 16)  # VALE3 sem negócio nesse pregão; Universo de janeiro (5 ativos)
@@ -192,7 +192,7 @@ def _conhecidas(cfg: Config, d: date) -> tuple[DataFutura, ...]:
 def test_snapshot_limpo_no_scanner_com_as_datas_conhecidas(cfg_base: Config, tmp_path: Path):
     _gerar(cfg_base, D_MARCO, tmp_path / "snap")
     conhecidas = _conhecidas(cfg_base, D_MARCO)
-    assert escanear(tmp_path / "snap", D_MARCO, canarios=s.CANARIOS, datas_permitidas=conhecidas) == []
+    assert escanear(tmp_path / "snap", D_MARCO, canarios=s.CANARIOS, datas=DatasFuturas(tuple(conhecidas))) == []
     # sem as datas conhecidas em D, o vencimento seria apontado (no resumo, no eventos.md e na cadeia de opções)
     assert {(o.arquivo, o.trecho) for o in escanear(tmp_path / "snap", D_MARCO)} == {
         ("eventos.md", "2012-03-19"),
@@ -216,7 +216,7 @@ def test_data_conhecida_fora_do_local_dela_e_vazamento(cfg_base: Config, tmp_pat
     _gerar(cfg_base, D_MARCO, tmp_path / "snap")
     alvo = tmp_path / "snap" / arquivo
     alvo.write_text(alvo.read_text(encoding="utf-8") + linha + "\n", encoding="utf-8")
-    ocorrencias = escanear(tmp_path / "snap", D_MARCO, datas_permitidas=_conhecidas(cfg_base, D_MARCO))
+    ocorrencias = escanear(tmp_path / "snap", D_MARCO, datas=DatasFuturas(tuple(_conhecidas(cfg_base, D_MARCO))))
     assert [(o.arquivo, o.regra) for o in ocorrencias] == [(arquivo, "data_futura")]
 
 

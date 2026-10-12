@@ -150,6 +150,12 @@ class _Anon:
         )
         return decisao.model_copy(update={"novas": novas})
 
+    def anonimizar_erros(self, texto: str) -> str:
+        return texto
+
+    def anonimizar_texto(self, texto: str) -> str:
+        return texto
+
 
 def test_gancho_do_modo_anonimizado_desfaz_antes_das_regras():
     anon = _Anon()

@@ -149,3 +149,26 @@ def test_sem_vault_explicito(dados: Path, tmp_path: Path):
     )
     assert r.exit_code == 0, r.output
     assert "scanner sem notas ocultas" in r.stdout and "scanner limpo" not in r.stdout
+
+
+def test_snapshot_anonimizado_com_o_mapa_ao_lado(dados: Path, tmp_path: Path):
+    s.gravar(dados)
+    destino = tmp_path / "anon"
+    r = _snapshot(
+        "--em", D.isoformat(), "--destino", str(destino), "--vault", str(VAULT_TEMPORAL), "--anonimizado",
+        "--semente", "7",
+    )  # fmt: skip
+    assert r.exit_code == 0, r.output
+    mapa = tmp_path / "anon.anonimizacao.json"
+    assert "anonimizado (semente 7)" in r.stdout and str(mapa) in r.stdout and mapa.exists()
+    assert not list(destino.rglob("*anonimizacao*"))  # o mapa nunca fica dentro do Snapshot
+    resumo = (destino / "resumo.md").read_text(encoding="utf-8")
+    assert "# Snapshot de P0" in resumo and "PETR4" not in resumo and D.isoformat() not in resumo
+    assert "PETR4" in mapa.read_text(encoding="utf-8")
+
+
+def test_semente_sem_anonimizado_e_uso_invalido(dados: Path, tmp_path: Path):
+    s.gravar(dados)
+    r = _snapshot("--em", D.isoformat(), "--destino", str(tmp_path / "x"), "--sem-vault", "--semente", "7")
+    assert r.exit_code == 2 and "--semente só vale com --anonimizado" in r.output
+    assert not (tmp_path / "x").exists()

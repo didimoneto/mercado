@@ -57,9 +57,11 @@ from mercado.llm.claude import Esforco
 from mercado.pit.base_em import BaseNaoApta
 from mercado.qualidade.estado import SAIDA_ERRO, SAIDA_NAO_APTA
 from mercado.regras.calendario import CalendarioIndisponivel, DataNaoEPregao
+from mercado.snapshot.anonimizar import AtivoSemCodigo
 from mercado.snapshot.conta import PrecoAusente
 from mercado.snapshot.gerar import OrcamentoExcedido
 from mercado.snapshot.isolado import ContaForaDeD, snapshot_isolado
+from mercado.snapshot.modo import SementeSemAnonimizado, semente_do_pedido
 from mercado.tabelas.schemas import SchemaInvalido
 from mercado.vault.guarda import ErroGit
 from mercado.vault.materializar import CacheInvalido, VazamentoNaCopia
@@ -90,26 +92,44 @@ def analista_snapshot(
     permitir_nao_apta: Annotated[
         bool, typer.Option(help="Gera mesmo com a base não apta (só exploração; o aviso vai para o stderr).")
     ] = False,
+    anonimizado: Annotated[
+        bool,
+        typer.Option(help="Modo anonimizado (códigos, datas relativas, preços base 100; mapa ao lado do destino)."),
+    ] = False,
+    semente: Annotated[
+        int | None, typer.Option(help="Semente dos códigos do anonimizado (padrão: sorteada e impressa).")
+    ] = None,
 ) -> None:
     """Gera o Snapshot de D (resumo, detalhes e manifesto) e passa o scanner de vazamento.
 
     Saída 0 = Snapshot limpo (imprime o caminho), 1 = vazamento encontrado ou erro (inclusive Vault inexistente ou
     ilegível: sem `--sem-vault`, o scanner nunca roda sem as notas ocultas), 2 = uso inválido (base não apta, D que
-    não é pregão, destino não vazio, Conta fora de D).
+    não é pregão, destino não vazio, Conta fora de D, ativo sem código no anonimizado, `--semente` sem
+    `--anonimizado`).
     """
     d = em.date()
+    try:
+        semente = semente_do_pedido(anonimizado, semente)
+    except SementeSemAnonimizado as erro:
+        typer.echo("erro: --semente só vale com --anonimizado", err=True)
+        raise typer.Exit(code=SAIDA_NAO_APTA) from erro
     alvo = destino if destino is not None else SNAPSHOTS_PADRAO / d.isoformat()
     if not sem_vault and not raiz.is_dir():
         typer.echo(f"erro: Vault {raiz} não é uma pasta (use --sem-vault para rodar sem as notas ocultas)", err=True)
         raise typer.Exit(code=SAIDA_ERRO)
     try:
         resultado = snapshot_isolado(
-            d, alvo, conta=conta, vault=None if sem_vault else raiz, permitir_nao_apta=permitir_nao_apta
+            d,
+            alvo,
+            conta=conta,
+            vault=None if sem_vault else raiz,
+            permitir_nao_apta=permitir_nao_apta,
+            semente=semente,
         )
     except BaseNaoApta as erro:
         typer.echo(f"{erro} (use --permitir-nao-apta para explorar mesmo assim)", err=True)
         raise typer.Exit(code=SAIDA_NAO_APTA) from erro
-    except (DataNaoEPregao, FileExistsError, ContaForaDeD) as erro:
+    except (DataNaoEPregao, FileExistsError, ContaForaDeD, AtivoSemCodigo) as erro:
         typer.echo(f"erro: {erro}", err=True)
         raise typer.Exit(code=SAIDA_NAO_APTA) from erro
     except (
@@ -127,6 +147,8 @@ def analista_snapshot(
     tokens = resultado.manifesto.arquivos["resumo.md"].tokens_aprox
     scanner = "scanner limpo" if resultado.notas_conferidas else "scanner sem notas ocultas"
     typer.echo(f"{resultado.destino} (resumo ~{tokens} tokens, {len(resultado.manifesto.ativos)} ativos; {scanner})")
+    if resultado.mapa is not None:
+        typer.echo(f"anonimizado (semente {semente}); mapa de D em {resultado.mapa} (fora do Snapshot)")
 
 
 # --- Versões ---------------------------------------------------------------------------------------------------

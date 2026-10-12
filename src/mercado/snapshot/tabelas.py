@@ -12,6 +12,7 @@ import polars as pl
 from mercado.snapshot import formato as f
 from mercado.snapshot.celulas import como_float
 from mercado.snapshot.leitura import Macro
+from mercado.snapshot.rotulos import NOMEADOS, Rotulos
 
 DIAS_POR_ANO = 365.25
 
@@ -26,7 +27,7 @@ FOCUS_INDICADORES = (
 CABECALHO_PROVENTOS = ("Tipo", "Data-com", "Data-ex", "Pagamento", "Valor/ação")
 
 
-def focus_tabela(macro: Macro, anos: Sequence[str]) -> str | None:
+def focus_tabela(macro: Macro, anos: Sequence[str], rot: Rotulos = NOMEADOS) -> str | None:
     """As medianas do Focus de `anos` (última coleta e a de 4 semanas antes), ou nulo sem Focus."""
     if macro.focus.is_empty():
         return None
@@ -41,9 +42,9 @@ def focus_tabela(macro: Macro, anos: Sequence[str]) -> str | None:
         linhas.append([rotulo, *celulas])
     cab = ["Mediana Focus"]
     for ano in anos:
-        cab += [f"{ano}", f"{ano} (4 sem. antes)"]
+        cab += [rot.ano(ano), f"{rot.ano(ano)} (4 sem. antes)"]
     coleta = macro.focus["data_coleta"][0]
-    return f"Coleta do Focus: {f.data(coleta)}.\n\n" + f.tabela(cab, linhas)
+    return f"Coleta do Focus: {rot.data(coleta)}.\n\n" + f.tabela(cab, linhas)
 
 
 def prazo_anos(vencimento: date, referencia: date) -> str:
@@ -51,7 +52,7 @@ def prazo_anos(vencimento: date, referencia: date) -> str:
     return f.num((vencimento - referencia).days / DIAS_POR_ANO, 1)
 
 
-def proventos_linhas(proventos: pl.DataFrame, com_ticker: bool) -> list[list[str]]:
+def proventos_linhas(proventos: pl.DataFrame, com_ticker: bool, rot: Rotulos = NOMEADOS) -> list[list[str]]:
     """As linhas da tabela de proventos (`CABECALHO_PROVENTOS`, com o ticker na frente se `com_ticker`)."""
     linhas = []
     for r in proventos.iter_rows(named=True):
@@ -59,6 +60,12 @@ def proventos_linhas(proventos: pl.DataFrame, com_ticker: bool) -> list[list[str
             valor = f.num(como_float(r["valor"]), 4)
         else:
             valor = f"razão {f.num(como_float(r['fator']), 4)}"
-        linha = [f.texto(r["tipo"]), f.data(r["data_com"]), f.data(r["data_ex"]), f.data(r["data_pagamento"]), valor]
+        linha = [
+            f.texto(r["tipo"]),
+            rot.data(r["data_com"]),
+            rot.data(r["data_ex"]),
+            rot.data(r["data_pagamento"]),
+            valor,
+        ]
         linhas.append([str(r["ticker"]), *linha] if com_ticker else linha)
     return linhas

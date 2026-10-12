@@ -5,7 +5,15 @@ from __future__ import annotations
 from datetime import date
 from pathlib import Path
 
-from mercado.snapshot.vazamento import DataFutura, Local, Ocorrencia, datas_no_texto, escanear, escanear_texto
+from mercado.snapshot.vazamento import (
+    DataFutura,
+    DatasFuturas,
+    Local,
+    Ocorrencia,
+    datas_no_texto,
+    escanear,
+    escanear_texto,
+)
 
 D = date(2015, 6, 15)
 
@@ -47,16 +55,16 @@ def test_numeros_que_nao_sao_datas():
 
 
 def test_datas_permitidas_e_mes_permitido():
-    permitidas = [_permitida(date(2015, 7, 20)), _permitida(date(2015, 9, 1), so_mes=True)]
-    assert _regras("vencimento 2015-07-20 e 20/07/2015", datas_permitidas=permitidas) == []
-    assert _regras("AGO em setembro de 2015", datas_permitidas=permitidas) == []
+    permitidas = DatasFuturas((_permitida(date(2015, 7, 20)), _permitida(date(2015, 9, 1), so_mes=True)))
+    assert _regras("vencimento 2015-07-20 e 20/07/2015", datas=permitidas) == []
+    assert _regras("AGO em setembro de 2015", datas=permitidas) == []
     # outra data futura no mesmo mês continua sendo vazamento
-    assert _regras("fato de 2015-07-21", datas_permitidas=permitidas) == [("data_futura", "2015-07-21")]
+    assert _regras("fato de 2015-07-21", datas=permitidas) == [("data_futura", "2015-07-21")]
     # o mês por extenso só passa se foi citado assim: uma data permitida no mês não libera o mês
-    assert _regras("vencimento em julho de 2015", datas_permitidas=permitidas) == [("data_futura", "julho de 2015")]
-    assert _regras("agosto de 2015", datas_permitidas=permitidas) == [("data_futura", "agosto de 2015")]
+    assert _regras("vencimento em julho de 2015", datas=permitidas) == [("data_futura", "julho de 2015")]
+    assert _regras("agosto de 2015", datas=permitidas) == [("data_futura", "agosto de 2015")]
     # e o mês por extenso permitido não libera o dia 1 dele
-    assert _regras("em 2015-09-01 e 01/09/2015", datas_permitidas=permitidas) == [
+    assert _regras("em 2015-09-01 e 01/09/2015", datas=permitidas) == [
         ("data_futura", "2015-09-01"),
         ("data_futura", "01/09/2015"),
     ]
@@ -67,7 +75,7 @@ def test_data_permitida_so_no_arquivo_e_na_secao_dela():
         date(2015, 7, 20), Local(arquivo="ativos/PETR4.md", secao="## Proventos"), Local(arquivo="opcoes/PETR4.md")
     )
     texto = "# PETR4\n\n## Proventos (12 meses)\n| jcp | 2015-07-20 |\n### sub\n2015-07-20\n## Histórico\n2015-07-20\n"
-    kw = {"datas_permitidas": [provento]}
+    kw = {"datas": DatasFuturas((provento,))}
     assert [o.linha for o in escanear_texto(texto, D, arquivo="ativos/PETR4.md", **kw)] == [8]  # só no Histórico
     assert [o.linha for o in escanear_texto(texto, D, arquivo="ativos/VALE3.md", **kw)] == [4, 6, 8]  # outro ticker
     assert escanear_texto("## Cadeia\n| 2015-07-20 |", D, arquivo="opcoes/PETR4.md", **kw) == []  # local sem seção
@@ -101,7 +109,7 @@ def test_escanear_pasta_inclui_caminho_manifesto_e_linhas(tmp_path: Path):
     (tmp_path / "opcoes").mkdir()
     (tmp_path / "opcoes" / "PETR4.md").write_text("vencimento 2016-01-01\n", encoding="utf-8")
     permitida = _permitida(date(2016, 1, 1), Local(arquivo="opcoes/PETR4.md"))
-    ocorrencias = escanear(tmp_path, D, canarios=["CNRY3"], datas_permitidas=[permitida])
+    ocorrencias = escanear(tmp_path, D, canarios=["CNRY3"], datas=DatasFuturas((permitida,)))
     # a data permitida no opcoes/PETR4.md continua vazamento no manifesto (sem exceção para ele); o binário conta
     # só pelo caminho
     assert ocorrencias == [
