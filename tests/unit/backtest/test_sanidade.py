@@ -11,11 +11,11 @@ import pytest
 from fixtures import mercado_brinquedo as b
 from pydantic import ValidationError
 
+from mercado.arquivos import texto_json
 from mercado.backtest import sanidade as sn
 from mercado.backtest.config import carregar_cfg_backtest
 from mercado.backtest.metricas import Metricas, anualizar, calcular_metricas
 from mercado.backtest.motor import Motor
-from mercado.backtest.persistencia import texto_json
 from mercado.backtest.trades import trades_da_rodada
 from mercado.config import RAIZ_PROJETO
 

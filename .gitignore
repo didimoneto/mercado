@@ -1,7 +1,22 @@
 # dados locais (brutos, parquet, duckdb, logs, relatórios de qualidade)
 /data/
-# cópias do Vault em D e demais artefatos de execução (techspec memoria-vault)
-/runs/
+# cópias do Vault em D e demais artefatos de execução (techspec memoria-vault, backtest): fora do git...
+/runs/*
+# ...menos as Rodadas do analista (runs/vNNN-<split>-<tipo>-<n>/, techspec analista): rodada.yaml, estado.json,
+# Decisões, métricas e relatório vão para o git; a Conta, os workspaces, os Snapshots compactados, os logs brutos do
+# executor (prompts e stream completo) e o dashboard (~5 MB, regenerável dos artefatos) ficam fora
+!/runs/v[0-9][0-9][0-9]-*/
+/runs/v[0-9][0-9][0-9]-*/conta/
+/runs/v[0-9][0-9][0-9]-*/ws/
+/runs/**/snapshot.tar.zst
+/runs/v[0-9][0-9][0-9]-*/decisoes/**/log/
+/runs/v[0-9][0-9][0-9]-*/decisoes/**/chamadas.jsonl
+/runs/v[0-9][0-9][0-9]-*/backtest/dashboard.html
+# ...e, por padrão (ADR 0002: o revisor não vê nada do Teste e só métricas agregadas da Validação), as Rodadas do Teste
+# inteiras e os artefatos do motor (trades, métricas) das Rodadas da Validação ficam fora do git (pendência
+# [prd-analista #5]: o usuário confirma ou pede para versionar)
+/runs/v[0-9][0-9][0-9]-teste-*/
+/runs/v[0-9][0-9][0-9]-validacao-*/backtest/
 # ambiente Python
 .venv/
 __pycache__/

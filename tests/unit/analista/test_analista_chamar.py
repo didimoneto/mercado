@@ -29,6 +29,7 @@ from mercado.analista.regras import RegrasDivergentes
 from mercado.analista.versao import VersaoAnalista, nova_versao
 from mercado.analista.workspace import Workspace, WorkspaceInvalido, criar_workspace
 from mercado.backtest.ordens import ler_ordens_de_texto
+from mercado.backtest.persistencia import Codigo
 from mercado.config import RAIZ_PROJETO
 from mercado.llm.claude import ExecutorClaude
 from mercado.vault.guarda import status
@@ -295,7 +296,8 @@ def test_decidir_grava_o_registro_completo(
         {"json": fx.bruta(), "ferramentas": [{"name": "Read", "input": {"file_path": f"vault/{nota}"}}]},
     )
     registro = tmp_path / "decisao"
-    r = decidir(versao, ws, fx.contexto(), registro=registro, rotulo_data=fx.D.isoformat())
+    codigo = Codigo(commit="abc123", diff_sha256=None)
+    r = decidir(versao, ws, fx.contexto(), registro=registro, rotulo_data=fx.D.isoformat(), codigo=codigo)
     assert r.status == "valida"
     nomes = {p.relative_to(registro).as_posix() for p in registro.rglob("*") if p.is_file()}
     assert {"resultado.json", "decisao.json", "decisao.md", "ordens.jsonl", "uso.json", "notas_lidas.json",
@@ -311,6 +313,7 @@ def test_decidir_grava_o_registro_completo(
         "ordens": 1,
         "falhas": ["validacao", None],
         "isolamento": {"acessos_fora": [], "permissoes_negadas": []},
+        "codigo": {"commit": "abc123", "diff_sha256": None},
     }
     leitura = ler_ordens_de_texto((registro / "ordens.jsonl").read_text(encoding="utf-8"))
     assert len(leitura.ordens) == 1 and not leitura.invalidas
@@ -417,7 +420,8 @@ def test_leitura_fora_do_workspace_e_registrada_como_aviso(
     negadas = [{"tool_name": "Read", "tool_input": {"file_path": fora}}]
     claude_falso.passos({"json": fx.bruta(), "ferramentas": ferramentas, "permission_denials": negadas})
     registro = tmp_path / "decisao"
-    r = decidir(versao, ws, fx.contexto(), registro=registro, rotulo_data=fx.D.isoformat())
+    codigo = Codigo(commit="abc123", diff_sha256=None)
+    r = decidir(versao, ws, fx.contexto(), registro=registro, rotulo_data=fx.D.isoformat(), codigo=codigo)
     assert r.status == "valida"
     assert r.tentativas[0].acessos_fora == (f"Read: {fora}", "Glob: /etc/*.conf")
     resultado = json.loads((registro / ARQUIVO_RESULTADO).read_text(encoding="utf-8"))

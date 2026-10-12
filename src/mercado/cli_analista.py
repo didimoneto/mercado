@@ -203,8 +203,8 @@ def _informar_decisao(saida: ResultadoIsolada) -> None:
     r = saida.resultado
     uso = r.uso()
     typer.echo(
-        f"{saida.destino}: {r.status} ({r.motivo}); {len(r.ordens)} Ordens; {uso['tentativas']} tentativa(s), "
-        f"{uso['duracao_s']:.0f} s, US$ {uso['custo_usd']:.4f}"
+        f"{saida.destino}: {r.status} ({r.motivo}); {len(r.ordens)} Ordens; {uso.tentativas} tentativa(s), "
+        f"{uso.duracao_s:.0f} s, US$ {uso.custo_usd:.4f}"
     )
     if r.status != "valida":
         raise typer.Exit(code=SAIDA_ERRO)

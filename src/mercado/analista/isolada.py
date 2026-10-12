@@ -10,7 +10,8 @@ do analista fora de uma Rodada, para depuração e para conferir uma Versão.
    fechamento de D, com as mesmas Regras), o Snapshot em `ws/snapshot/` com o schema da Versão e o contexto de
    validação de D pela visão do motor no pregão (`PainelPIT`: Universo, último fechamento, séries vivas, marcação);
 4. passa o scanner de vazamento (datas conhecidas em D e notas ocultas do Vault em D); vazamento → nenhuma chamada;
-5. chama o analista (`analista.chamar.decidir`) e grava o registro na pasta da Decisão.
+5. chama o analista (`analista.chamar.decidir`) e grava o registro na pasta da Decisão (com o código no
+   `resultado.json`).
 
 A pasta da Decisão leva também `vazamento.json` (as ocorrências; vazia = limpo) e `contexto.json` (Versão, Conta,
 cópia do Vault, avisos). A base fica aberta só no passo 3 (a chamada pode levar 20 min).
@@ -18,7 +19,6 @@ cópia do Vault, avisos). A base fica aberta só no passo 3 (a chamada pode leva
 
 from __future__ import annotations
 
-import json
 from dataclasses import asdict, dataclass
 from datetime import date
 from pathlib import Path
@@ -34,9 +34,10 @@ from mercado.analista.versao import (
     conferir_vault_da_versao,
 )
 from mercado.analista.workspace import Workspace, criar_workspace
-from mercado.arquivos import gravar_atomico
+from mercado.arquivos import gravar_atomico, texto_json
 from mercado.backtest.avanco import ler_conta_e_ordens
 from mercado.backtest.painel import ATIVO_REFERENCIA, painel_da_base, painel_da_conta
+from mercado.backtest.persistencia import Codigo
 from mercado.config import COPIAS_VAULT_PADRAO, DECISOES_PADRAO, VAULT_PADRAO, VERSOES_PADRAO, Config, carregar_config
 from mercado.llm.claude import ExecutorClaude
 from mercado.pit.base_em import BaseEm
@@ -73,18 +74,14 @@ def pasta_da_decisao(raiz: Path, versao_id: str, d: date) -> Path:
     return base / f"{d.isoformat()}-{n:02d}"
 
 
-def _json(dados: object) -> str:
-    return json.dumps(dados, ensure_ascii=False, indent=2, default=str) + "\n"
-
-
-class _ContextoDeD(NamedTuple):
+class ContextoDeD(NamedTuple):
     ctx: ContextoDecisao
     conhecidas: tuple[DataFutura, ...]
     aviso: str | None
     """O aviso de base não apta (só com `permitir_nao_apta`)."""
 
 
-def _contexto_de_d(
+def contexto_de_d(
     d: date,
     ws: Workspace,
     versao: VersaoAnalista,
@@ -92,7 +89,7 @@ def _contexto_de_d(
     conta: Path | None,
     cfg_dados: Config,
     permitir_nao_apta: bool,
-) -> _ContextoDeD:
+) -> ContextoDeD:
     """O Snapshot de D em `ws/snapshot/`, o contexto de validação de D, as datas futuras conhecidas em D (as que o
     scanner aceita) e o aviso de base não apta (se houver), com a base aberta só aqui."""
     cfg = versao.cfg()
@@ -113,7 +110,7 @@ def _contexto_de_d(
         ctx = contexto_do_pregao(painel.em(d), visao, cfg)
     except RegrasDivergentes as erro:
         raise ContaIncompativel(f"a Conta {conta} não usa as Regras de risco da Versão {versao.id}: {erro}") from erro
-    return _ContextoDeD(ctx, conhecidas, aviso)
+    return ContextoDeD(ctx, conhecidas, aviso)
 
 
 def decidir_isolada(
@@ -153,13 +150,13 @@ def decidir_isolada(
     if pasta.exists() and any(pasta.iterdir()):
         raise FileExistsError(f"a pasta da Decisão {pasta} já existe e não está vazia")
     ws = criar_workspace(pasta / "ws", copia)
-    ctx, conhecidas, aviso_base = _contexto_de_d(
+    ctx, conhecidas, aviso_base = contexto_de_d(
         d, ws, versao, conta=conta, cfg_dados=cfg_dados, permitir_nao_apta=permitir_nao_apta
     )
     if aviso_base is not None:
         avisos.append(aviso_base)
     ocorrencias = tuple(escanear(ws.snapshot, d, notas_ocultas=ocultas, datas_permitidas=conhecidas))
-    gravar_atomico(pasta / "vazamento.json", _json([asdict(o) for o in ocorrencias]))
+    gravar_atomico(pasta / "vazamento.json", texto_json([asdict(o) for o in ocorrencias]))
     contexto = {
         "d": d.isoformat(),
         "versao": versao.id,
@@ -169,7 +166,7 @@ def decidir_isolada(
         "schema_snapshot": versao.dados.schema_snapshot,
         "avisos": avisos,
     }
-    gravar_atomico(pasta / "contexto.json", _json(contexto))
+    gravar_atomico(pasta / "contexto.json", texto_json(contexto))
     if ocorrencias:
         return ResultadoIsolada(pasta, versao, None, ocorrencias, tuple(avisos))
     resultado = decidir(
@@ -181,5 +178,6 @@ def decidir_isolada(
         executor=executor,
         timeout_s=timeout_s,
         repo=repo,
+        codigo=Codigo.atual(),
     )
     return ResultadoIsolada(pasta, versao, resultado, (), tuple(avisos))

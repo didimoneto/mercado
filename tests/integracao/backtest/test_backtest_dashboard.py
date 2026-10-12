@@ -14,11 +14,12 @@ import pytest
 from fixtures import mercado_brinquedo as b
 from typer.testing import CliRunner
 
+from mercado.arquivos import texto_json
 from mercado.backtest import sanidade as sn
 from mercado.backtest.config import cfg_backtest_padrao
 from mercado.backtest.metricas import Metricas
 from mercado.backtest.ordens import Ordem
-from mercado.backtest.persistencia import diretorios_de_rodadas, texto_json
+from mercado.backtest.persistencia import diretorios_de_rodadas
 from mercado.backtest.relatorio import comparativo as cmp
 from mercado.backtest.relatorio import dashboard as d
 from mercado.backtest.relatorio.artefatos import RodadaIlegivel, ler_rodada

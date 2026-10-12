@@ -9,6 +9,7 @@ lê o prompt do stdin e executa o próximo passo de um roteiro JSON indicado por
          "escrever": {"nota-a.md": "texto", "../fora.txt": "x"},        # relativo ao cwd (pode sair dele) ou absoluto
          "sobrescrever_no_lugar": {"vault/x.md": "y"},  # chmod u+w e reescreve o MESMO inode (hardlink alterado)
          "dormir_s": 0, "filho_marcador": {"caminho": "/tmp/m", "apos_s": 1},
+         "matar_pai": false,                                            # SIGKILL no processo que chamou (crash)
          "neto_outra_sessao": {"pid_em": "/tmp/pid", "dormir_s": 30},
          "stderr": "", "codigo_saida": 0,
          "saida_bruta": "não é JSON",                                   # substitui o stdout inteiro
@@ -25,6 +26,8 @@ O stdout imita o `--output-format json` do CLI real (um objeto `type: result`; `
 `system/init`, uma mensagem `assistant` com um bloco `tool_use` por item de `ferramentas` (caminhos relativos viram
 absolutos no cwd, como o CLI real informa) e o mesmo objeto `type: result` no fim.
 `filho_marcador` cria um neto que grava o marcador depois de `apos_s` (testa o kill do grupo).
+`matar_pai` manda SIGKILL ao processo que chamou o falso (o orquestrador morto no meio de uma Decisão, para os testes
+de retomada) e sai sem resposta.
 `neto_outra_sessao` cria um neto em sessão própria (escapa do `killpg`) que herda stdout/stderr e dorme `dormir_s`,
 gravando o próprio pid em `pid_em` para o teste matá-lo (testa o limite de espera pelos pipes depois do kill).
 """
@@ -34,6 +37,7 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import signal
 import stat
 import subprocess
 import sys
@@ -204,6 +208,9 @@ def main() -> None:
     if "neto_outra_sessao" in passo:
         neto = passo["neto_outra_sessao"]
         _neto_outra_sessao(neto["pid_em"], float(neto["dormir_s"]))
+    if passo.get("matar_pai"):
+        os.kill(os.getppid(), signal.SIGKILL)
+        sys.exit(9)
     time.sleep(float(passo.get("dormir_s", 0)))
     if passo.get("stderr"):
         print(passo["stderr"], file=sys.stderr)

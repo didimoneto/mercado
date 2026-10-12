@@ -39,7 +39,6 @@ revisor (ADR 0014): nada aqui grava `revisor/`.
 
 from __future__ import annotations
 
-import fcntl
 from collections.abc import Iterator, Sequence
 from contextlib import contextmanager
 from dataclasses import dataclass
@@ -49,6 +48,7 @@ from pathlib import Path
 
 import polars as pl
 
+from mercado.arquivos import trava_exclusiva
 from mercado.backtest import ir
 from mercado.backtest.config import CfgBacktest
 from mercado.backtest.conta import Conta
@@ -302,16 +302,11 @@ def _anexar(caminho: Path, novas: pl.DataFrame) -> None:
 def _trava(diretorio: Path) -> Iterator[None]:
     """Um avanço (ou criação) por vez na Conta: `flock` exclusivo em `.<conta>.lock` ao lado (`ContaEmUso` se outro
     processo o tem; o sistema solta a trava se o processo morre)."""
-    diretorio.parent.mkdir(parents=True, exist_ok=True)
-    with diretorio.with_name(f".{diretorio.name}.lock").open("a") as arquivo:
-        try:
-            fcntl.flock(arquivo.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
-        except BlockingIOError as erro:
-            raise ContaEmUso(f"outro processo está avançando a Conta {diretorio}") from erro
-        try:
-            yield
-        finally:
-            fcntl.flock(arquivo.fileno(), fcntl.LOCK_UN)
+    with trava_exclusiva(
+        diretorio.with_name(f".{diretorio.name}.lock"),
+        lambda: ContaEmUso(f"outro processo está avançando a Conta {diretorio}"),
+    ):
+        yield
 
 
 def _tem_conta(diretorio: Path) -> bool:

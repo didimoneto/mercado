@@ -44,11 +44,11 @@ from typing import Literal
 import polars as pl
 from pydantic import BaseModel, ConfigDict
 
-from mercado.arquivos import gravar_atomico
+from mercado.arquivos import gravar_atomico, texto_json
 from mercado.backtest.conta import ZERO
 from mercado.backtest.exercicio import FatoOpcao
 from mercado.backtest.metricas import Metricas, anualizar
-from mercado.backtest.persistencia import diretorios_de_rodadas, texto_json
+from mercado.backtest.persistencia import diretorios_de_rodadas
 from mercado.backtest.relatorio.dashboard import gerar_dashboard, precisa_refazer
 from mercado.backtest.resultado import ResultadoRodada
 from mercado.backtest.splits import NomeSplit

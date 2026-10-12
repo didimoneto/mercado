@@ -22,6 +22,7 @@ dependencies = [
     "tenacity>=9.0",
     "typer>=0.15",
     "vollib>=1.0.11",
+    "zstandard>=0.23",
 ]
 
 [project.optional-dependencies]

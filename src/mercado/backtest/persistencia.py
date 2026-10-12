@@ -31,7 +31,6 @@ from __future__ import annotations
 
 import hashlib
 import io
-import json
 import logging
 import shutil
 import subprocess
@@ -44,7 +43,9 @@ from pathlib import Path
 from typing import Any
 
 import polars as pl
+from pydantic import BaseModel, ConfigDict
 
+from mercado.arquivos import texto_json
 from mercado.backtest import ir
 from mercado.backtest.execucao import Execucao
 from mercado.backtest.metricas import Metricas
@@ -120,6 +121,22 @@ def procedencia_do_codigo(raiz: Path = RAIZ_PROJETO) -> tuple[str | None, str | 
     if not commit:
         return None, None
     return commit, (h.hexdigest() if diff or nao_rastreados else None)
+
+
+class Codigo(BaseModel):
+    """O código em execução (`procedencia_do_codigo`), no formato gravado em disco: o do `rodada.yaml` da Rodada do
+    analista (na criação) e o do `resultado.json` de cada Decisão (o da execução que a tomou). Um só tipo, para que
+    os dois se comparem direto (código misto numa Rodada retomada)."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    commit: str | None
+    diff_sha256: str | None
+
+    @classmethod
+    def atual(cls, raiz: Path = RAIZ_PROJETO) -> Codigo:
+        commit, diff = procedencia_do_codigo(raiz)
+        return cls(commit=commit, diff_sha256=diff)
 
 
 def hash_das_regras(diretorio: Path = DIR_REGRAS) -> dict[str, str]:
@@ -317,11 +334,6 @@ def _na_escala(valor: Decimal | int) -> Decimal:
 # --- gravação --------------------------------------------------------------------------------------------------------
 
 
-def texto_json(dados: object) -> str:
-    """JSON determinístico: chaves na ordem dada, UTF-8, indentado, sem NaN, com quebra de linha no fim."""
-    return json.dumps(dados, ensure_ascii=False, indent=2, allow_nan=False, default=_json_padrao) + "\n"
-
-
 def nome_da_rodada(config: Mapping[str, Any]) -> str:
     """`<split>-<12 hex>`: o hash das entradas da Rodada (o `config.json` sem o próprio nome)."""
     entradas = {k: v for k, v in config.items() if k != "rodada"}
@@ -368,13 +380,14 @@ def gravar_rodada(
     metricas: Metricas,
     procedencia: Procedencia,
     log_motor: str,
+    destino: Path | None = None,
 ) -> Path:
-    """Grava os artefatos da Rodada em `runs/backtest/<rodada>/` (substitui uma gravação anterior da mesma Rodada, ver o
-    módulo) e devolve o diretório."""
+    """Grava os artefatos da Rodada em `runs/backtest/<rodada>/` (ou em `destino`, como os `backtest/` das Rodadas do
+    analista; substitui uma gravação anterior no mesmo lugar, ver o módulo) e devolve o diretório."""
     texto_ordens = "".join(linha_jsonl(o) + "\n" for o in ordens)
     hash_ordens = _sha256(texto_ordens.encode("utf-8"))
     config = montar_config(resultado, procedencia, hash_ordens=hash_ordens, quantidade_ordens=len(ordens))
-    destino = runs / str(config["rodada"])
+    destino = destino if destino is not None else runs / str(config["rodada"])
     with gravacao_atomica(destino) as temporario:
         (temporario / "ordens.jsonl").write_text(texto_ordens, encoding="utf-8")
         (temporario / "config.json").write_text(texto_json(config), encoding="utf-8")
@@ -467,9 +480,3 @@ def hashes_dos_artefatos(diretorio: Path) -> dict[str, str]:
 
 def _sha256(dados: bytes) -> str:
     return hashlib.sha256(dados).hexdigest()
-
-
-def _json_padrao(valor: object) -> object:
-    if isinstance(valor, Decimal):
-        return f"{valor:f}"
-    raise TypeError(f"valor sem formato JSON: {type(valor).__name__}")

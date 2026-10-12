@@ -1,0 +1,743 @@
+"""Orquestrador da Rodada do analista (techspec "Fluxo por pregão", "Modelos de Dados"; ADR 0011): o motor e o
+analista se alternam pregão a pregão sobre um Split, com persistência, retomada, pausa por limite de uso e trava.
+Os arquivos da Rodada estão em `rodada.modelos` (`rodada.yaml`, `estado.json`, trava) e `rodada.registro` (contagem
+e arquivamento das Decisões).
+
+`rodar(PedidoRodada(versao, split, tipo), Ambiente(...))` cria `runs/<id>/` (id = `<versão>-<split>-<tipo>-<n>`, o
+primeiro `n` livre) e roda o Split inteiro com `backtest.rodada.rodar_decisor_e_gravar`: o motor de sempre
+(`Motor.rodar`, PainelPIT de `BaseEm(fim do Split)`, ADR 0010), com o analista como decisor. No fechamento de todo
+pregão t (depois dos passos 1–9 do motor):
+
+1. a Conta no fechamento de t é gravada em `conta/` (`estado.json` + `ordens.jsonl`, o formato da Conta do Paper
+   trading que `analista decidir --rodada <id>` e `snapshot.isolado` leem; o histórico fica nos artefatos do motor);
+2. se t é Data de decisão (`rodada.datas`): `estado.json` na fase `decisao` → o Vault de novo conferido contra o
+   `vault_commit` da Versão (um commit em `knowledge/` no meio da Rodada a **pausa**: as Decisões já tomadas usaram o
+   Vault certo; `retomar` recusa até o Vault voltar) → cópia do Vault em t (`materializar`; `VazamentoNaCopia` =
+   vazamento) → workspace `ws/<t>/` → Snapshot com a Conta em t, contexto de validação pela visão do PainelPIT em t e
+   scanner de vazamento (`analista.isolada.contexto_de_d`, o mesmo da Decisão isolada) → `decisoes/<t>/vazamento.json`
+   e `decisoes/<t>/snapshot.tar.zst` → `analista.chamar.decidir` com o registro em `decisoes/<t>/` → as Ordens válidas
+   (lidas de volta do `ordens.jsonl` gravado, como numa retomada) voltam ao motor, que as recebe no passo 10;
+3. `estado.json` da Rodada é regravado (último pregão, fase `motor`, contagens, uso acumulado).
+
+Desfechos: todas as Datas decididas → o motor fecha a Rodada e grava os artefatos (trades, métricas, dashboard,
+visão do revisor) em `backtest/`, status `concluida`. Limite de uso (`pausa` da Decisão) ou Vault divergente →
+status `pausada`, sem artefatos; `retomar` refaz aquela Decisão (o registro pausado vai para `decisoes/<t>/pausa-<n>/`).
+Vazamento (no Snapshot ou na cópia do Vault), violação da guarda de escrita ou divergência da retomada → status
+`invalida` e parada (RF-26; `retomar` recusa). O `estado.json` diz a `causa` (`limite_de_uso`, `vault_divergente`,
+`vazamento`, `violacao`, `divergencia`): uma divergência da retomada não é contaminação. Uma Decisão "sem novas
+posições" (inválida 2×, timeout) não para nada: o motor segue com as posições abertas.
+
+**Retomada** (`retomar(id)`): o motor é determinístico e rápido sem o LLM, então a Rodada é refeita do primeiro
+pregão do Split com as Decisões já gravadas (`decisoes/<t>/resultado.json` válido → o `ordens.jsonl` dela; sem novas
+posições → nenhuma Ordem) e o analista só é chamado a partir da primeira Data sem Decisão concluída. Isso dá
+exatamente o resultado da execução contínua e reaproveita o fechamento da Rodada do motor. Perde-se no máximo a
+Decisão em andamento (o registro incompleto vai para `decisoes/<t>/interrompida-<n>/`). Conferências:
+
+- antes de refazer, a configuração é montada de novo como em `rodar` (a mesma Versão congelada, o mesmo
+  `vault_commit`, modelo, esforço, schema, base, pregões e Datas) e tem de ser igual ao `rodada.yaml`, menos o
+  `codigo`: um commit novo entre a pausa e a retomada é aceito (pausas por limite de uso duram dias) e só fica no
+  `rodada.log`, porque o que importa do código é conferido no caminho:
+- `conta/` fica com o último fechamento gravado (X) até o motor refeito chegar a X: lá a Conta refeita (`estado.json`
+  e `ordens.jsonl`) tem de ser byte a byte a gravada, e só então `conta/` volta a ser regravada. Uma divergência (motor
+  mudou, Conta editada por fora ou corrompida), um registro de Decisão fora do formato (`resultado.json` ou
+  `uso.json` truncado) ou uma Decisão a refazer antes de X deixa a Rodada `invalida` com `causa: divergencia` (o
+  `estado.json` guarda o motivo, então uma segunda `retomar` também recusa);
+- cada Decisão tomada grava em `resultado.json` o `codigo` (commit + mudanças locais) da execução que a tomou: uma
+  Rodada retomada com outro código mostra, Decisão a Decisão, de qual código veio cada uma.
+
+**Recusas** (antes de criar qualquer coisa): Versão rascunho (`RodadaRecusada`: Rodadas exigem Versão congelada),
+Versão alterada ou Vault divergente do `vault_commit`, Vault com problema crítico de integridade
+(`VaultComProblemas`), base não apta (`BaseNaoApta`), Teste sem `incluir_teste` (`SplitTravado`), modo anonimizado
+(Tarefa 6, ainda não implementado).
+
+**Trava**: uma execução por Rodada (`runs/.<id>.lock`, `flock`; outra → `RodadaEmUso`, sem esperar). Rodadas
+diferentes (Splits, Versões, tipos) rodam em paralelo, cada uma com o seu processo.
+
+Artefatos sem relógio: `rodada.yaml`, `estado.json` e `rodada.log` não têm data/hora; as durações vêm do uso medido
+das chamadas (`uso.json` de cada Decisão).
+"""
+
+from __future__ import annotations
+
+import logging
+import shutil
+from collections.abc import Callable, Sequence
+from dataclasses import asdict, dataclass, field
+from datetime import date
+from pathlib import Path
+
+from mercado.analista.chamar import (
+    ARQUIVO_ORDENS_DECISAO,
+    TIMEOUT_DECISAO_S,
+    RegistroDecisao,
+    RegistroInvalido,
+    Status,
+    decidir,
+    ler_registro,
+)
+from mercado.analista.isolada import contexto_de_d
+from mercado.analista.versao import (
+    VaultComProblemas,
+    VaultDivergente,
+    VersaoAnalista,
+    VersaoInvalida,
+    carregar_versao,
+    conferir_congelada,
+    conferir_vault_da_versao,
+)
+from mercado.analista.workspace import criar_workspace
+from mercado.arquivos import gravar_atomico, texto_json
+from mercado.backtest.avanco import ARQUIVO_ESTADO as ARQUIVO_ESTADO_CONTA
+from mercado.backtest.avanco import ARQUIVO_ORDENS, EstadoConta
+from mercado.backtest.conta import Conta
+from mercado.backtest.estado import EstadoInvalido, de_json, para_json
+from mercado.backtest.motor import Decisor, Motor
+from mercado.backtest.ordens import CONTRATO_ORDEM, Ordem, ler_ordens_de_texto, linha_jsonl
+from mercado.backtest.painel import SemPregoes, pregoes_entre
+from mercado.backtest.persistencia import RUNS_BACKTEST, Codigo, gravacao_atomica, recuperar_troca
+from mercado.backtest.rodada import AberturaDaRodada, RodadaGravada, rodar_decisor_e_gravar
+from mercado.backtest.rodada import PedidoRodada as PedidoBacktest
+from mercado.backtest.splits import Split, split_da_rodada
+from mercado.config import COPIAS_VAULT_PADRAO, RUNS_PADRAO, VAULT_PADRAO, VERSOES_PADRAO, Config, carregar_config
+from mercado.pit.base_em import BaseEm
+from mercado.problemas import Severidade
+from mercado.regras.calendario import calendario_da_base
+from mercado.rodada.compactar import compactar
+from mercado.rodada.datas import TipoRodada, datas_de_decisao, hash_das_datas, validar_tipo
+from mercado.rodada.modelos import (
+    ARQUIVO_LOG,
+    ARQUIVO_RODADA,
+    ARQUIVO_SNAPSHOT,
+    ARQUIVO_VAZAMENTO,
+    PASTA_BACKTEST,
+    PASTA_CONTA,
+    PASTA_DECISOES,
+    PASTA_WS,
+    CausaParada,
+    ConfigRodada,
+    ContagemDecisoes,
+    DatasGravadas,
+    EstadoRodada,
+    FaseRodada,
+    RodadaDivergente,
+    RodadaRecusada,
+    StatusRodada,
+    UsoRodada,
+    diretorio_da_rodada,
+    gravar_estado,
+    ler_config,
+    ler_estado,
+    trava_da_rodada,
+)
+from mercado.rodada.registro import arquivar, contar, tem_registro_parcial
+from mercado.snapshot.gerar import SCHEMA_SNAPSHOT
+from mercado.snapshot.vazamento import escanear
+from mercado.vault.integridade import checar_vault
+from mercado.vault.materializar import VazamentoNaCopia, materializar, termos_ocultos
+
+logger = logging.getLogger(__name__)
+
+
+# --- pedido, ambiente, desfecho ---------------------------------------------------------------------------------------
+
+
+@dataclass(frozen=True)
+class PedidoRodada:
+    versao: str
+    split: str
+    tipo: TipoRodada
+    anonimizado: bool = False
+    incluir_teste: bool = False
+
+    @classmethod
+    def da_config(cls, config: ConfigRodada) -> PedidoRodada:
+        """O pedido que criou a Rodada (para montá-la de novo na retomada)."""
+        return cls(config.versao, config.split, config.tipo, config.anonimizado, config.incluir_teste)
+
+
+@dataclass(frozen=True)
+class Ambiente:
+    """Onde a Rodada lê e grava (padrões do projeto) e as dependências injetáveis nos testes."""
+
+    runs: Path = RUNS_PADRAO
+    versoes: Path = VERSOES_PADRAO
+    vault: Path = VAULT_PADRAO
+    copias: Path = COPIAS_VAULT_PADRAO
+    """Cache das cópias do Vault (no mesmo sistema de arquivos que `runs`: o workspace usa hardlinks)."""
+    runs_backtest: Path = RUNS_BACKTEST
+    """Onde a sanidade do motor é procurada (`metricas.json["suspeita"]`)."""
+    cfg_dados: Config | None = None
+    repo: Path | None = None
+    """Repositório cujo `git status` a guarda de escrita confere durante cada chamada (None: só o `ws/`)."""
+    timeout_s: float = TIMEOUT_DECISAO_S
+
+    def dados(self) -> Config:
+        return self.cfg_dados if self.cfg_dados is not None else carregar_config()
+
+
+@dataclass(frozen=True)
+class AvisoDecisao:
+    """O que `ao_decidir` recebe a cada Decisão tomada nesta execução (não nas reaproveitadas)."""
+
+    d: date
+    status: Status
+    ordens: int
+    estado: EstadoRodada
+
+
+@dataclass(frozen=True)
+class DesfechoRodada:
+    diretorio: Path
+    config: ConfigRodada
+    estado: EstadoRodada
+    gravada: RodadaGravada | None = None
+    """Os artefatos do motor (só quando a Rodada termina nesta execução)."""
+
+
+AoDecidir = Callable[[AvisoDecisao], None]
+
+
+# --- preparação (a mesma em rodar e retomar) --------------------------------------------------------------------------
+
+
+def _versao_da_rodada(versao_id: str, amb: Ambiente) -> tuple[VersaoAnalista, str]:
+    """A Versão congelada e íntegra (pasta = tag, Vault = `vault_commit`, sem problema crítico no Vault) e o
+    `vault_commit` dela."""
+    versao = carregar_versao(versao_id, amb.versoes)
+    if not versao.congelada:
+        raise RodadaRecusada(
+            f"Versão {versao.id} é rascunho: Rodadas exigem Versão congelada (mercado analista versao congelar)"
+        )
+    vault_commit = versao.dados.vault_commit
+    if vault_commit is None:
+        raise VersaoInvalida(f"Versão {versao.id} congelada sem vault_commit")
+    conferir_congelada(versao)
+    conferir_vault_da_versao(versao, amb.vault)
+    if versao.dados.schema_snapshot != SCHEMA_SNAPSHOT:
+        raise VersaoInvalida(f"Versão {versao.id} pede o schema do Snapshot {versao.dados.schema_snapshot}")
+    if versao.dados.contrato_ordem != CONTRATO_ORDEM:
+        raise VersaoInvalida(f"Versão {versao.id} pede o contrato de Ordens {versao.dados.contrato_ordem}")
+    criticos = [p for p in checar_vault(amb.vault) if p.severidade is Severidade.CRITICO]
+    if criticos:
+        raise VaultComProblemas(criticos)
+    return versao, vault_commit
+
+
+def _pregoes_do_split(split: Split, cfg_dados: Config) -> tuple[str | None, tuple[date, ...]]:
+    """`carga_id` e pregões do Split na base apta (`BaseNaoApta`; `SemPregoes` se a base não cobre o Split)."""
+    with BaseEm(split.fim, cfg=cfg_dados) as base:
+        carga_id = None if base.estado is None else base.estado.carga_id
+        pregoes = tuple(pregoes_entre(base, split.inicio, split.fim))  # a mesma consulta do painel do motor
+    if not pregoes:
+        raise SemPregoes(f"a base não tem pregões no Split {split.nome} ({split.inicio} a {split.fim})")
+    return carga_id, pregoes
+
+
+@dataclass(frozen=True)
+class _Preparo:
+    """A Rodada montada a partir do pedido, da Versão e da base, antes de criar ou retomar a pasta."""
+
+    pedido: PedidoRodada
+    tipo: TipoRodada
+    versao: VersaoAnalista
+    vault_commit: str
+    split: Split
+    carga_id: str | None
+    pregoes: tuple[date, ...]
+    datas: tuple[date, ...]
+    codigo: Codigo
+
+    @property
+    def prefixo(self) -> str:
+        return f"{self.versao.id}-{self.split.nome}-{self.tipo}"
+
+    def config(self, rodada_id: str) -> ConfigRodada:
+        d = self.versao.dados
+        return ConfigRodada(
+            id=rodada_id,
+            versao=self.versao.id,
+            versao_tag=self.versao.tag,
+            vault_commit=self.vault_commit,
+            modelo=d.modelo,
+            esforco=d.esforco,
+            schema_snapshot=d.schema_snapshot,
+            contrato_ordem=d.contrato_ordem,
+            split=self.split.nome,
+            incluir_teste=self.pedido.incluir_teste,
+            tipo=self.tipo,
+            anonimizado=self.pedido.anonimizado,
+            semente=None,
+            inicio=self.pregoes[0],
+            fim=self.pregoes[-1],
+            pregoes=len(self.pregoes),
+            pregoes_sha256=hash_das_datas(self.pregoes),
+            datas_de_decisao=DatasGravadas(
+                quantidade=len(self.datas),
+                sha256=hash_das_datas(self.datas),
+                primeira=self.datas[0] if self.datas else None,
+                ultima=self.datas[-1] if self.datas else None,
+            ),
+            carga_id=self.carga_id,
+            codigo=self.codigo,
+        )
+
+
+def _preparar(pedido: PedidoRodada, amb: Ambiente) -> _Preparo:
+    """Confere o pedido, a Versão e a base, sem criar nada (as recusas de `rodar`)."""
+    if pedido.anonimizado:
+        raise RodadaRecusada("modo anonimizado ainda não implementado (Tarefa 6 do PRD analista)")
+    split = split_da_rodada(pedido.split, incluir_teste=pedido.incluir_teste)
+    tipo = validar_tipo(pedido.tipo)
+    versao, vault_commit = _versao_da_rodada(pedido.versao, amb)
+    carga_id, pregoes = _pregoes_do_split(split, amb.dados())
+    return _Preparo(
+        pedido=pedido,
+        tipo=tipo,
+        versao=versao,
+        vault_commit=vault_commit,
+        split=split,
+        carga_id=carga_id,
+        pregoes=pregoes,
+        datas=datas_de_decisao(pregoes, tipo),
+        codigo=Codigo.atual(),
+    )
+
+
+def _conferir_config(gravada: ConfigRodada, refeita: ConfigRodada) -> None:
+    """A configuração refeita na retomada tem de ser a gravada, menos o `codigo` (ver o módulo)."""
+    antes, agora = gravada.model_dump(exclude={"codigo"}), refeita.model_dump(exclude={"codigo"})
+    diferentes = [campo for campo in antes if antes[campo] != agora[campo]]
+    if not diferentes:
+        return
+    if "carga_id" in diferentes:
+        raise RodadaDivergente(
+            f"a base mudou desde a criação da Rodada (carga {refeita.carga_id} ≠ {gravada.carga_id})"
+        )
+    detalhes = "; ".join(f"{c}: {antes[c]!r} → {agora[c]!r}" for c in diferentes)
+    raise RodadaDivergente(f"a Rodada refeita difere do {ARQUIVO_RODADA} ({detalhes})")
+
+
+# --- rodar / retomar -----------------------------------------------------------------------------------------------
+
+
+def _proximo_diretorio(runs: Path, prefixo: str) -> Path:
+    """Cria e devolve `runs/<prefixo>-<n>` com o primeiro `n` livre (`mkdir` exclusivo: dois `rodar` ao mesmo tempo
+    nunca pegam o mesmo)."""
+    runs.mkdir(parents=True, exist_ok=True)
+    n = 1
+    while True:
+        candidato = runs / f"{prefixo}-{n}"
+        try:
+            candidato.mkdir()
+        except FileExistsError:
+            n += 1
+            continue
+        return candidato
+
+
+def rodar(pedido: PedidoRodada, amb: Ambiente | None = None, *, ao_decidir: AoDecidir | None = None) -> DesfechoRodada:
+    """Cria e roda uma Rodada (ver o módulo). Recusas: `RodadaRecusada`, `VersaoInvalida`, `VersaoAlterada`,
+    `VaultDivergente`, `VaultComProblemas`, `SplitTravado`, `SplitDesconhecido`, `BaseNaoApta`, `SemPregoes`,
+    `ValueError` (tipo desconhecido); nada é criado. Pausa e Rodada inválida voltam no `estado` do desfecho."""
+    amb = amb or Ambiente()
+    preparo = _preparar(pedido, amb)
+    diretorio = _proximo_diretorio(amb.runs, preparo.prefixo)
+    config = preparo.config(diretorio.name)
+    with trava_da_rodada(diretorio):
+        gravar_atomico(diretorio / ARQUIVO_RODADA, config.yaml())
+        gravar_estado(diretorio, EstadoRodada(status="rodando", decisoes=ContagemDecisoes(total=len(preparo.datas))))
+        _log(
+            diretorio,
+            f"rodar {config.id}: Versão {config.versao} ({config.modelo}/{config.esforco}), Split {config.split} "
+            f"{config.inicio}..{config.fim}, {config.pregoes} pregões, {len(preparo.datas)} Datas de decisão "
+            f"({config.tipo})",
+        )
+        return _executar(diretorio, config, preparo, amb, ao_decidir)
+
+
+def retomar(rodada_id: str, amb: Ambiente | None = None, *, ao_decidir: AoDecidir | None = None) -> DesfechoRodada:
+    """Retoma (ver o módulo) a Rodada `rodada_id` pausada ou interrompida; uma concluída volta como está.
+    `RodadaInexistente`, `RodadaEmUso`, `RodadaRecusada` (inválida), `RodadaDivergente` e as recusas de `rodar`."""
+    amb = amb or Ambiente()
+    diretorio = diretorio_da_rodada(amb.runs, rodada_id)
+    config = ler_config(diretorio)
+    with trava_da_rodada(diretorio):
+        estado = ler_estado(diretorio)
+        if estado.status == "concluida":
+            return DesfechoRodada(diretorio, config, estado)
+        if estado.status == "invalida":
+            raise RodadaRecusada(f"a Rodada {rodada_id} é inválida e não pode ser retomada: {estado.motivo}")
+        preparo = _preparar(PedidoRodada.da_config(config), amb)
+        _conferir_config(config, preparo.config(config.id))
+        _log(diretorio, f"retomar {rodada_id} (status {estado.status}): o motor recomeça em {config.inicio}")
+        if preparo.codigo != config.codigo:
+            _log(
+                diretorio,
+                f"código diferente do da criação (commit {config.codigo.commit} → {preparo.codigo.commit}, mudanças "
+                f"locais {config.codigo.diff_sha256} → {preparo.codigo.diff_sha256}): aceito; a Conta refeita confere "
+                "o motor",
+            )
+        return _executar(diretorio, config, preparo, amb, ao_decidir)
+
+
+# --- execução ------------------------------------------------------------------------------------------------------
+
+
+class _Parada(Exception):
+    """Interrompe o `Motor.rodar` de dentro do decisor: Rodada pausada ou inválida."""
+
+    def __init__(self, status: StatusRodada, motivo: str, causa: CausaParada) -> None:
+        super().__init__(motivo)
+        self.status: StatusRodada = status
+        self.motivo = motivo
+        self.causa: CausaParada = causa
+
+
+def _log(diretorio: Path, linha: str) -> None:
+    logger.info("%s", linha)
+    with (diretorio / ARQUIVO_LOG).open("a", encoding="utf-8") as arquivo:
+        arquivo.write(linha.rstrip("\n") + "\n")
+
+
+def _texto_ordens(ordens: Sequence[Ordem]) -> str:
+    return "".join(linha_jsonl(o) + "\n" for o in ordens)
+
+
+def _gravar_conta(pasta: Path, texto_estado: str, texto_ordens: str) -> None:
+    """A Conta no fechamento (formato do Paper trading: `estado.json` + `ordens.jsonl`), numa troca atômica."""
+    with gravacao_atomica(pasta) as temporario:
+        (temporario / ARQUIVO_ESTADO_CONTA).write_text(texto_estado, encoding="utf-8")
+        (temporario / ARQUIVO_ORDENS).write_text(texto_ordens, encoding="utf-8")
+
+
+@dataclass(frozen=True)
+class _ContaGravada:
+    """O último fechamento gravado em `conta/` antes desta execução: a data e o texto dos dois arquivos (`ordens` None
+    se o `ordens.jsonl` sumiu, o que nunca confere)."""
+
+    fechamento: date
+    estado: str
+    ordens: str | None
+
+
+def _conta_gravada(pasta: Path, pregoes: Sequence[date]) -> _ContaGravada | None:
+    """O último fechamento gravado em `conta/`, se houver. Um `estado.json` que não é uma Conta (corrompido) ou de um
+    fechamento fora dos pregões do Split é `RodadaDivergente`, como uma Conta editada: as duas deixam a Rodada
+    `invalida`, e não presa num erro que se repete a cada `retomar`."""
+    recuperar_troca(pasta)
+    arquivo = pasta / ARQUIVO_ESTADO_CONTA
+    if not arquivo.is_file():
+        return None
+    texto = arquivo.read_text(encoding="utf-8")
+    try:
+        fechamento = de_json(EstadoConta, texto).motor.ultimo_fechamento
+    except EstadoInvalido as erro:
+        raise RodadaDivergente(f"retomada divergente: {arquivo} não é uma Conta legível: {erro}") from erro
+    if fechamento is None:
+        return None
+    if fechamento not in pregoes:
+        raise RodadaDivergente(
+            f"retomada divergente: a Conta gravada é do fechamento de {fechamento}, fora dos pregões do Split"
+        )
+    ordens = pasta / ARQUIVO_ORDENS
+    return _ContaGravada(fechamento, texto, ordens.read_text(encoding="utf-8") if ordens.is_file() else None)
+
+
+def _ler_registro(registro: Path) -> RegistroDecisao | None:
+    """`ler_registro` de uma Decisão da Rodada: um registro fora do formato (um `resultado.json` ou `uso.json`
+    truncado) é `RodadaDivergente`, como uma Conta corrompida (`_conta_gravada`), e não um `RegistroInvalido` que se
+    repete a cada `retomar`."""
+    try:
+        return ler_registro(registro)
+    except RegistroInvalido as erro:
+        raise RodadaDivergente(f"retomada divergente: {erro}", em_decisao=True) from erro
+
+
+def _contar(diretorio: Path, total: int) -> tuple[ContagemDecisoes, UsoRodada]:
+    """`registro.contar`, com um registro fora do formato como divergência (ver `_ler_registro`)."""
+    try:
+        return contar(diretorio, total)
+    except RegistroInvalido as erro:
+        raise RodadaDivergente(f"retomada divergente: {erro}") from erro
+
+
+def _ler_ordens(arquivo: Path) -> list[Ordem]:
+    """As Ordens de uma Decisão (sempre lidas na fase `decisao` do pregão corrente)."""
+    leitura = ler_ordens_de_texto(arquivo.read_text(encoding="utf-8"))
+    if leitura.invalidas:
+        raise RodadaDivergente(f"{arquivo} tem Ordens inválidas: {leitura.invalidas[0].motivo}", em_decisao=True)
+    return list(leitura.ordens)
+
+
+def _apagar_ws(pasta: Path) -> None:
+    if pasta.exists():
+        shutil.rmtree(pasta)
+
+
+@dataclass
+class _Execucao:
+    """O que vive durante uma execução de `_executar` (uma chamada de `rodar` ou `retomar`)."""
+
+    diretorio: Path
+    versao: VersaoAnalista
+    pregoes: tuple[date, ...]
+    datas: frozenset[date]
+    amb: Ambiente
+    cfg_dados: Config
+    codigo: Codigo
+    """O código desta execução, gravado no `resultado.json` de cada Decisão tomada nela."""
+    ao_decidir: AoDecidir | None
+    conta_gravada: _ContaGravada | None
+    """O último fechamento gravado em `conta/` antes desta execução (None se não há): `conta/` não é regravada antes
+    de o motor chegar a ele, e lá a Conta refeita tem de ser essa (ver o módulo). A única mutação é a da conferência,
+    que o zera."""
+    contagem: ContagemDecisoes
+    uso: UsoRodada
+    """Contagem e uso das Decisões em disco (`recontar` depois de cada Decisão tomada)."""
+    recebidas: list[Ordem] = field(default_factory=list)
+    ultimo: date | None = None
+    """Último fechamento processado nesta execução."""
+
+    @classmethod
+    def abrir(cls, diretorio: Path, preparo: _Preparo, amb: Ambiente, ao_decidir: AoDecidir | None) -> _Execucao:
+        """A execução sobre o que está em disco: a Conta gravada e a contagem das Decisões. `RodadaDivergente` se o
+        disco não é o que a Rodada gravou (Conta ou registro de Decisão corrompidos, Conta fora do Split)."""
+        contagem, uso = _contar(diretorio, len(preparo.datas))
+        return cls(
+            diretorio=diretorio,
+            versao=preparo.versao,
+            pregoes=preparo.pregoes,
+            datas=frozenset(preparo.datas),
+            amb=amb,
+            cfg_dados=amb.dados(),
+            codigo=preparo.codigo,
+            ao_decidir=ao_decidir,
+            conta_gravada=_conta_gravada(diretorio / PASTA_CONTA, preparo.pregoes),
+            contagem=contagem,
+            uso=uso,
+        )
+
+    @property
+    def conta(self) -> Path:
+        return self.diretorio / PASTA_CONTA
+
+    def estado(
+        self,
+        status: StatusRodada,
+        ultimo: date | None,
+        *,
+        motivo: str | None = None,
+        causa: CausaParada | None = None,
+        fase: FaseRodada = "motor",
+        decisao_em: date | None = None,
+    ) -> EstadoRodada:
+        processados = 0 if ultimo is None else self.pregoes.index(ultimo) + 1
+        return EstadoRodada(
+            status=status,
+            motivo=motivo,
+            causa=causa,
+            ultimo_pregao=ultimo,
+            fase=fase,
+            decisao_em=decisao_em,
+            pregoes_processados=processados,
+            decisoes=self.contagem,
+            uso=self.uso,
+        )
+
+    def recontar(self) -> None:
+        self.contagem, self.uso = _contar(self.diretorio, len(self.datas))
+
+    def fabrica(self, abertura: AberturaDaRodada) -> Decisor:
+        motor = abertura.motor
+        if motor.painel.pregoes != self.pregoes:
+            raise RodadaDivergente("o painel do motor não tem os pregões do Split gravados na Rodada")
+
+        def decisor(t: date, conta: Conta) -> list[Ordem]:
+            del conta  # a Conta vem do estado do motor (com os preços do fechamento)
+            self.ultimo = t
+            self._gravar_fechamento(motor, t)
+            ordens = self._decisao(t) if t in self.datas else []
+            self.recebidas.extend(ordens)
+            gravar_estado(self.diretorio, self.estado("rodando", t))
+            return ordens
+
+        return decisor
+
+    def _gravar_fechamento(self, motor: Motor, t: date) -> None:
+        estado = EstadoConta(
+            inicio=self.pregoes[0], patrimonio_anterior=motor.patrimonio[-1].patrimonio, motor=motor.estado()
+        )
+        texto, ordens = para_json(EstadoConta, estado), _texto_ordens(self.recebidas)
+        gravada = self.conta_gravada
+        if gravada is not None:
+            if t < gravada.fechamento:
+                return  # refazendo: `conta/` fica com o fechamento gravado até o motor chegar a ele
+            if t > gravada.fechamento or (texto, ordens) != (gravada.estado, gravada.ordens):
+                raise RodadaDivergente(
+                    f"retomada divergente: a Conta refeita no fechamento de {gravada.fechamento} difere da gravada em "
+                    f"{self.conta} ({ARQUIVO_ESTADO_CONTA} + {ARQUIVO_ORDENS})"
+                )
+            self.conta_gravada = None
+        _gravar_conta(self.conta, texto, ordens)
+
+    def _decisao(self, t: date) -> list[Ordem]:
+        registro = self.diretorio / PASTA_DECISOES / t.isoformat()
+        ws_dir = self.diretorio / PASTA_WS / t.isoformat()
+        lido = _ler_registro(registro)
+        if lido is not None and lido.concluida:
+            _apagar_ws(ws_dir)  # sobra de uma execução morta depois da Decisão
+            return _ler_ordens(registro / ARQUIVO_ORDENS_DECISAO) if lido.resumo.status == "valida" else []
+        if lido is not None and lido.resumo.status == "violacao":
+            raise _Parada(
+                "invalida", f"a Decisão de {t} violou a guarda de escrita (registro em {registro})", "violacao"
+            )
+        if self.conta_gravada is not None:
+            raise RodadaDivergente(
+                f"retomada divergente: a Decisão de {t} não está concluída, mas a Conta gravada já é do fechamento de "
+                f"{self.conta_gravada.fechamento} (posterior)",
+                em_decisao=True,
+            )
+        if lido is not None:  # pausa
+            arquivar(registro, "pausa")
+        elif tem_registro_parcial(registro):
+            arquivar(registro, "interrompida")
+        _apagar_ws(ws_dir)
+        gravar_estado(self.diretorio, self.estado("rodando", t, fase="decisao", decisao_em=t))
+        return self._decidir(t, registro, ws_dir)
+
+    def _decidir(self, t: date, registro: Path, ws_dir: Path) -> list[Ordem]:
+        amb, versao = self.amb, self.versao
+        try:
+            conferir_vault_da_versao(versao, amb.vault)
+        except VaultDivergente as erro:
+            raise _Parada(
+                "pausada",
+                f"o Vault mudou no meio da Rodada (antes da Decisão de {t}): {erro}; volte o Vault e retome",
+                "vault_divergente",
+            ) from erro
+        registro.mkdir(parents=True, exist_ok=True)
+        calendario = calendario_da_base(self.cfg_dados.parquet_dir)
+        try:
+            copia = materializar(amb.vault, t, destino=amb.copias, calendario=calendario)
+        except VazamentoNaCopia as erro:
+            ocorrencias = [{"arquivo": f"vault/{a}", "tipo": "nota_oculta", "trecho": n} for a, n in erro.ocorrencias]
+            gravar_atomico(registro / ARQUIVO_VAZAMENTO, texto_json(ocorrencias))
+            raise self._invalida(f"vazamento na cópia do Vault em {t}: {erro}", "vazamento") from erro
+        ws = criar_workspace(ws_dir, copia)
+        ctx, conhecidas, _ = contexto_de_d(
+            t, ws, versao, conta=self.conta, cfg_dados=self.cfg_dados, permitir_nao_apta=False
+        )
+        ocorrencias_snapshot = escanear(
+            ws.snapshot, t, notas_ocultas=termos_ocultos(amb.vault, t), datas_permitidas=conhecidas
+        )
+        gravar_atomico(registro / ARQUIVO_VAZAMENTO, texto_json([asdict(o) for o in ocorrencias_snapshot]))
+        compactar(ws.snapshot, registro / ARQUIVO_SNAPSHOT)
+        if ocorrencias_snapshot:
+            _apagar_ws(ws_dir)
+            primeira = ocorrencias_snapshot[0]
+            raise self._invalida(
+                f"vazamento no Snapshot de {t}: {len(ocorrencias_snapshot)} ocorrência(s), a 1ª {primeira}", "vazamento"
+            )
+        r = decidir(
+            versao,
+            ws,
+            ctx,
+            registro=registro,
+            rotulo_data=t.isoformat(),
+            timeout_s=amb.timeout_s,
+            repo=amb.repo,
+            codigo=self.codigo,
+        )
+        _apagar_ws(ws_dir)
+        self.recontar()
+        ordens = _ler_ordens(registro / ARQUIVO_ORDENS_DECISAO) if r.status == "valida" else []
+        uso = r.uso()
+        _log(
+            self.diretorio,
+            f"{t}: {r.status} ({len(ordens)} Ordens, {uso.tentativas} tentativa(s), {uso.duracao_s:.1f} s, "
+            f"US$ {uso.custo_usd:.4f}){'' if r.status == 'valida' else ': ' + r.motivo}",
+        )
+        if self.ao_decidir is not None:
+            self.ao_decidir(AvisoDecisao(t, r.status, len(ordens), self.estado("rodando", t)))
+        if r.status == "pausa":
+            raise _Parada("pausada", f"limite de uso na Decisão de {t}: {r.motivo}", "limite_de_uso")
+        if r.status == "violacao":
+            raise self._invalida(f"violação da guarda de escrita na Decisão de {t}: {r.motivo}", "violacao")
+        return ordens
+
+    def _invalida(self, motivo: str, causa: CausaParada) -> _Parada:
+        self.recontar()
+        return _Parada("invalida", motivo, causa)
+
+    def parar(self, status: StatusRodada, motivo: str, *, causa: CausaParada, em_decisao: bool) -> EstadoRodada:
+        """Grava e devolve o `estado.json` de uma parada no pregão corrente (`em_decisao`: a Decisão dele ficou
+        pendente)."""
+        decisao_em = self.ultimo if em_decisao else None
+        estado = self.estado(
+            status,
+            self.ultimo,
+            motivo=motivo,
+            causa=causa,
+            fase="decisao" if em_decisao else "motor",
+            decisao_em=decisao_em,
+        )
+        gravar_estado(self.diretorio, estado)
+        _log(self.diretorio, f"{status}: {motivo}")
+        return estado
+
+
+def _invalidar_na_abertura(diretorio: Path, motivo: str) -> None:
+    """Grava `invalida` (causa `divergencia`) no `estado.json` como está (a posição da parada anterior)."""
+    estado = ler_estado(diretorio).model_copy(update={"status": "invalida", "motivo": motivo, "causa": "divergencia"})
+    gravar_estado(diretorio, estado)
+    _log(diretorio, f"invalida: {motivo}")
+
+
+def _executar(
+    diretorio: Path,
+    config: ConfigRodada,
+    preparo: _Preparo,
+    amb: Ambiente,
+    ao_decidir: AoDecidir | None,
+) -> DesfechoRodada:
+    """Roda o Split inteiro (dentro da trava), refazendo com as Decisões gravadas o que já foi decidido."""
+    try:
+        execucao = _Execucao.abrir(diretorio, preparo, amb, ao_decidir)
+    except RodadaDivergente as erro:
+        # o disco já diverge antes de o motor andar: a Rodada fica inválida onde parou
+        _invalidar_na_abertura(diretorio, str(erro))
+        raise
+    gravar_estado(diretorio, execucao.estado("rodando", None))
+    try:
+        gravada = rodar_decisor_e_gravar(
+            execucao.fabrica,
+            PedidoBacktest(config.split, incluir_teste=config.incluir_teste),
+            preparo.versao.cfg(),
+            runs=amb.runs_backtest,
+            destino=diretorio / PASTA_BACKTEST,
+            cfg_dados=execucao.cfg_dados,
+        )
+    except _Parada as parada:
+        # toda `_Parada` sai da Decisão do pregão corrente (uma Data)
+        estado = execucao.parar(parada.status, parada.motivo, causa=parada.causa, em_decisao=True)
+        return DesfechoRodada(diretorio, config, estado)
+    except RodadaDivergente as erro:
+        execucao.parar("invalida", str(erro), causa="divergencia", em_decisao=erro.em_decisao)
+        raise
+    execucao.recontar()
+    alvo = gravada.metricas.metrica_alvo
+    estado = execucao.estado("concluida", preparo.pregoes[-1]).model_copy(
+        update={
+            "backtest": PASTA_BACKTEST,
+            "metrica_alvo": alvo.valor,
+            "violacao_drawdown": alvo.violacao_drawdown,
+        }
+    )
+    gravar_estado(diretorio, estado)
+    sharpe = "n/d" if alvo.valor is None else f"{alvo.valor:.2f}"
+    _log(
+        diretorio,
+        f"concluída: {estado.decisoes.valida} válidas, {estado.decisoes.sem_novas_posicoes} sem novas posições, "
+        f"{len(gravada.ordens)} Ordens; Sharpe sobre o CDI {sharpe}; artefatos em {PASTA_BACKTEST}/",
+    )
+    return DesfechoRodada(diretorio, config, estado, gravada)

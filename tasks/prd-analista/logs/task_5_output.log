@@ -1,0 +1,26 @@
+# Log da Tarefa 5 - Orquestrador da Rodada amostrada com retomada
+Data: 2026-10-12T09:59:32Z
+Status: completed
+
+## Resumo da Execucao
+- rodada/datas.py (amostrada [3::10], completa, hash), rodada/compactar.py (tar.zst determinístico),
+  rodada/orquestrador.py (rodar/retomar/status, persistência por pregão, retomada por refazer com Decisões gravadas,
+  pausa, trava, vazamento → inválida, recusas), cli_rodada.py (mercado rodada rodar|retomar|status).
+- backtest.rodada.rodar_decisor_e_gravar + gravar_rodada(destino=); arquivos.trava_exclusiva (usada por avanco);
+  isolada.contexto_de_d público; Claude falso com matar_pai; zstandard; .gitignore com Rodadas do analista versionadas.
+- Etapa 7 (review) pulada por instrução do orquestrador do workflow.
+
+## Arquivos Modificados
+- Novos: src/mercado/rodada/{__init__,datas,compactar,orquestrador}.py, src/mercado/cli_rodada.py,
+  tests/unit/rodada/*, tests/integracao/rodada/*, tests/fixtures/rodada_analista.py
+- Modificados: src/mercado/backtest/{rodada,persistencia,avanco}.py, src/mercado/arquivos.py,
+  src/mercado/analista/isolada.py, src/mercado/cli.py, tests/fakes/claude_fake.py, tests/unit/test_arquivos.py,
+  .gitignore, pyproject.toml, uv.lock, tasks/PENDENCIAS.md, memória
+
+## Testes Executados
+- Baseline: 2935 passed, 6 failed (Vault real, pré-existentes)
+- Final: 2973 passed, 6 failed (as mesmas); testes da tarefa 42 passed; ruff/mypy limpos
+
+## Erros Encontrados
+- Expectativa errada de ultimo_pregao no teste do processo morto (estado.json é regravado a cada pregão) — corrigida.
+- Nota nova no Vault cai em VaultDivergente antes do checar_vault — teste do crítico via monkeypatch.

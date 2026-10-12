@@ -1,5 +1,5 @@
 ---
-status: pending
+status: completed
 title: "Tarefa 5.0: Orquestrador da Rodada amostrada com retomada"
 type: agent
 complexity: high
@@ -27,14 +27,14 @@ Implementar a Rodada: alternância motor ↔ analista pregão a pregão (ADR 001
 
 ## Subtarefas
 
-- [ ] 5.1 Datas de decisão com testes (iguais entre Versões)
-- [ ] 5.2 Laço com o Claude falso na base sintética, com testes
-- [ ] 5.3 Persistência e retomada: matar o processo após k Decisões → `retomar` → resultado idêntico à execução contínua
-- [ ] 5.4 Pausa por limite de uso e retomada
-- [ ] 5.5 Lock e paralelismo entre Rodadas
-- [ ] 5.6 Vazamento → Rodada inválida (teste com canário forçado)
-- [ ] 5.7 Comandos e status
-- [ ] 5.8 Rodar todos os testes
+- [x] 5.1 Datas de decisão com testes (iguais entre Versões)
+- [x] 5.2 Laço com o Claude falso na base sintética, com testes
+- [x] 5.3 Persistência e retomada: matar o processo após k Decisões → `retomar` → resultado idêntico à execução contínua
+- [x] 5.4 Pausa por limite de uso e retomada
+- [x] 5.5 Lock e paralelismo entre Rodadas
+- [x] 5.6 Vazamento → Rodada inválida (teste com canário forçado)
+- [x] 5.7 Comandos e status
+- [x] 5.8 Rodar todos os testes
 
 ## Detalhes de Implementação
 
@@ -48,8 +48,8 @@ Ver techspec: "Fluxo por pregão", "Modelos de Dados" (Rodada) e "Interfaces de 
 
 ## Testes da Tarefa
 
-- [ ] Testes de unidade: datas, persistência, lock
-- [ ] Testes de integração: Rodada amostrada completa com o Claude falso; retomada; pausa; vazamento
+- [x] Testes de unidade: datas, persistência, lock
+- [x] Testes de integração: Rodada amostrada completa com o Claude falso; retomada; pausa; vazamento
 
 <critical>SEMPRE CRIE E EXECUTE OS TESTES DA TAREFA ANTES DE CONSIDERÁ-LA FINALIZADA</critical>
 

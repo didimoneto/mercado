@@ -49,10 +49,12 @@ já confina as ferramentas de arquivo ao cwd, então uma tentativa de ler `knowl
 efetivamente lidas, dos `tool_use` de Read sob `ws/vault/` no stream-json (`RespostaClaude.ferramentas`).
 
 **Registro** (`gravar_registro`, na pasta da Decisão, fora do `ws/`): `resultado.json` (status, motivo, Versão,
-contagens, isolamento), `tentativas/<k>.json` (prompt, falha, erros, saída estruturada, uso, ferramentas, permissões
-negadas, acessos fora do `ws/`, alterações), `uso.json` (por tentativa e total: duração, custo, tokens, modelos
-efetivos), `notas_lidas.json`, `decisao.md` (a Decisão legível, ou o motivo de não haver uma) e, se válida,
-`decisao.json` e `ordens.jsonl`. Os logs do executor ficam em `log/` e `chamadas.jsonl`.
+contagens, isolamento e, quando informado, o `codigo` que tomou a Decisão), `tentativas/<k>.json` (prompt, falha, erros,
+saída estruturada, uso, ferramentas, permissões negadas, acessos fora do `ws/`, alterações), `uso.json` (por tentativa e
+total: duração, custo, tokens, modelos efetivos), `notas_lidas.json`, `decisao.md` (a Decisão legível, ou o motivo de
+não haver uma) e, se válida, `decisao.json` e `ordens.jsonl`. Os logs do executor ficam em `log/` e `chamadas.jsonl`.
+`resultado.json` e `uso.json` têm formato tipado (`ResumoDecisao`, `UsoDecisao`), escrito aqui e lido por `ler_registro`
+(a Rodada e o relatório da Rodada leem por ele: um registro fora do formato é `RegistroInvalido`, nunca zero).
 """
 
 from __future__ import annotations
@@ -67,14 +69,17 @@ from datetime import date
 from pathlib import Path
 from typing import Any, Literal
 
+from pydantic import BaseModel, ConfigDict, ValidationError
+
 from mercado.analista.conversao import para_ordens
 from mercado.analista.decisao import ARQUIVO_SCHEMA_DECISAO, Decisao, DecisaoInvalida, decisao_json, lista_de_erros
 from mercado.analista.regras import ContextoDecisao, Desanonimizador, RegrasDivergentes, Validacao, validar
 from mercado.analista.render import decisao_md
 from mercado.analista.versao import VersaoAnalista
 from mercado.analista.workspace import PASTA_VAULT, Workspace, conferir_workspace
-from mercado.arquivos import gravar_atomico
+from mercado.arquivos import gravar_atomico, texto_json
 from mercado.backtest.ordens import Ordem, linha_jsonl
+from mercado.backtest.persistencia import Codigo
 from mercado.llm.claude import Categoria, ExecutorClaude, RespostaClaude
 from mercado.snapshot import formato as f
 from mercado.snapshot.conta import ContaView
@@ -99,6 +104,8 @@ PROMPT = (
     "responda com a Decisão."
 )
 ARQUIVO_RESULTADO = "resultado.json"
+ARQUIVO_USO = "uso.json"
+ARQUIVO_ORDENS_DECISAO = "ordens.jsonl"
 PREFIXO_CACHE_INVALIDO = ".invalida-"
 _NUMEROS = re.compile(r"\d+(?:[.,]\d+)?")
 _CHAVES_DE_CAMINHO = ("file_path", "path", "notebook_path")
@@ -217,14 +224,14 @@ class ResultadoDecisao:
         )
         return tuple(lida.notas_vault) if lida is not None else ()
 
-    def isolamento(self) -> dict[str, list[str]]:
+    def isolamento(self) -> IsolamentoDecisao:
         """Os avisos de isolamento de todas as tentativas (`tentativa N: Tool: caminho`)."""
-        return {
-            "acessos_fora": [f"tentativa {t.numero}: {a}" for t in self.tentativas for a in t.acessos_fora],
-            "permissoes_negadas": [f"tentativa {t.numero}: {n}" for t in self.tentativas for n in t.permissoes_negadas],
-        }
+        return IsolamentoDecisao(
+            acessos_fora=[f"tentativa {t.numero}: {a}" for t in self.tentativas for a in t.acessos_fora],
+            permissoes_negadas=[f"tentativa {t.numero}: {n}" for t in self.tentativas for n in t.permissoes_negadas],
+        )
 
-    def uso(self) -> dict[str, Any]:
+    def uso(self) -> UsoTotal:
         """Totais da Decisão (todas as tentativas): duração, custo, tokens e os modelos que responderam."""
         custo = 0.0
         tokens: dict[str, int] = {}
@@ -235,13 +242,122 @@ class ResultadoDecisao:
                 if isinstance(valor, int) and chave.endswith("_tokens"):
                     tokens[chave] = tokens.get(chave, 0) + valor
             modelos |= set(t.uso.get("modelUsage") or {})
-        return {
-            "tentativas": len(self.tentativas),
-            "duracao_s": round(sum(t.duracao_s for t in self.tentativas), 3),
-            "custo_usd": round(custo, 6),
-            "tokens": dict(sorted(tokens.items())),
-            "modelos": sorted(modelos),
-        }
+        return UsoTotal(
+            tentativas=len(self.tentativas),
+            duracao_s=round(sum(t.duracao_s for t in self.tentativas), 3),
+            custo_usd=round(custo, 6),
+            tokens=dict(sorted(tokens.items())),
+            modelos=sorted(modelos),
+        )
+
+
+# --- formato do registro (escrito por `gravar_registro`, lido por `ler_registro`) -----------------------------------
+
+
+class RegistroInvalido(ValueError):
+    """Um arquivo do registro de uma Decisão existe mas está fora do formato (truncado, corrompido, editado)."""
+
+
+class _Registro(BaseModel):
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+
+class UsoTotal(_Registro):
+    """O uso somado de todas as tentativas de uma Decisão (`uso.json` → `total`)."""
+
+    tentativas: int
+    duracao_s: float
+    custo_usd: float
+    tokens: dict[str, int]
+    modelos: list[str]
+
+
+class UsoTentativa(_Registro):
+    numero: int
+    duracao_s: float
+    uso: dict[str, Any]
+    """O uso como o executor informou (`usage`, `total_cost_usd`, `modelUsage`...)."""
+    limite: dict[str, Any] | None
+    """O `rate_limit_info` do stream-json."""
+
+
+class UsoDecisao(_Registro):
+    """O `uso.json` da Decisão."""
+
+    por_tentativa: list[UsoTentativa]
+    total: UsoTotal
+    modelo_pedido: str
+    esforco: str | None
+
+
+class IsolamentoDecisao(_Registro):
+    """Os avisos de isolamento de leitura (ver o módulo)."""
+
+    acessos_fora: list[str]
+    permissoes_negadas: list[str]
+
+    @property
+    def com_aviso(self) -> bool:
+        return bool(self.acessos_fora or self.permissoes_negadas)
+
+
+class ResumoDecisao(_Registro):
+    """O `resultado.json` da Decisão (gravado por último: a marca de registro completo)."""
+
+    status: Status
+    motivo: str
+    d: date
+    versao: str
+    versao_congelada: bool
+    tentativas: int
+    ordens: int
+    falhas: list[Falha | None]
+    isolamento: IsolamentoDecisao
+    codigo: Codigo | None = None
+    """O código da execução que tomou a Decisão (`Codigo.atual()`; None: não informado, como nos registros anteriores
+    ao campo): numa Rodada retomada com outro código, mostra quais Decisões vieram de qual."""
+
+
+@dataclass(frozen=True)
+class RegistroDecisao:
+    """Um registro completo lido do disco."""
+
+    resumo: ResumoDecisao
+    uso: UsoDecisao
+
+    @property
+    def concluida(self) -> bool:
+        """`valida` ou `sem_novas_posicoes`: a Decisão foi tomada (a Rodada segue com ela)."""
+        return self.resumo.status in ("valida", "sem_novas_posicoes")
+
+
+def _ler_modelo[M: _Registro](arquivo: Path, modelo: type[M]) -> M | None:
+    try:
+        texto = arquivo.read_text(encoding="utf-8")
+    except FileNotFoundError:
+        return None
+    try:
+        return modelo.model_validate_json(texto)
+    except ValidationError as erro:
+        raise RegistroInvalido(f"{arquivo} fora do formato: {erro}") from erro
+
+
+def ler_uso(pasta: Path) -> UsoDecisao | None:
+    """O `uso.json` de `pasta` (None se não há; `RegistroInvalido` se está fora do formato). Um registro incompleto
+    (processo morto entre `uso.json` e `resultado.json`) pode ter só este."""
+    return _ler_modelo(pasta / ARQUIVO_USO, UsoDecisao)
+
+
+def ler_registro(pasta: Path) -> RegistroDecisao | None:
+    """O registro de `pasta`: None se está incompleto (sem `resultado.json`); `RegistroInvalido` se algum arquivo está
+    fora do formato ou se há `resultado.json` sem `uso.json` (gravado antes dele)."""
+    resumo = _ler_modelo(pasta / ARQUIVO_RESULTADO, ResumoDecisao)
+    if resumo is None:
+        return None
+    uso = ler_uso(pasta)
+    if uso is None:
+        raise RegistroInvalido(f"{pasta} tem {ARQUIVO_RESULTADO} sem {ARQUIVO_USO}")
+    return RegistroDecisao(resumo, uso)
 
 
 def prompt_inicial(rotulo: str) -> str:
@@ -485,18 +601,14 @@ def chamar_analista(
 # --- registro --------------------------------------------------------------------------------------------------
 
 
-def _json(dados: object) -> str:
-    return json.dumps(dados, ensure_ascii=False, indent=2) + "\n"
-
-
 def _avisos_de_isolamento(resultado: ResultadoDecisao) -> list[str]:
     """A seção "Avisos de isolamento" do `decisao.md` (vazia sem avisos)."""
     isolamento = resultado.isolamento()
-    if not any(isolamento.values()):
+    if not isolamento.com_aviso:
         return []
     linhas = ["## Avisos de isolamento", ""]
-    linhas += [f"- acesso fora do ws/: {a}" for a in isolamento["acessos_fora"]]
-    linhas += [f"- permissão negada: {n}" for n in isolamento["permissoes_negadas"]]
+    linhas += [f"- acesso fora do ws/: {a}" for a in isolamento.acessos_fora]
+    linhas += [f"- permissão negada: {n}" for n in isolamento.permissoes_negadas]
     return [*linhas, ""]
 
 
@@ -515,48 +627,55 @@ def _md_sem_decisao(resultado: ResultadoDecisao, d: date) -> str:
 
 
 def gravar_registro(
-    pasta: Path, resultado: ResultadoDecisao, *, d: date, conta: ContaView, versao: VersaoAnalista
+    pasta: Path,
+    resultado: ResultadoDecisao,
+    *,
+    d: date,
+    conta: ContaView,
+    versao: VersaoAnalista,
+    codigo: Codigo | None = None,
 ) -> None:
     """Grava o registro da Decisão em `pasta` (ver o módulo); `resultado.json` por último (marca de completo)."""
     for t in resultado.tentativas:
-        gravar_atomico(pasta / "tentativas" / f"{t.numero}.json", _json(t.para_json()))
-    uso = {
-        "por_tentativa": [
-            {"numero": t.numero, "duracao_s": round(t.duracao_s, 3), "uso": t.uso, "limite": t.info_limite}
+        gravar_atomico(pasta / "tentativas" / f"{t.numero}.json", texto_json(t.para_json()))
+    uso = UsoDecisao(
+        por_tentativa=[
+            UsoTentativa(numero=t.numero, duracao_s=round(t.duracao_s, 3), uso=t.uso, limite=t.info_limite)
             for t in resultado.tentativas
         ],
-        "total": resultado.uso(),
-        "modelo_pedido": versao.dados.modelo,
-        "esforco": versao.dados.esforco,
-    }
-    gravar_atomico(pasta / "uso.json", _json(uso))
+        total=resultado.uso(),
+        modelo_pedido=versao.dados.modelo,
+        esforco=versao.dados.esforco,
+    )
+    gravar_atomico(pasta / ARQUIVO_USO, texto_json(uso.model_dump(mode="json")))
     notas = {
         "declaradas": list(resultado.notas_declaradas),
         "lidas": list(resultado.notas_lidas),
         "fonte_lidas": "tool_use Read sob vault/ (stream-json)",
     }
-    gravar_atomico(pasta / "notas_lidas.json", _json(notas))
+    gravar_atomico(pasta / "notas_lidas.json", texto_json(notas))
     decisao = resultado.decisao
     if decisao is not None:
         gravar_atomico(pasta / "decisao.json", decisao_json(decisao))
         md = decisao_md(decisao, d, conta)
         avisos = _avisos_de_isolamento(resultado)
         gravar_atomico(pasta / "decisao.md", f.documento([md.rstrip("\n"), "", *avisos]) if avisos else md)
-        gravar_atomico(pasta / "ordens.jsonl", "".join(linha_jsonl(o) + "\n" for o in resultado.ordens))
+        gravar_atomico(pasta / ARQUIVO_ORDENS_DECISAO, "".join(linha_jsonl(o) + "\n" for o in resultado.ordens))
     else:
         gravar_atomico(pasta / "decisao.md", _md_sem_decisao(resultado, d))
-    resumo = {
-        "status": resultado.status,
-        "motivo": resultado.motivo,
-        "d": d.isoformat(),
-        "versao": versao.id,
-        "versao_congelada": versao.congelada,
-        "tentativas": len(resultado.tentativas),
-        "ordens": len(resultado.ordens),
-        "falhas": [t.falha for t in resultado.tentativas],
-        "isolamento": resultado.isolamento(),
-    }
-    gravar_atomico(pasta / ARQUIVO_RESULTADO, _json(resumo))
+    resumo = ResumoDecisao(
+        status=resultado.status,
+        motivo=resultado.motivo,
+        d=d,
+        versao=versao.id,
+        versao_congelada=versao.congelada,
+        tentativas=len(resultado.tentativas),
+        ordens=len(resultado.ordens),
+        falhas=[t.falha for t in resultado.tentativas],
+        isolamento=resultado.isolamento(),
+        codigo=codigo,
+    )
+    gravar_atomico(pasta / ARQUIVO_RESULTADO, texto_json(resumo.model_dump(mode="json")))
 
 
 def decidir(
@@ -570,6 +689,7 @@ def decidir(
     executor: ExecutorClaude | None = None,
     timeout_s: float = TIMEOUT_DECISAO_S,
     repo: Path | None = None,
+    codigo: Codigo | None = None,
 ) -> ResultadoDecisao:
     """Uma Decisão completa: `chamar_analista` e `gravar_registro` em `registro` (fora do `ws/`; não pode ter um
     registro completo, `FileExistsError`). O executor padrão grava os logs em `registro/log/`. Os desfechos do
@@ -582,5 +702,5 @@ def decidir(
     resultado = chamar_analista(
         versao, ws, ctx, rotulo_data=rotulo_data, executor=executor, anon=anon, timeout_s=timeout_s, repo=repo
     )
-    gravar_registro(registro, resultado, d=ctx.d, conta=ctx.conta, versao=versao)
+    gravar_registro(registro, resultado, d=ctx.d, conta=ctx.conta, versao=versao, codigo=codigo)
     return resultado

@@ -74,6 +74,7 @@ from mercado.backtest.splits import NOMES_SPLIT, SplitDesconhecido, SplitTravado
 from mercado.carga import log_da_carga, novo_carga_id
 from mercado.cli_analista import analista
 from mercado.cli_comum import FORMATO_DATA
+from mercado.cli_rodada import rodada
 from mercado.config import AVALIACAO_PADRAO, COPIAS_VAULT_PADRAO, RUNS_AVALIACAO, VAULT_PADRAO, carregar_config
 from mercado.fontes import yahoo_conferencia
 from mercado.pit.base_em import BaseEm, BaseNaoApta
@@ -121,6 +122,7 @@ app.add_typer(vault, name="vault")
 backtest = typer.Typer(help="Motor de backtest (simulação; não é recomendação de investimento).", no_args_is_help=True)
 app.add_typer(backtest, name="backtest")
 app.add_typer(analista, name="analista")
+app.add_typer(rodada, name="rodada")
 
 _INICIO = datetime.combine(orquestrador.INICIO, time())  # padrão de `carregar --desde`
 

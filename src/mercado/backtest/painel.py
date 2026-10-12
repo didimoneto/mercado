@@ -761,6 +761,14 @@ def _setores(empresas: pl.DataFrame | None) -> dict[str, tuple[tuple[date, int, 
     return {ticker: tuple(versoes) for ticker, versoes in por_ticker.items()}
 
 
+def pregoes_entre(base: BaseEm, inicio: date, fim: date) -> list[date]:
+    """Os pregões da base de `inicio` a `fim` (inclusive), em ordem: a lista de onde sai o painel (`painel_da_base`) e
+    que a Rodada do analista grava e confere contra o painel do motor."""
+    return base.sql("SELECT data FROM pregoes WHERE data >= ? AND data <= ? ORDER BY data", [inicio, fim])[
+        "data"
+    ].to_list()
+
+
 def painel_da_base(
     base: BaseEm,
     inicio: date,
@@ -787,10 +795,7 @@ def painel_da_base(
         raise AcessoFuturoError(f"painel até {fim} numa base aberta em {base.d}")
     if historico_dias < 0:
         raise ValueError(f"historico_dias negativo: {historico_dias}")
-    desde_pedido = inicio - timedelta(days=historico_dias)
-    todos = base.sql("SELECT data FROM pregoes WHERE data >= ? AND data <= ? ORDER BY data", [desde_pedido, fim])[
-        "data"
-    ].to_list()
+    todos = pregoes_entre(base, inicio - timedelta(days=historico_dias), fim)
     dentro = [d for d in todos if d >= inicio]
     if not dentro:
         raise SemPregoes(f"a base não tem pregões de {inicio} a {fim}")

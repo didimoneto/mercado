@@ -14,6 +14,9 @@ Manter apenas contexto duravel e cross-task. Nao duplicar fatos obvios do reposi
 - Tarefa 4.0 concluída (2026-10-12): `mercado.analista.{versao,workspace,chamar,isolada}`, CLI `mercado analista
   decidir` e `mercado analista versao nova|congelar|listar`; executor do PRD 2 com `--effort`, stream-json,
   `tentativas` e sinal de limite. Nenhuma Versão real existe ainda (v001 = tarefa 8, aprovação do usuário).
+- Tarefa 5.0 concluída (2026-10-12): `mercado.rodada.{datas,compactar,orquestrador}`, CLI `mercado rodada
+  rodar|retomar|status`, `backtest.rodada.rodar_decisor_e_gravar`. Nenhuma Rodada real rodou (falta v001, base apta,
+  Vault real materializando).
 
 ## Decisoes Compartilhadas
 - Snapshot: `gerar_snapshot(d, BaseEm(d), ContaView, "1", destino) -> Manifesto` (destino novo ou vazio; gravação
@@ -45,6 +48,12 @@ Manter apenas contexto duravel e cross-task. Nao duplicar fatos obvios do reposi
   tentativa; limite de uso pausa sem gastar a nova tentativa.
 - Workspace: `criar_workspace(ws, copia_de_materializar)` (hardlinks somente leitura, sem `.origem.json`; mesmo
   sistema de arquivos que `runs/vault`) e o Snapshot em `ws.snapshot`; `conferir_workspace` exige só as 3 entradas.
+- Rodada (`runs/<id>/`, id `<v>-<split>-<tipo>-<n>`): um `Motor.rodar` do Split com o analista como decisor;
+  retomada = refazer do início com as Decisões gravadas (`decisoes/<D>/resultado.json` válido → `ordens.jsonl`),
+  analista só a partir da 1ª Data sem Decisão concluída. `conta/` = Conta no último fechamento (formato Paper trading,
+  só `estado.json` + `ordens.jsonl`); artefatos do motor em `backtest/`; `estado.json` com contagens/uso/
+  `metrica_alvo`. Decisão na Rodada via `analista.isolada.contexto_de_d` (painel próprio: o do motor não pode ser
+  lido, `acessos_painel` entra no `metricas.json`). Detalhes em `memory/task_5.md`.
 
 ## Aprendizados Compartilhados
 - **Claude Code 2.1.296 headless** (verificado com chamada real, tarefa 4): `--output-format stream-json` exige
@@ -74,6 +83,8 @@ Manter apenas contexto duravel e cross-task. Nao duplicar fatos obvios do reposi
   com o usuário sobre restringir a Casos (PRD RF-26).
 
 ## Handoffs
+- Tarefa 5 → 6/7: ver `memory/task_5.md` "Pronto para Proxima Execucao" (`anonimizado` recusado em `rodar`; id já
+  aceita `-anon`; `--reusar-decisoes` = o caminho da retomada com todas as Datas decididas).
 - Tarefa 3 → 4/5/6: ver `memory/task_3.md` "Pronto para Proxima Execucao" (mensagem da nova tentativa =
   `Validacao.mensagem()`; gancho `Desanonimizador.desfazer(Decisao)`; validar fora do motor ainda sem construtor de
   contexto a partir do Snapshot/BaseEm).

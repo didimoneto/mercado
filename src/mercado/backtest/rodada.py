@@ -4,9 +4,16 @@ os depois do Split, que dizem se o último pregão do Split é o último do mês
 
 O Teste só roda com `incluir_teste=True` (ADR 0002). `rodar_e_gravar` roda e grava os artefatos da Rodada
 (`backtest.persistencia`: trades, métricas, visão do revisor, `config.json` com o `carga_id` da base e o commit) em
-`runs/backtest/<rodada>/`, com o log do motor capturado sem data/hora. `rodar_estrategia_e_gravar` faz o mesmo com
-uma Estratégia de referência que decide pregão a pregão (`backtest.estrategias`): ela lê um `PainelPIT` próprio,
-aberto na mesma `BaseEm`, e as Ordens que decide viram o `ordens.jsonl` da Rodada (rodá-lo de novo reproduz a Rodada).
+`runs/backtest/<rodada>/`, com o log do motor capturado sem data/hora.
+
+`rodar_decisor_e_gravar(fabrica, ...)` é a Rodada com um decisor que decide pregão a pregão, no fechamento: a
+`FabricaDecisor` recebe a `AberturaDaRodada` (o Split, o calendário, o motor já criado e `painel()` sobre a `BaseEm`
+ainda aberta, que não fica exposta: ela fecha assim que a fábrica volta) e devolve o decisor, que roda depois de a base
+fechar; as Ordens que ele decide viram o `ordens.jsonl` da Rodada (rodá-lo
+de novo reproduz a Rodada). As duas fábricas do projeto: `fabrica_da_estrategia(e)` (uma Estratégia de referência,
+`backtest.estrategias`, que lê um `PainelPIT` próprio aberto na mesma `BaseEm`; `rodar_estrategia_e_gravar` é o
+atalho) e o analista das Rodadas de `mercado.rodada`, que precisa do motor para persistir a Conta a cada fechamento.
+Os artefatos podem ir para um `destino` fora de `runs/backtest/` (o `backtest/` da Rodada do analista).
 
 `metricas.json["suspeita"]` (`backtest.sanidade`): a Rodada sai marcada quando a base não está apta (só com
 `permitir_nao_apta`, para exploração) ou quando a sanidade do mesmo `carga_id` e código (commit + mudanças locais)
@@ -17,8 +24,8 @@ com o mesmo estado da sanidade (`runs/backtest/sanidade/`).
 from __future__ import annotations
 
 import logging
-from collections.abc import Iterable, Sequence
-from dataclasses import dataclass
+from collections.abc import Callable, Iterable, Sequence
+from dataclasses import dataclass, field
 from datetime import date
 from pathlib import Path
 
@@ -29,7 +36,7 @@ from mercado.backtest.estrategias.base import Estrategia
 from mercado.backtest.metricas import Metricas, calcular_metricas
 from mercado.backtest.motor import Decisor, Motor
 from mercado.backtest.ordens import Ordem
-from mercado.backtest.painel import ATIVO_REFERENCIA, SemPregoes, painel_da_base
+from mercado.backtest.painel import ATIVO_REFERENCIA, HISTORICO_DIAS, PainelPIT, SemPregoes, painel_da_base
 from mercado.backtest.persistencia import (
     RUNS_BACKTEST,
     Procedencia,
@@ -38,13 +45,65 @@ from mercado.backtest.persistencia import (
     procedencia_do_codigo,
 )
 from mercado.backtest.resultado import ResultadoRodada
-from mercado.backtest.splits import NomeSplit, split_da_rodada
+from mercado.backtest.splits import NomeSplit, Split, split_da_rodada
 from mercado.backtest.trades import Trade, trades_da_rodada
 from mercado.config import Config, carregar_config
 from mercado.pit.base_em import BaseEm
 from mercado.regras.calendario import Calendario, calendario_da_base
 
 log = logging.getLogger(__name__)
+
+
+def _painel(
+    base: BaseEm,
+    split: Split,
+    calendario: Calendario | None,
+    *,
+    historico_dias: int = HISTORICO_DIAS,
+    opcoes_de: Iterable[str] | None = None,
+) -> PainelPIT:
+    return painel_da_base(
+        base,
+        split.inicio,
+        fim=split.fim,
+        extras=(ATIVO_REFERENCIA,),
+        calendario=calendario,
+        historico_dias=historico_dias,
+        opcoes_de=opcoes_de,
+    )
+
+
+@dataclass(frozen=True)
+class AberturaDaRodada:
+    """O que a `FabricaDecisor` recebe enquanto a `BaseEm` (no fim do Split) está aberta: `painel()` abre outros painéis
+    da mesma base; o decisor devolvido roda depois de ela fechar, com o `motor` já criado. A `BaseEm` fica privada
+    (`_base`): ela fecha assim que a fábrica volta, então nenhum decisor pode guardá-la para ler depois."""
+
+    _base: BaseEm = field(repr=False)
+    split: Split
+    calendario: Calendario | None
+    """O calendário da B3 da base (None se a base não tem pregões)."""
+    motor: Motor
+
+    def painel(self, *, historico_dias: int = HISTORICO_DIAS, opcoes_de: Iterable[str] | None = None) -> PainelPIT:
+        """Um `PainelPIT` próprio dos pregões do Split (o do motor não pode ser lido de fora: `acessos_painel`)."""
+        return _painel(self._base, self.split, self.calendario, historico_dias=historico_dias, opcoes_de=opcoes_de)
+
+
+FabricaDecisor = Callable[[AberturaDaRodada], Decisor]
+"""Dá o decisor da Rodada (ver o módulo)."""
+
+
+def fabrica_da_estrategia(estrategia: Estrategia) -> FabricaDecisor:
+    """A fábrica do decisor de uma Estratégia de referência: ela decide com a visão em t de um painel próprio
+    (`historico_dias` e `opcoes_de` dela)."""
+
+    def fabrica(abertura: AberturaDaRodada) -> Decisor:
+        visoes = abertura.painel(historico_dias=estrategia.historico_dias, opcoes_de=estrategia.opcoes_de)
+        decide = estrategia.decidir
+        return lambda t, conta: decide(visoes.em(t), conta)
+
+    return fabrica
 
 
 @dataclass(frozen=True)
@@ -64,7 +123,7 @@ class RodadaGravada:
     base_apta: bool
     """Se a base estava apta (False só com `permitir_nao_apta`)."""
     ordens: tuple[Ordem, ...]
-    """As Ordens gravadas em `ordens.jsonl` (as recebidas, ou as que a Estratégia de referência decidiu)."""
+    """As Ordens gravadas em `ordens.jsonl` (as recebidas e, depois delas, as que o decisor decidiu)."""
 
 
 def executar_rodada(
@@ -118,11 +177,35 @@ def rodar_estrategia_e_gravar(
     calendario: Calendario | None = None,
     permitir_nao_apta: bool = False,
 ) -> RodadaGravada:
-    """Uma Rodada da Estratégia de referência `estrategia` (Ordens decididas pregão a pregão, ver o módulo), gravada
-    como `rodar_e_gravar` (mesmas exceções)."""
+    """Uma Rodada da Estratégia de referência `estrategia`: `rodar_decisor_e_gravar(fabrica_da_estrategia(...))`."""
+    return rodar_decisor_e_gravar(
+        fabrica_da_estrategia(estrategia),
+        pedido,
+        cfg,
+        runs=runs,
+        cfg_dados=cfg_dados,
+        calendario=calendario,
+        permitir_nao_apta=permitir_nao_apta,
+    )
+
+
+def rodar_decisor_e_gravar(
+    fabrica: FabricaDecisor,
+    pedido: PedidoRodada,
+    cfg: CfgBacktest,
+    *,
+    runs: Path = RUNS_BACKTEST,
+    destino: Path | None = None,
+    cfg_dados: Config | None = None,
+    calendario: Calendario | None = None,
+    permitir_nao_apta: bool = False,
+) -> RodadaGravada:
+    """Uma Rodada com o decisor da `fabrica` (ver o módulo; chamado no fechamento de todo pregão, com a Conta de lá),
+    gravada como `rodar_e_gravar` em `destino` (padrão `runs/<rodada>/`; `runs` também é onde a sanidade é
+    procurada). Uma exceção da fábrica ou do decisor sobe sem gravar nada. Mesmas exceções de `rodar_e_gravar`."""
     return _rodar_e_gravar(
         (),
-        estrategia,
+        fabrica,
         pedido,
         cfg,
         runs=runs,
@@ -130,12 +213,13 @@ def rodar_estrategia_e_gravar(
         calendario=calendario,
         ordens_invalidas=0,
         permitir_nao_apta=permitir_nao_apta,
+        destino=destino,
     )
 
 
 def _rodar_e_gravar(
     ordens: tuple[Ordem, ...],
-    estrategia: Estrategia | None,
+    fabrica: FabricaDecisor | None,
     pedido: PedidoRodada,
     cfg: CfgBacktest,
     *,
@@ -144,6 +228,7 @@ def _rodar_e_gravar(
     calendario: Calendario | None,
     ordens_invalidas: int,
     permitir_nao_apta: bool,
+    destino: Path | None = None,
 ) -> RodadaGravada:
     with capturar_log_do_motor() as log_motor:
         simulacao = _simular(
@@ -152,7 +237,7 @@ def _rodar_e_gravar(
             cfg,
             cfg_dados=cfg_dados,
             calendario=calendario,
-            estrategia=estrategia,
+            fabrica=fabrica,
             permitir_nao_apta=permitir_nao_apta,
         )
         resultado = simulacao.resultado
@@ -182,6 +267,7 @@ def _rodar_e_gravar(
         metricas=metricas,
         procedencia=procedencia,
         log_motor=log_motor.getvalue(),
+        destino=destino,
     )
     return RodadaGravada(diretorio, resultado, trades, metricas, chave, simulacao.base_apta, simulacao.ordens)
 
@@ -206,41 +292,34 @@ def _simular(
     *,
     cfg_dados: Config | None,
     calendario: Calendario | None,
-    estrategia: Estrategia | None = None,
+    fabrica: FabricaDecisor | None = None,
     permitir_nao_apta: bool = False,
 ) -> _Simulacao:
     split = split_da_rodada(pedido.split, incluir_teste=pedido.incluir_teste)
     cfg_dados = cfg_dados if cfg_dados is not None else carregar_config()
     recebidas = tuple(ordens)
-    decididas: list[Ordem] = []
-    decisor: Decisor | None = None
     with BaseEm(split.fim, cfg=cfg_dados, permitir_nao_apta=permitir_nao_apta) as base:
         carga_id = None if base.estado is None else base.estado.carga_id
         base_apta = base.motivo_nao_apta is None
         if calendario is None:
             calendario = calendario_da_base(cfg_dados.parquet_dir)
         try:
-            painel = painel_da_base(
-                base, split.inicio, fim=split.fim, extras=(ATIVO_REFERENCIA,), calendario=calendario
-            )
-            if estrategia is not None:
-                visoes = painel_da_base(
-                    base,
-                    split.inicio,
-                    fim=split.fim,
-                    extras=(ATIVO_REFERENCIA,),
-                    calendario=calendario,
-                    historico_dias=estrategia.historico_dias,
-                    opcoes_de=estrategia.opcoes_de,
-                )
-                decide = estrategia.decidir
-
-                def decisor(t: date, conta: Conta) -> list[Ordem]:
-                    do_dia = decide(visoes.em(t), conta)
-                    decididas.extend(do_dia)
-                    return do_dia
-
+            motor = Motor.novo(_painel(base, split, calendario), cfg)
+            decide = None if fabrica is None else fabrica(AberturaDaRodada(base, split, calendario, motor))
         except SemPregoes as erro:
             raise SemPregoes(f"a base não tem pregões no Split {split.nome} ({split.inicio} a {split.fim})") from erro
-    resultado = Motor.novo(painel, cfg).rodar(recebidas, decisor=decisor)
+    decididas: list[Ordem] = []
+    decisor = None if decide is None else _registrando(decide, decididas)
+    resultado = motor.rodar(recebidas, decisor=decisor)
     return _Simulacao(resultado, carga_id, split.nome, (*recebidas, *decididas), base_apta)
+
+
+def _registrando(decide: Decisor, decididas: list[Ordem]) -> Decisor:
+    """`decide`, acrescentando a `decididas` as Ordens de cada pregão (em ordem de decisão)."""
+
+    def decisor(t: date, conta: Conta) -> list[Ordem]:
+        do_dia = list(decide(t, conta))
+        decididas.extend(do_dia)
+        return do_dia
+
+    return decisor
