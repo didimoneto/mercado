@@ -21,5 +21,5 @@
 - [x] 4.0 Versões, workspace e chamada do analista
 - [x] 5.0 Orquestrador da Rodada amostrada com retomada
 - [x] 6.0 Modo anonimizado, pares completos e indicador de contaminação
-- [ ] 7.0 Relatório da Rodada, exportação ao revisor e reuso de Decisões
+- [x] 7.0 Relatório da Rodada, exportação ao revisor e reuso de Decisões
 - [ ] 8.0 Prompt v001 e Rodadas da linha de base

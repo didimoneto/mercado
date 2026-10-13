@@ -4,16 +4,21 @@ interrompido em `decisoes/<D>/<motivo>-<n>/` antes de refazer a Decisão.
 
 Um registro sem `resultado.json` está incompleto (a Decisão em andamento quando o processo morreu: só o uso que
 houver conta); um arquivo do registro fora do formato é `RegistroInvalido`, nunca zero.
+
+`ordens_da_decisao` é a regra única "Decisão concluída → Ordens ao motor" (a Rodada, a retomada e o reuso das Decisões
+passam por ela): as do `ordens.jsonl` numa Decisão válida, nenhuma nas outras.
 """
 
 from __future__ import annotations
 
 import re
+from datetime import date
 from pathlib import Path
 from typing import Literal
 
-from mercado.analista.chamar import UsoTotal, ler_registro, ler_uso
-from mercado.rodada.modelos import PASTA_DECISOES, ContagemDecisoes, UsoRodada
+from mercado.analista.chamar import ARQUIVO_ORDENS_DECISAO, Status, UsoTotal, ler_registro, ler_uso
+from mercado.backtest.ordens import Ordem, ler_ordens_de_texto
+from mercado.rodada.modelos import PASTA_DECISOES, ContagemDecisoes, RodadaDivergente, UsoRodada
 
 _DATA = re.compile(r"\d{4}-\d{2}-\d{2}")
 _ARQUIVADO = re.compile(r"(pausa|interrompida)-\d+")
@@ -26,7 +31,8 @@ def eh_arquivado(caminho: Path) -> bool:
     return caminho.is_dir() and _ARQUIVADO.fullmatch(caminho.name) is not None
 
 
-def _registros(diretorio: Path) -> list[Path]:
+def registros(diretorio: Path) -> list[Path]:
+    """As pastas `decisoes/<D>/` da Rodada em `diretorio`, em ordem de data (sem os arquivados de dentro delas)."""
     pasta = diretorio / PASTA_DECISOES
     if not pasta.is_dir():
         return []
@@ -44,7 +50,7 @@ def contar(diretorio: Path, total: int) -> tuple[ContagemDecisoes, UsoRodada]:
     pausas = avisos = 0
     usos: list[UsoTotal] = []
     feitas_s = 0.0
-    for registro in _registros(diretorio):
+    for registro in registros(diretorio):
         arquivados = _arquivados(registro)
         pausas += sum(1 for p in arquivados if p.name.startswith("pausa-"))
         usos += [arquivado.total for p in arquivados if (arquivado := ler_uso(p)) is not None]
@@ -98,3 +104,21 @@ def arquivar(registro: Path, motivo: MotivoArquivo) -> Path:
 def tem_registro_parcial(registro: Path) -> bool:
     """Se `registro` tem algo além dos arquivados (o que sobrou de uma Decisão interrompida)."""
     return registro.is_dir() and any(not eh_arquivado(p) for p in registro.iterdir())
+
+
+def ordens_da_decisao(registro: Path, status: Status) -> list[Ordem]:
+    """As Ordens que a Decisão concluída em `registro` (`decisoes/<D>/`) com `status` entrega ao motor: as do
+    `ordens.jsonl` gravado se ela é válida (lidas de volta do disco, as mesmas numa execução, numa retomada e no
+    reuso), senão nenhuma. `RodadaDivergente` (na Decisão) se as Ordens gravadas não são legíveis ou alguma não foi
+    decidida em D."""
+    if status != "valida":
+        return []
+    arquivo = registro / ARQUIVO_ORDENS_DECISAO
+    leitura = ler_ordens_de_texto(arquivo.read_text(encoding="utf-8"))
+    if leitura.invalidas:
+        raise RodadaDivergente(f"{arquivo} tem Ordens inválidas: {leitura.invalidas[0].motivo}", em_decisao=True)
+    d = date.fromisoformat(registro.name)
+    fora = [o for o in leitura.ordens if o.data_decisao != d]
+    if fora:
+        raise RodadaDivergente(f"{arquivo} tem Ordem decidida em {fora[0].data_decisao}, não em {d}", em_decisao=True)
+    return list(leitura.ordens)

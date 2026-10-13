@@ -8,17 +8,27 @@ conclui, roda a anonimizada pelo caminho de `orquestrador.retomar`. Uma recusa d
 apaga o desfecho da nomeada: o motivo vai para o `rodada.log` da anonimizada, que fica como está (agendada; `retomar`
 dela continua depois). O indicador de contaminação (`rodada.contaminacao.registrar_ao_concluir`) é gravado só na
 Rodada que conclui por último, na própria pasta e dentro da trava dela; a outra chega a ele pelo `par`. A criação, a
-execução e a trava são as do orquestrador (a API de montagem de Rodada dele).
+execução e a trava são as do orquestrador (a API de montagem de Rodada dele). Com as duas concluídas aqui, o
+`relatorio.md` da nomeada é refeito (na trava dela) para trazer a contaminação; se a anonimizada concluir num
+`retomar` à parte, `mercado rodada relatorio <nomeada>` faz o mesmo.
 """
 
 from __future__ import annotations
 
 from dataclasses import dataclass, replace
 
-from mercado.rodada.modelos import EstadoRodada, RodadaRecusada, anotar_log, ler_estado, trava_da_rodada
+from mercado.rodada.ambiente import Ambiente
+from mercado.rodada.fechamento import gravar_relatorio
+from mercado.rodada.modelos import (
+    EstadoRodada,
+    RodadaEmUso,
+    RodadaRecusada,
+    anotar_log,
+    ler_estado,
+    trava_da_rodada,
+)
 from mercado.rodada.orquestrador import (
     RECUSAS,
-    Ambiente,
     AoDecidir,
     DesfechoRodada,
     PedidoRodada,
@@ -79,4 +89,12 @@ def rodar_par(pedido: PedidoRodada, amb: Ambiente | None = None, *, ao_decidir: 
         recusa = f"{type(erro).__name__}: {erro}"
         anotar_log(dir_anonima, f"não retomada depois da nomeada {dir_nomeada.name} concluída ({recusa})")
         return DesfechoPar(primeira, DesfechoRodada(dir_anonima, config_anonima, ler_estado(dir_anonima)), recusa)
-    return DesfechoPar(replace(primeira, contaminacao=segunda.contaminacao), segunda)  # gravada só na anonimizada
+    # a contaminação fica gravada só na anonimizada; o relatório da nomeada, gerado antes dela, é refeito para mostrá-la
+    relatorio = primeira.relatorio
+    if segunda.estado.status == "concluida":
+        try:
+            with trava_da_rodada(dir_nomeada):
+                relatorio = gravar_relatorio(dir_nomeada, amb)
+        except RodadaEmUso as erro:
+            anotar_log(dir_nomeada, f"relatório não refeito depois da anonimizada {dir_anonima.name} ({erro})")
+    return DesfechoPar(replace(primeira, contaminacao=segunda.contaminacao, relatorio=relatorio), segunda)

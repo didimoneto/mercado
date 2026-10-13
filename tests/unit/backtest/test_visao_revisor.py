@@ -57,4 +57,4 @@ def test_lista_de_permissoes_cobre_os_splits_de_rodada():
     from mercado.backtest.splits import NOMES_SPLIT
 
     assert set(VISIBILIDADE) == set(NOMES_SPLIT)
-    assert "trades.parquet" not in VISIBILIDADE["validacao"] and VISIBILIDADE["teste"] == ()
+    assert "trades.parquet" not in VISIBILIDADE["validacao"].motor and VISIBILIDADE["teste"].motor == ()

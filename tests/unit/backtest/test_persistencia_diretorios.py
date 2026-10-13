@@ -1,5 +1,5 @@
 """`persistencia.diretorios_de_rodadas`: só os diretórios de Rodada (com `config.json`), sem sobras de gravação; a
-troca de diretório e a recuperação de uma troca interrompida usam o mesmo diretório afastado."""
+troca de diretório e a recuperação de uma troca interrompida (`arquivos`) usam o mesmo diretório afastado."""
 
 from __future__ import annotations
 
@@ -7,7 +7,8 @@ from pathlib import Path
 
 import pytest
 
-from mercado.backtest.persistencia import diretorio_afastado, diretorios_de_rodadas, recuperar_troca, trocar_diretorio
+from mercado.arquivos import diretorio_afastado, recuperar_troca, trocar_diretorio
+from mercado.backtest.persistencia import diretorios_de_rodadas
 
 
 def test_diretorios_de_rodadas_ignora_ocultos_os_de_fora_e_os_sem_config(tmp_path: Path):

@@ -106,6 +106,10 @@ PROMPT = (
 ARQUIVO_RESULTADO = "resultado.json"
 ARQUIVO_USO = "uso.json"
 ARQUIVO_ORDENS_DECISAO = "ordens.jsonl"
+ARQUIVO_DECISAO = "decisao.json"
+ARQUIVO_DECISAO_MD = "decisao.md"
+ARQUIVO_NOTAS_LIDAS = "notas_lidas.json"
+PASTA_TENTATIVAS = "tentativas"
 PREFIXO_CACHE_INVALIDO = ".invalida-"
 _NUMEROS = re.compile(r"\d+(?:[.,]\d+)?")
 _CHAVES_DE_CAMINHO = ("file_path", "path", "notebook_path")
@@ -358,6 +362,32 @@ def ler_registro(pasta: Path) -> RegistroDecisao | None:
     if uso is None:
         raise RegistroInvalido(f"{pasta} tem {ARQUIVO_RESULTADO} sem {ARQUIVO_USO}")
     return RegistroDecisao(resumo, uso)
+
+
+class FalhaTentativa(BaseModel):
+    """O que o relatório da Rodada lê de um `tentativas/<k>.json` (escrito por `Tentativa.para_json`): o número, a
+    falha e os erros. Os outros campos do arquivo (saída bruta, uso, ferramentas, prompt) são ignorados aqui."""
+
+    model_config = ConfigDict(extra="ignore", frozen=True)
+    numero: int
+    falha: Falha | None
+    erro: str | None
+    erros_validacao: list[str]
+
+
+def ler_tentativas(pasta: Path) -> list[FalhaTentativa]:
+    """As tentativas gravadas em `pasta/tentativas/` (vazia se não há), em ordem de número. `RegistroInvalido` se
+    alguma está fora do formato."""
+    dir_tentativas = pasta / PASTA_TENTATIVAS
+    if not dir_tentativas.is_dir():
+        return []
+    lidas = []
+    for arquivo in dir_tentativas.glob("*.json"):
+        try:
+            lidas.append(FalhaTentativa.model_validate_json(arquivo.read_text(encoding="utf-8")))
+        except ValidationError as erro:
+            raise RegistroInvalido(f"{arquivo} fora do formato: {erro}") from erro
+    return sorted(lidas, key=lambda t: t.numero)
 
 
 def prompt_inicial(rotulo: str) -> str:
@@ -643,7 +673,7 @@ def gravar_registro(
 ) -> None:
     """Grava o registro da Decisão em `pasta` (ver o módulo); `resultado.json` por último (marca de completo)."""
     for t in resultado.tentativas:
-        gravar_atomico(pasta / "tentativas" / f"{t.numero}.json", texto_json(t.para_json()))
+        gravar_atomico(pasta / PASTA_TENTATIVAS / f"{t.numero}.json", texto_json(t.para_json()))
     uso = UsoDecisao(
         por_tentativa=[
             UsoTentativa(numero=t.numero, duracao_s=round(t.duracao_s, 3), uso=t.uso, limite=t.info_limite)
@@ -659,16 +689,16 @@ def gravar_registro(
         "lidas": list(resultado.notas_lidas),
         "fonte_lidas": "tool_use Read sob vault/ (stream-json)",
     }
-    gravar_atomico(pasta / "notas_lidas.json", texto_json(notas))
+    gravar_atomico(pasta / ARQUIVO_NOTAS_LIDAS, texto_json(notas))
     decisao = resultado.decisao
     if decisao is not None:
-        gravar_atomico(pasta / "decisao.json", decisao_json(decisao))
+        gravar_atomico(pasta / ARQUIVO_DECISAO, decisao_json(decisao))
         md = decisao_md(decisao, d, conta)
         avisos = _avisos_de_isolamento(resultado)
-        gravar_atomico(pasta / "decisao.md", f.documento([md.rstrip("\n"), "", *avisos]) if avisos else md)
+        gravar_atomico(pasta / ARQUIVO_DECISAO_MD, f.documento([md.rstrip("\n"), "", *avisos]) if avisos else md)
         gravar_atomico(pasta / ARQUIVO_ORDENS_DECISAO, "".join(linha_jsonl(o) + "\n" for o in resultado.ordens))
     else:
-        gravar_atomico(pasta / "decisao.md", _md_sem_decisao(resultado, d))
+        gravar_atomico(pasta / ARQUIVO_DECISAO_MD, _md_sem_decisao(resultado, d))
     resumo = ResumoDecisao(
         status=resultado.status,
         motivo=resultado.motivo,

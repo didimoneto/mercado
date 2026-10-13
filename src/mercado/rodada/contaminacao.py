@@ -22,7 +22,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from pydantic import BaseModel, ConfigDict, ValidationError
+from pydantic import ValidationError
 
 from mercado.arquivos import gravar_atomico
 from mercado.backtest.metricas import Metricas
@@ -31,6 +31,7 @@ from mercado.rodada.modelos import (
     PASTA_BACKTEST,
     ConfigRodada,
     EstadoRodada,
+    ModeloRodada,
     RodadaDivergente,
     RodadaInexistente,
     anotar_log,
@@ -48,8 +49,7 @@ class ParIncompativel(ValueError):
     """As duas Rodadas não formam um par comparável (ver o módulo)."""
 
 
-class LadoDoPar(BaseModel):
-    model_config = ConfigDict(frozen=True, extra="forbid")
+class LadoDoPar(ModeloRodada):
     rodada: str
     metrica_alvo: float | None
     """Sharpe sobre o CDI (nulo sem desvio do excesso)."""
@@ -59,10 +59,9 @@ class LadoDoPar(BaseModel):
     trades_fechados: int
 
 
-class Contaminacao(BaseModel):
+class Contaminacao(ModeloRodada):
     """O `contaminacao.json` de um par completo."""
 
-    model_config = ConfigDict(frozen=True, extra="forbid")
     versao: str
     split: str
     datas_de_decisao: int

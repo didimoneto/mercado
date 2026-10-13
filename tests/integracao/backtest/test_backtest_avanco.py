@@ -13,6 +13,7 @@ import pytest
 from fixtures import mercado_brinquedo as b
 from typer.testing import CliRunner
 
+from mercado.arquivos import diretorio_afastado
 from mercado.backtest.avanco import (
     ARQUIVO_ESTADO,
     ARQUIVO_ORDENS,
@@ -29,7 +30,7 @@ from mercado.backtest.config import cfg_backtest_padrao
 from mercado.backtest.estado import OrdensDeVariosPregoes, OrdensDivergentes, PregaoForaDeOrdem
 from mercado.backtest.ordens import Ordem, escrever_ordens
 from mercado.backtest.painel import PregaoAusente
-from mercado.backtest.persistencia import diretorio_afastado, hashes_dos_artefatos
+from mercado.backtest.persistencia import hashes_dos_artefatos
 from mercado.backtest.rodada import PedidoRodada, RodadaGravada, rodar_e_gravar
 from mercado.cli import AVISO_SIMULACAO, app
 from mercado.config import Config

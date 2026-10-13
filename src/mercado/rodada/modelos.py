@@ -75,18 +75,21 @@ class RodadaDivergente(RuntimeError):
         self.em_decisao = em_decisao
 
 
-class _Modelo(BaseModel):
+class ModeloRodada(BaseModel):
+    """A base dos modelos gravados pela Rodada (`rodada.yaml`, `estado.json`, `referencias.json`, agregados das
+    Decisões...): campos fechados (`extra="forbid"`) e imutáveis."""
+
     model_config = ConfigDict(extra="forbid", frozen=True)
 
 
-class DatasGravadas(_Modelo):
+class DatasGravadas(ModeloRodada):
     quantidade: int
     sha256: str
     primeira: date | None
     ultima: date | None
 
 
-class ConfigRodada(_Modelo):
+class ConfigRodada(ModeloRodada):
     """O `rodada.yaml`: o que define a Rodada (nada muda depois de criada)."""
 
     id: str
@@ -118,7 +121,7 @@ class ConfigRodada(_Modelo):
         return yaml.safe_dump(self.model_dump(mode="json"), sort_keys=False, allow_unicode=True)
 
 
-class ContagemDecisoes(_Modelo):
+class ContagemDecisoes(ModeloRodada):
     total: int
     feitas: int = 0
     """Decisões concluídas (`valida` + `sem_novas_posicoes`)."""
@@ -131,7 +134,7 @@ class ContagemDecisoes(_Modelo):
     """Decisões com acesso fora do `ws/` ou permissão negada (aviso; não muda o desfecho)."""
 
 
-class UsoRodada(_Modelo):
+class UsoRodada(ModeloRodada):
     """Uso acumulado de todas as chamadas (inclusive as que pausaram), dos `uso.json` das Decisões."""
 
     tentativas: int = 0
@@ -144,7 +147,7 @@ class UsoRodada(_Modelo):
     """Os modelos que efetivamente responderam (o `modelUsage` das chamadas)."""
 
 
-class EstadoRodada(_Modelo):
+class EstadoRodada(ModeloRodada):
     """O `estado.json`: progresso e desfecho."""
 
     status: StatusRodada

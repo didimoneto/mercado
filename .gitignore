@@ -12,6 +12,8 @@
 /runs/v[0-9][0-9][0-9]-*/decisoes/**/log/
 /runs/v[0-9][0-9][0-9]-*/decisoes/**/chamadas.jsonl
 /runs/v[0-9][0-9][0-9]-*/backtest/dashboard.html
+# ...e o backtest refeito com as Decisões gravadas (`mercado rodada rodar --reusar-decisoes`: conferência, regenerável)
+/runs/v[0-9][0-9][0-9]-*/reuso/
 # ...e, por padrão (ADR 0002: o revisor não vê nada do Teste e só métricas agregadas da Validação), as Rodadas do Teste
 # inteiras e os artefatos do motor (trades, métricas) das Rodadas da Validação ficam fora do git (pendência
 # [prd-analista #5]: o usuário confirma ou pede para versionar)

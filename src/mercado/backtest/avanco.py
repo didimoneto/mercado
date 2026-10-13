@@ -25,9 +25,9 @@ histórico que a Conta usa (desde a abertura mais antiga das posições e estrut
 para a contagem de prazo e deslistagem e a marcação). Repetir um pregão já completo com as mesmas Ordens não muda
 nada (nem os bytes do diretório); com outras, `OrdensDivergentes`.
 
-A gravação é atômica por diretório (`persistencia.gravacao_atomica`): a Conta é copiada para um temporário ao lado,
+A gravação é atômica por diretório (`arquivos.gravacao_atomica`): a Conta é copiada para um temporário ao lado,
 atualizada nele e trocada pela anterior; uma troca interrompida entre os dois `rename` é desfeita no próximo avanço ou
-criação, dentro da trava (`persistencia.recuperar_troca`: a cópia anterior volta para o lugar); `ler_conta` só lê
+criação, dentro da trava (`arquivos.recuperar_troca`: a cópia anterior volta para o lugar); `ler_conta` só lê
 (nesse instante, da cópia afastada). Custo: cada pregão copia o diretório e regrava os Parquets do histórico que
 mudam (ler + concatenar + gravar), O(tamanho da Conta) por pregão — da ordem de MB numa Conta de anos (alguns milhares
 de pregões, dezenas de execuções por mês), aceitável para um avanço por dia; um histórico particionado por pregão
@@ -48,7 +48,7 @@ from pathlib import Path
 
 import polars as pl
 
-from mercado.arquivos import trava_exclusiva
+from mercado.arquivos import diretorio_afastado, gravacao_atomica, recuperar_troca, trava_exclusiva
 from mercado.backtest import ir
 from mercado.backtest.config import CfgBacktest
 from mercado.backtest.conta import Conta
@@ -72,13 +72,10 @@ from mercado.backtest.persistencia import (
     SCHEMA_PATRIMONIO,
     SCHEMA_POSICOES,
     capturar_log_do_motor,
-    diretorio_afastado,
-    gravacao_atomica,
     quadro_eventos,
     quadro_execucoes,
     quadro_patrimonio,
     quadro_posicoes,
-    recuperar_troca,
 )
 from mercado.backtest.risco import Recusada
 from mercado.config import Config, carregar_config

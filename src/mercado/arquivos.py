@@ -6,6 +6,8 @@ import fcntl
 import hashlib
 import json
 import os
+import shutil
+import tempfile
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from datetime import date
@@ -101,3 +103,58 @@ def trava_ocupada(arquivo: Path) -> bool:
         return False
     finally:
         os.close(descritor)
+
+
+@contextmanager
+def gravacao_atomica(destino: Path, *, copiar_atual: bool = False) -> Iterator[Path]:
+    """Gravação atômica do diretório `destino`: dá um temporário ao lado dele (`.<nome>.gravando-*`; com
+    `copiar_atual`, começando pela cópia do `destino` atual) que, sem erro, toma o lugar de `destino`
+    (`trocar_diretorio`); com erro (qualquer um, inclusive interrupção), é apagado e `destino` fica como estava."""
+    destino.parent.mkdir(parents=True, exist_ok=True)
+    temporario = Path(tempfile.mkdtemp(dir=destino.parent, prefix=f".{destino.name}.gravando-"))
+    try:
+        if copiar_atual and destino.exists():
+            shutil.copytree(destino, temporario, dirs_exist_ok=True)
+        yield temporario
+    except BaseException:
+        shutil.rmtree(temporario, ignore_errors=True)
+        raise
+    trocar_diretorio(temporario, destino)
+
+
+def trocar_diretorio(temporario: Path, destino: Path) -> None:
+    """Põe `temporario` no lugar de `destino` sem nunca deixar uma gravação pela metade em `destino`: a anterior é
+    afastada, o temporário entra e só então a anterior é apagada. São dois `rename` seguidos: só no instante entre
+    eles `destino` não existe. Se o temporário não entra, a anterior volta e o temporário é apagado."""
+    antigo = diretorio_afastado(destino)
+    if antigo.exists():
+        # Sobra de uma troca interrompida entre os dois `rename` (o `destino` já está no lugar, ou será restaurado
+        # abaixo). Numa Rodada, apagá-la não perde nada: o nome da Rodada é o hash das entradas (Split, Ordens,
+        # configuração, regras, `carga_id`, commit e o hash das mudanças locais do código), então o `temporario` que
+        # vai entrar agora tem o mesmo conteúdo que ela. Na Conta do Paper trading (`backtest.avanco`), o `temporario`
+        # parte da cópia do `destino` atual.
+        shutil.rmtree(antigo)
+    try:
+        if destino.exists():
+            destino.rename(antigo)
+        temporario.rename(destino)
+    except BaseException:
+        if antigo.exists() and not destino.exists():
+            antigo.rename(destino)
+        shutil.rmtree(temporario, ignore_errors=True)
+        raise
+    shutil.rmtree(antigo, ignore_errors=True)
+
+
+def diretorio_afastado(destino: Path) -> Path:
+    """Onde `trocar_diretorio` afasta o `destino` anterior durante a troca (`.antigo-<nome>`, ao lado)."""
+    return destino.with_name(f".antigo-{destino.name}")
+
+
+def recuperar_troca(destino: Path) -> None:
+    """Desfaz uma troca interrompida entre os dois `rename` de `trocar_diretorio`: sem `destino` e com o anterior
+    afastado (`diretorio_afastado`), o anterior volta. Renomeia: só com a gravação de `destino` excluída (quem chama
+    garante que nenhuma troca está em curso, como a trava da Conta do Paper trading)."""
+    antigo = diretorio_afastado(destino)
+    if not destino.exists() and antigo.is_dir():
+        antigo.rename(destino)

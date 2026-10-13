@@ -25,6 +25,7 @@ from mercado.backtest.ordens import ler_ordens_de_texto
 from mercado.backtest.splits import split_da_rodada
 from mercado.config import carregar_config
 from mercado.pit.base_em import BaseEm
+from mercado.rodada import fechamento
 from mercado.rodada import modelos as m
 from mercado.rodada import orquestrador as o
 from mercado.rodada.compactar import extrair
@@ -160,6 +161,15 @@ def test_par_completo_de_ponta_a_ponta(
     assert c.anonimizada.metrica_alvo == anonima.estado.metrica_alvo
     if c.nomeada.metrica_alvo is not None and c.anonimizada.metrica_alvo is not None:
         assert c.delta_metrica_alvo == pytest.approx(c.nomeada.metrica_alvo - c.anonimizada.metrica_alvo)
+    # o relatório das duas mostra a contaminação (o da nomeada é refeito pelo par depois de a anonimizada concluir),
+    # e a anonimizada reaproveita as Estratégias de referência medidas para a nomeada (mesmo Split, período e base)
+    assert nomeada.relatorio == nomeada.diretorio / "relatorio.md" and anonima.relatorio is not None
+    for desfecho in (nomeada, anonima):
+        texto = (desfecho.diretorio / "relatorio.md").read_text(encoding="utf-8")
+        assert "## Contaminação (par completo)" in texto and c.resumo() in texto
+    assert (anonima.diretorio / "referencias.json").read_bytes() == (
+        nomeada.diretorio / "referencias.json"
+    ).read_bytes()
     # retomar uma concluída devolve a contaminação gravada, sem gravar nada; o status mostra o par
     antes = {p: p.stat().st_mtime_ns for p in anonima.diretorio.iterdir() if p.is_file()}
     de_novo = o.retomar(anonima.diretorio.name, r.ambiente(area))
@@ -191,6 +201,14 @@ def test_anonimizada_agendada_enquanto_a_nomeada_pausa(
     assert anonima.contaminacao is not None and anonima.contaminacao.datas_de_decisao == len(datas)
     assert (anonima.diretorio / "contaminacao.json").exists()
     assert not (par.nomeada.diretorio / "contaminacao.json").exists()  # a pasta do par só é lida
+    # o relatório da nomeada, gerado quando ela concluiu, ainda não tem a contaminação; regenerado, mostra a do par
+    relatorio_nomeada = par.nomeada.diretorio / "relatorio.md"
+    assert "Ainda não medida: o par v001-treino-completa-anon-1 ainda não concluiu (pausada)." in (
+        relatorio_nomeada.read_text(encoding="utf-8")
+    )
+    assert "## Contaminação (par completo)" in (anonima.diretorio / "relatorio.md").read_text(encoding="utf-8")
+    fechamento.relatorio(par.nomeada.diretorio.name, r.ambiente(area))
+    assert anonima.contaminacao.resumo() in relatorio_nomeada.read_text(encoding="utf-8")
     # o par concluído sem metricas.json legível: uma linha no rodada.log e nenhum indicador (nada levanta)
     (par.nomeada.diretorio / "backtest" / "metricas.json").unlink()
     (anonima.diretorio / "contaminacao.json").unlink()

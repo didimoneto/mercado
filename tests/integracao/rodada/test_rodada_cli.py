@@ -69,6 +69,58 @@ def test_rodar_mostra_progresso_e_resumo(area: dict[str, Path], claude_falso: Cl
     assert todas.exit_code == 0 and "v001-treino-amostrada-1: concluida; 6/6 Decisões" in todas.stdout
 
 
+def test_resumo_com_referencias_relatorio_e_reuso_das_decisoes(
+    area: dict[str, Path], claude_falso: ClaudeFalso
+) -> None:
+    claude_falso.passos(*r.roteiro())
+    rodou = _rodar(area)
+    assert rodou.exit_code == 0, rodou.output
+    pasta = area["raiz"] / "runs" / "v001-treino-amostrada-1"
+    assert "referências no mesmo Split (Sharpe sobre o CDI): bh_bova11 " in rodou.stdout
+    assert "aleatoria (média de 5 sementes) " in rodou.stdout
+    assert f"relatório: {pasta / 'relatorio.md'}" in rodou.stdout
+    # as Estratégias de referência ficam nas Rodadas do motor ao lado das do analista (runs/backtest/)
+    assert any((area["raiz"] / "runs" / "backtest").iterdir())
+    chamadas = len(claude_falso.chamadas())
+    reuso = runner.invoke(
+        app, ["rodada", "rodar", "--reusar-decisoes", "v001-treino-amostrada-1", *_opcoes(area, vault=False),
+              "--versoes", str(area["repo"] / "versoes")]
+    )  # fmt: skip
+    assert reuso.exit_code == 0, reuso.output
+    assert "refeita com as Decisões gravadas (sem LLM): 1 Ordens" in reuso.stdout
+    assert f"backtest idêntico ao original ({pasta / 'backtest'})" in reuso.stdout
+    assert len(claude_falso.chamadas()) == chamadas and (pasta / "reuso" / "metricas.json").is_file()
+    (pasta / "decisoes" / DATAS[0].isoformat() / "ordens.jsonl").write_text("", encoding="utf-8")
+    diferente = runner.invoke(app, ["rodada", "rodar", "--reusar-decisoes", "v001-treino-amostrada-1", *_opcoes(area)])
+    assert diferente.exit_code == 1 and "backtest DIFERENTE do original" in diferente.output
+    assert "conteúdo diferente: ordens.jsonl" in diferente.output
+    relatorio = runner.invoke(app, ["rodada", "relatorio", "v001-treino-amostrada-1", "--runs", str(pasta.parent)])
+    assert relatorio.exit_code == 0, relatorio.output
+    assert relatorio.stdout.strip() == f"relatório: {pasta / 'relatorio.md'}"
+
+
+@pytest.mark.parametrize(
+    "argumentos",
+    [
+        ["--reusar-decisoes", "v001-treino-amostrada-1", "--versao", "v001"],
+        ["--reusar-decisoes", "v001-treino-amostrada-1", "--anonimizado"],
+        ["--reusar-decisoes", "v001-treino-amostrada-1", "--tipo", "completa"],
+        ["--split", "treino"],
+        ["--versao", "v001", "--split", "treino", "--destino", "x"],
+        ["--reusar-decisoes", "v001-treino-amostrada-9"],
+    ],
+)
+def test_opcoes_do_reuso_recusadas_saem_com_2(area: dict[str, Path], argumentos: list[str]) -> None:
+    resultado = runner.invoke(app, ["rodada", "rodar", *argumentos, *_opcoes(area)])
+    assert resultado.exit_code == 2, resultado.output
+    assert not (area["raiz"] / "runs").exists() or not any((area["raiz"] / "runs").iterdir())
+
+
+def test_relatorio_de_rodada_inexistente_sai_com_2(area: dict[str, Path]) -> None:
+    resultado = runner.invoke(app, ["rodada", "relatorio", "v001-treino-amostrada-9", "--runs", str(area["raiz"])])
+    assert resultado.exit_code == 2 and "Rodada recusada" in resultado.output
+
+
 def test_pausa_sai_com_1_e_retomar_conclui(area: dict[str, Path], claude_falso: ClaudeFalso) -> None:
     claude_falso.passos(*r.roteiro(r.passo(DATAS[1], **LIMITE)))
     pausada = _rodar(area)

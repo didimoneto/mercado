@@ -1,0 +1,23 @@
+# Log da Tarefa 7 - Relatório da Rodada, exportação ao revisor e reuso de Decisões
+Data: 2026-10-12
+Status: completed
+
+## Resumo da Execucao
+- `rodada/relatorio.py` (relatorio.md), `rodada/decisoes.py` (validade, erros, códigos, agregados, exportação ao revisor),
+  `rodada/referencias.py` (Estratégias de referência no mesmo Split, referencias.json), `rodada/reuso.py` (--reusar-decisoes).
+- `backtest/relatorio/revisor.py`: `gravar_decisoes_revisor` (Treino: Decisões + snapshot.json; Validação: agregados; Teste: nada).
+- Orquestrador: exportação antes de `concluida`, relatório no fim de toda execução, `relatorio(id)`; par refaz o relatório da nomeada.
+- CLI: `mercado rodada relatorio <id>`, `mercado rodada rodar --reusar-decisoes <id> [--destino]`; runs_backtest = <--runs>/backtest.
+- Etapa 7 (review) pulada por instrução do workflow.
+
+## Arquivos Modificados
+- Ver memory/task_7.md ("Arquivos e Superficies Afetadas").
+
+## Testes Executados
+- Baseline: 3066 passed, 6 failed (pré-existentes).
+- 1ª final: 3089 passed, 8 failed (2 corrigidas no helper de teste).
+- Final (execução nova): 3092 passed, 6 failed (as mesmas 6 pré-existentes do Vault real).
+
+## Erros Encontrados
+- `|` no motivo quebrava a tabela → `f.texto`.
+- Igualdade continua × retomada quebrada pelo `revisor/decisoes.json` (uso) → excluído do helper do teste.

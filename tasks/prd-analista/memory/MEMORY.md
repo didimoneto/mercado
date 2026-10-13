@@ -20,6 +20,9 @@ Manter apenas contexto duravel e cross-task. Nao duplicar fatos obvios do reposi
 - Tarefa 6.0 concluída (2026-10-12): `snapshot.{anonimizar,rotulos}`, `gerar.gerar_snapshot_anonimizado`, scanner do
   anonimizado (`vazamento.ProibidosAnonimizado`), Vault sem Casos (`casos=False`), `analista.conversao.Desanonimizacao`,
   `rodada.contaminacao`, `orquestrador.rodar_par`, CLI `--anonimizado`/`--semente`. Detalhes em `memory/task_6.md`.
+- Tarefa 7.0 concluída (2026-10-12): `rodada.{relatorio,decisoes,referencias,reuso}`, `relatorio.md` +
+  `referencias.json` no fim de toda execução, Decisões na visão do revisor (`backtest/revisor/`), CLI `mercado rodada
+  relatorio <id>` e `mercado rodada rodar --reusar-decisoes <id>`. Detalhes em `memory/task_7.md`.
 
 ## Decisoes Compartilhadas
 - Snapshot: `gerar_snapshot(d, BaseEm(d), ContaView, "1", destino) -> Manifesto` (destino novo ou vazio; gravação
@@ -66,6 +69,12 @@ Manter apenas contexto duravel e cross-task. Nao duplicar fatos obvios do reposi
 - Par completo: `ConfigRodada.par` liga nomeada ↔ anonimizada; a anonimizada espera `pausada` (`causa: agendada`);
   `contaminacao.json` sai quando as duas concluem (Δ = nomeada − anonimizada).
 
+- Relatório/revisor/reuso (Tarefa 7): o revisor lê `runs/<id>/backtest/revisor/` (Treino: `decisoes.json` +
+  `decisoes/<D>/{decisao.json,decisao.md,notas_lidas.json,snapshot.json}`; Validação: só `metricas.json` +
+  `decisoes.json`; Teste: nada). A Rodada concluída roda as Estratégias de referência em `runs_backtest`
+  (`Ambiente.runs_backtest`; na CLI, `<--runs>/backtest`) e o reuso compara `backtest/` com `runs/<id>/reuso/` byte a
+  byte. Ler registros de Decisão sempre por `chamar.ler_registro`/`ler_tentativas`.
+
 ## Aprendizados Compartilhados
 - **Claude Code 2.1.296 headless** (verificado com chamada real, tarefa 4): `--output-format stream-json` exige
   `--verbose`; eventos `system/init`, `assistant` (`tool_use` com `file_path` absoluto; com `--json-schema` aparece a
@@ -96,6 +105,9 @@ Manter apenas contexto duravel e cross-task. Nao duplicar fatos obvios do reposi
   com o usuário sobre restringir a Casos (PRD RF-26).
 
 ## Handoffs
+- Tarefa 7 → 8: ver `memory/task_7.md` "Pronto para Proxima Execucao" (cada Rodada concluída já sai com relatório,
+  referências e visão do revisor; o relatório da nomeada de um par concluído à parte precisa de `mercado rodada
+  relatorio`).
 - Tarefa 6 → 7/8: ver `memory/task_6.md` "Pronto para Proxima Execucao" (o `relatorio.md` deve incluir o
   `contaminacao.json` do par; nas anonimizadas o Snapshot compactado é o que o analista viu).
 - Tarefa 5 → 6/7: ver `memory/task_5.md` "Pronto para Proxima Execucao" (`anonimizado` recusado em `rodar`; id já

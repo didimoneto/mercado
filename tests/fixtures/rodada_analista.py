@@ -22,6 +22,7 @@ from fixtures import mercado_brinquedo as b
 
 from mercado.analista.versao import congelar_versao, nova_versao
 from mercado.rodada import orquestrador as o
+from mercado.rodada.ambiente import Ambiente
 
 FIXTURES = Path(__file__).resolve().parent
 P = b.PREGOES
@@ -52,9 +53,9 @@ def preparar(
     return {"raiz": tmp_path, "repo": repo, "dados": tmp_path / "dados"}
 
 
-def ambiente(area: dict[str, Path], runs: str = "runs") -> o.Ambiente:
+def ambiente(area: dict[str, Path], runs: str = "runs") -> Ambiente:
     raiz = area["raiz"]
-    return o.Ambiente(
+    return Ambiente(
         runs=raiz / runs,
         versoes=area["repo"] / "versoes",
         vault=area["repo"] / "knowledge",

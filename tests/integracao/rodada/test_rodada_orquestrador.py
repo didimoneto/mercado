@@ -49,8 +49,9 @@ _decisao, _nova, _passo, _roteiro = r.decisao, r.nova, r.passo, r.roteiro
 
 
 def _comparaveis(diretorio: Path) -> dict[str, Any]:
-    """O que tem de ser idêntico entre execuções da mesma Rodada (sem durações): artefatos do motor, Conta, Decisões e
-    Snapshots compactados."""
+    """O que tem de ser idêntico entre execuções da mesma Rodada (sem durações): artefatos do motor (inclusive a visão
+    do revisor com os agregados das Decisões, que não trazem uso, durações nem pausas), Conta, Decisões e Snapshots
+    compactados."""
     backtest = hashes_dos_artefatos(diretorio / "backtest")
     decisoes: dict[str, Any] = {}
     for d in DATAS:
@@ -169,9 +170,10 @@ _SCRIPT_RODAR = """
 import sys
 from pathlib import Path
 from mercado.rodada import orquestrador as o
+from mercado.rodada.ambiente import Ambiente
 raiz, repo = Path(sys.argv[1]), Path(sys.argv[2])
-amb = o.Ambiente(runs=raiz / "runs", versoes=repo / "versoes", vault=repo / "knowledge", copias=raiz / "copias",
-                 runs_backtest=raiz / "runs_backtest", repo=repo)
+amb = Ambiente(runs=raiz / "runs", versoes=repo / "versoes", vault=repo / "knowledge", copias=raiz / "copias",
+             runs_backtest=raiz / "runs_backtest", repo=repo)
 o.rodar(o.PedidoRodada(versao="v001", split="treino", tipo="amostrada"), amb)
 """
 

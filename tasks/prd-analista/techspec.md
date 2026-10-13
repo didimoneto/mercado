@@ -90,6 +90,18 @@ o código ficou assim, com a mesma responsabilidade:
   **antes** das regras de D (que conferem stop, alvo e ativo nos valores reais) e uma vez só, então fica na porta
   única da validação, e a conversão só aceita uma `Validacao` (não há como converter contra outra Conta ou outro D).
 
+- (Tarefa 7) O relatório ficou em três módulos: `rodada/relatorio.py` (o `relatorio.md`), `rodada/decisoes.py`
+  (validade, erros e agregados lidos das Decisões gravadas; a exportação ao revisor) e `rodada/referencias.py` (as
+  Estratégias de referência no mesmo Split, resumidas em `runs/<id>/referencias.json`). A exportação ao revisor fica
+  em `runs/<id>/backtest/revisor/` (a visão do motor, estendida por `revisor.gravar_decisoes_revisor` com
+  `decisoes.json` e, no Treino, `decisoes/<D>/`). `--reusar-decisoes` (`rodada/reuso.py`) não cria Rodada nova: refaz
+  o backtest em `runs/<id>/reuso/` com as Ordens de `decisoes/<D>/ordens.jsonl` (as que o motor recebeu; refazer a
+  conversão do `decisao.json` exigiria o contexto de D) e compara arquivo a arquivo com o `backtest/` original.
+  Review da Tarefa 7: o `relatorio.md` gravado no fim de cada execução e a regeneração ficam em `rodada/fechamento.py`;
+  a regra "Decisão concluída → Ordens" é uma só (`rodada/registro.ordens_da_decisao`, usada pela Rodada, pela
+  retomada e pelo reuso); `decisoes.json` (`AgregadosDecisoes`) e `snapshot.json` (`ReferenciaSnapshot`) são modelos
+  pydantic, e os agregados só têm contagens de validade e falhas (sem uso, durações, pausas nem id de Rodada).
+
 **Mudança exigida no PRD 3** (tarefa 9.0 do backtest): `Motor.avancar` passa a ter duas fases públicas, `processar_ate_fechamento(t)` (passos 1–9) e `receber_ordens(t, ordens)` (passo 10). `avancar(t, ordens)` continua existindo como atalho para as duas.
 
 ### Modelos de Dados
