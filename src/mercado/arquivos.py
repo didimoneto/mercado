@@ -21,6 +21,12 @@ def sha256_arquivo(caminho: Path) -> str:
         return hashlib.file_digest(arquivo, "sha256").hexdigest()
 
 
+def decimal_sem_zeros(valor: Decimal) -> Decimal:
+    """O mesmo número sem os zeros à direita da escala e sem notação científica (`39.6400000000` → `39.64`,
+    `1E+2` → `100`)."""
+    return Decimal(format(valor.normalize(), "f"))
+
+
 def _valor_json(valor: object) -> object:
     if isinstance(valor, Decimal):
         return f"{valor:f}"

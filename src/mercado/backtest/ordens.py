@@ -23,7 +23,7 @@ from dataclasses import dataclass
 from datetime import date
 from decimal import Decimal
 from pathlib import Path
-from typing import Annotated, Literal, get_args
+from typing import Annotated, Final, Literal, get_args
 
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, model_validator
 
@@ -37,6 +37,8 @@ AcaoOrdem = Literal["abrir", "fechar", "ajustar"]
 Instrumento = Literal["acao", "call", "put", "trava_alta", "trava_baixa", "venda_coberta", "put_coberta"]
 """Instrumentos permitidos (CONTEXT.md). Venda a descoberto e opção vendida descoberta não existem no contrato."""
 INSTRUMENTOS: tuple[Instrumento, ...] = get_args(Instrumento)
+INSTRUMENTO_ACAO: Final[Instrumento] = "acao"
+"""O instrumento de ação (o resto são estruturas de opções); `backtest.trades` o usa no trade de uma ação."""
 ReferenciaGatilho = Literal["objeto", "premio"]
 CONVICCOES = range(1, 6)
 """Faixa da convicção (1 a 5): a única fonte da Ordem, da `Posicao` e do fator de risco em `CfgRisco`."""

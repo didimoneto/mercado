@@ -15,7 +15,7 @@ from fixtures import decisoes_analista as x
 from hypothesis import HealthCheck, given, settings
 from hypothesis import strategies as st
 
-from mercado.analista.conversao import id_tese_nova, para_ordens
+from mercado.analista.conversao import IdTeseNova, id_tese_nova, ler_id_tese_nova, para_ordens
 from mercado.analista.decisao import Decisao, DecisaoInvalida
 from mercado.analista.regras import ContextoDecisao, Validacao, validar
 from mercado.backtest.config import cfg_backtest_padrao
@@ -58,6 +58,21 @@ def test_nova_acao_vira_abrir_com_a_tese():
         prazo_pregoes=20,
     )
     assert id_tese_nova(D, 1, "VALE3") == ordem.id_tese
+
+
+@given(
+    d=st.dates(),
+    indice=st.integers(min_value=1, max_value=99),
+    ativo=st.text(alphabet="ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-", min_size=1, max_size=12),
+)
+def test_id_tese_nova_ida_e_volta(d, indice: int, ativo: str):
+    """O revisor liga trade → Decisão lendo o id (`revisor.treino`): `ler_id_tese_nova` desfaz `id_tese_nova`."""
+    assert ler_id_tese_nova(id_tese_nova(d, indice, ativo)) == IdTeseNova(d, indice, ativo)
+
+
+@pytest.mark.parametrize("id_tese", ["T-07", "2012-02-30-1-VALE3", "2012-03-07-VALE3", "2012-03-07-1-", "12-03-07-1-X"])
+def test_id_fora_do_formato_nao_e_lido(id_tese: str):
+    assert ler_id_tese_nova(id_tese) is None
 
 
 def test_nova_estrutura_vira_abrir_com_as_series():

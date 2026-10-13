@@ -18,9 +18,10 @@ O bootstrap e o Sharpe deflacionado são **informativos** (techspec): a Promoç�
 
 Convenções:
 
-- **Métrica-alvo indefinida vale 0** (`sharpe_comparavel`): o `metricas.json` traz Sharpe nulo quando o excesso
-  sobre o CDI não tem desvio (a Rodada rendeu o CDI: Sharpe 0 na prática). Com menos de 3 pregões não há o que
-  comparar (`MetricasIncomparaveis`). O bootstrap segue a mesma regra em cada reamostragem.
+- **Métrica-alvo indefinida vale 0** (`valor_comparavel`, `sharpe_comparavel`): o `metricas.json` traz Sharpe nulo
+  quando o excesso sobre o CDI não tem desvio (a Rodada rendeu o CDI: Sharpe 0 na prática). Com menos de 3 pregões
+  não há o que comparar (`MetricasIncomparaveis`). O bootstrap segue a mesma regra em cada reamostragem; o raio-X do
+  Treino também (`revisor.raiox`, comparação com as Estratégias de referência).
 - **Fronteira do ΔSharpe**: o Δ é arredondado a 9 casas antes de comparar (`1,20 − 1,10` dá `0,0999…98` em float e
   precisa passar em +0,10). O drawdown é comparado sem arredondar, como a `violacao_drawdown` do `metricas.json`.
 - **Comparabilidade**: as Rodadas comparadas são da Validação, com o mesmo período (início, fim e pregões); a base
@@ -80,12 +81,17 @@ class Veredito(ModeloRevisor):
     """Promoção: `sharpe − sharpe_anonimizado` (positivo: a nomeada foi melhor, compatível com contaminação)."""
 
 
+def valor_comparavel(metrica_alvo: float | None) -> float:
+    """Uma Métrica-alvo para comparar: indefinida (sem desvio do excesso sobre o CDI) = 0."""
+    return 0.0 if metrica_alvo is None else metrica_alvo
+
+
 def sharpe_comparavel(m: Metricas) -> float:
     """A Métrica-alvo de `m` para comparar Versões: o Sharpe sobre o CDI, com indefinido (sem desvio do excesso) = 0.
     `MetricasIncomparaveis` com menos de 3 pregões."""
     if m.pregoes < _PREGOES_MINIMOS:
         raise MetricasIncomparaveis(f"Rodada de {m.pregoes} pregões: a Métrica-alvo precisa de pelo menos 3")
-    return 0.0 if m.metrica_alvo.valor is None else m.metrica_alvo.valor
+    return valor_comparavel(m.metrica_alvo.valor)
 
 
 def criterio_candidata(cand: Metricas, vig: Metricas, cfg: CfgSelecao | None = None) -> Veredito:

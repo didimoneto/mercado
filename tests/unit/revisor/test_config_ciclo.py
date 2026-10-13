@@ -37,6 +37,14 @@ def test_padrao_tem_os_parametros_do_prd():
     assert (cfg.bootstrap.reamostragens, cfg.bootstrap.confianca, cfg.bootstrap.semente) == (5000, Decimal("0.9"), 0)
 
 
+def test_padrao_do_raiox_e_da_amostra():
+    cfg = cfg_ciclo_padrao()
+    assert (cfg.raiox.janela_tendencia_pregoes, cfg.raiox.janela_volatilidade_pregoes) == (200, 21)
+    assert (cfg.raiox.volatilidade_baixa, cfg.raiox.volatilidade_alta) == (Decimal("0.15"), Decimal("0.25"))
+    assert (cfg.raiox.janela_selic_dias, cfg.raiox.faixas_prazo_pregoes) == (365, (5, 20, 60))
+    assert (cfg.amostra.piores, cfg.amostra.melhores, cfg.amostra.aleatorios, cfg.amostra.semente) == (10, 10, 10, 0)
+
+
 def test_limite_de_drawdown_e_o_da_metrica_alvo():
     """ADR 0003: o limite do `ciclo.yaml` não pode divergir do que o `metricas.json` usa na `violacao_drawdown`."""
     cfg = cfg_ciclo_padrao()
@@ -67,6 +75,12 @@ def test_recusa_campo_desconhecido(tmp_path: Path):
         {"bootstrap__reamostragens": 10},
         {"bootstrap__confianca_pct": "100"},
         {"selecao__delta_sharpe_min": "-0.1"},
+        {"raiox__volatilidade_baixa_pct": "30"},
+        {"raiox__faixas_prazo_pregoes": [20, 5]},
+        {"raiox__faixas_prazo_pregoes": [0, 5]},
+        {"raiox__faixas_prazo_pregoes": []},
+        {"raiox__janela_tendencia_pregoes": 1},
+        {"amostra__piores": -1},
     ],
 )
 def test_recusa_valores_fora_da_faixa(tmp_path: Path, troca: dict[str, object]):

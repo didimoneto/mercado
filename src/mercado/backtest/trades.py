@@ -63,7 +63,7 @@ from typing import ClassVar
 from mercado.backtest.conta import ZERO
 from mercado.backtest.eventos import AjusteCorporativo, Credito
 from mercado.backtest.execucao import Execucao
-from mercado.backtest.ordens import Ordem
+from mercado.backtest.ordens import INSTRUMENTO_ACAO, Ordem
 from mercado.backtest.painel import CLASSE_OPCAO
 from mercado.backtest.resultado import PosicaoDia, ResultadoRodada
 
@@ -199,7 +199,7 @@ class _Regras(ABC):
 class _RegrasAcao(_Regras):
     """Ação: a chave é o ticker; toda compra é entrada; preço médio; proventos e frações de evento da posição."""
 
-    tipo = "acao"
+    tipo = INSTRUMENTO_ACAO
 
     def chave(self, item: Execucao | PosicaoDia) -> str:
         return item.ativo
@@ -237,7 +237,7 @@ class _RegrasAcao(_Regras):
     def descricao(
         self, janela: _Janela, ordem: Ordem | None, entradas: Sequence[Execucao], vida: Sequence[PosicaoDia]
     ) -> _Descricao:
-        return _Descricao("acao" if ordem is None else ordem.instrumento, janela.chave, "")
+        return _Descricao(INSTRUMENTO_ACAO if ordem is None else ordem.instrumento, janela.chave, "")
 
 
 class _RegrasEstrutura(_Regras):

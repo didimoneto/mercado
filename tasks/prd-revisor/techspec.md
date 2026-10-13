@@ -95,6 +95,22 @@ def registrar_na_validacao(*, caminho: Path = ARQUIVO_CONTADOR, carga_id: str, v
 > contador de tentativas ficou em `revisor/contador.py`, separado de `selecao.py` (puro). Modelos do pacote herdam
 > `revisor.modelos.ModeloRevisor` (congelado, sem extras).
 
+> Tarefa 2.0 (desvios em `memory/task_2.md`): o raio-X e a amostra leem a Rodada por `revisor/treino.py`
+> (`ler_treino(pasta)`: só a visão `backtest/revisor/` do Treino concluído; outro Split → `RodadaForaDoTreino`) e o
+> regime/setor de cada Data por `revisor/regimes.py` (`BaseEm(D)` só com `indices`, `macro`, `empresas`). Cada trade
+> é ligado uma vez, na leitura, à Decisão de entrada, à operação nova e às revisões (`treino.TradeDoTreino`; um trade
+> se identifica por id da Tese **e** instrumento, porque o objeto entregue num exercício leva o id da estrutura; o id
+> é lido por `analista.conversao.ler_id_tese_nova`, o inverso de `id_tese_nova`).
+> Entradas: `raiox.gravar_raiox(pasta, destino, *, cfg_dados, ciclo=None) -> RaioX` (`raiox.json` + `raiox.md`,
+> trocados juntos de forma atômica; `parametros` = `ciclo.versao`) e
+> `amostra.gravar_amostra(pasta, destino, *, ciclo=None) -> Amostra` (`amostra.json`, `amostra.md`, `trades/`,
+> `decisoes/<D>/` com o Snapshot extraído); `ciclo` é o `CfgCiclo` (padrão: `config/ciclo.yaml`, seções `raiox` e
+> `amostra`). "Invalidação ocorreu e a posição não foi fechada" = stop afrouxado numa revisão **e** o preço rompeu o
+> stop original com a posição aberta (ação: `mae` além do stop original / preço de entrada); afrouxado sem rompimento
+> (ou sem como medir, como numa estrutura) vai à parte como "stop afrouxado preventivamente". O texto da invalidação
+> é livre e fica para o revisor julgar pela amostra. A Rodada de Treino dos testes (`tests/fixtures/rodada_treino.py`)
+> é gravada direto pelo Claude falso, sem `--reusar-decisoes` (o falso já é determinístico).
+
 **Seções do prompt**: o `prompt.md` do analista tem seções marcadas `<!-- secao: <id> -->` (exigência para a v001 na tarefa 8.0 do PRD 4). O revisor só substitui ou adiciona seções inteiras por id, o que mantém os diffs legíveis e evita corromper o resto do prompt.
 
 ### Modelos de Dados
@@ -221,6 +237,6 @@ TDD com o Claude falso (roteiros de Planos válidos, inválidos, vazios e com pa
 
 ### Arquivos relevantes e dependentes
 
-- **Criar**: `src/mercado/revisor/{raiox,amostra,workspace,plano,aplicar,selecao,ciclo,linhagem,relatorio}.py`, `schemas/plano_mudancas.v1.json`, `prompts/revisor/revisor.md`, `config/limites_revisor.yaml`, `propostas/`, `ciclos/`, `versoes/linhagem.jsonl`, `tests/{unit,integracao}/revisor/`.
+- **Criar**: `src/mercado/revisor/{treino,regimes,raiox,amostra,workspace,plano,aplicar,selecao,ciclo,linhagem,relatorio}.py`, `schemas/plano_mudancas.v1.json`, `prompts/revisor/revisor.md`, `config/limites_revisor.yaml`, `propostas/`, `ciclos/`, `versoes/linhagem.jsonl`, `tests/{unit,integracao}/revisor/`.
 - **Modificar**: `src/mercado/vault/materializar.py` (excluir `licoes/_evidencia/`), `src/mercado/vault/integridade.py` (regra atemporal para `licao`), `src/mercado/cli.py`, `.gitignore` (`ciclos/*/iter-*/ws/`, `teste/`), PRD 4 tarefa 8.0 (prompt seccionado).
 - **Dependentes**: PRD 6 usa a Versão vigente; os Pedidos de curadoria alimentam o fluxo de lotes do PRD 2.

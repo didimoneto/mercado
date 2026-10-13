@@ -49,6 +49,7 @@ from mercado.analista.decisao import (
     ler_decisao,
     lista_de_erros,
 )
+from mercado.arquivos import decimal_sem_zeros
 from mercado.backtest.config import CfgBacktest
 from mercado.backtest.estruturas import Sinal, montar_pernas
 from mercado.backtest.marcacao import marcar
@@ -167,7 +168,7 @@ def _centavos(valor: float | None, local: str, campo: str, erros: list[ErroDecis
 def _legivel(valor: Decimal) -> Decimal:
     """O mesmo número com casas legíveis na mensagem (`39.6400000000` → `39.64`); o valor não muda."""
     centavos = valor.quantize(Decimal("0.01"))
-    return centavos if centavos == valor else Decimal(format(valor.normalize(), "f"))
+    return centavos if centavos == valor else decimal_sem_zeros(valor)
 
 
 def _descricao_referencia(referencia: ReferenciaGatilho, valor: Decimal, d: date) -> str:

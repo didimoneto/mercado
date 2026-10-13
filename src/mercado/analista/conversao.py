@@ -37,6 +37,7 @@ from __future__ import annotations
 import re
 from dataclasses import dataclass
 from datetime import date
+from typing import NamedTuple
 
 from pydantic import ValidationError
 
@@ -63,9 +64,32 @@ ERROS_OMITIDOS = (
 _DECIMAL = re.compile(r"(?<![\w.])-?\d+\.\d+(?![\w.])")
 
 
+_ID_TESE_NOVA = re.compile(r"(?P<d>\d{4}-\d{2}-\d{2})-(?P<indice>\d+)-(?P<ativo>.+)")
+
+
+class IdTeseNova(NamedTuple):
+    """As partes de um `id_tese_nova`."""
+
+    d: date
+    indice: int
+    ativo: str
+
+
 def id_tese_nova(d: date, indice: int, ativo: str) -> str:
-    """O id da Tese da `indice`-ésima operação nova (a partir de 1) da Decisão de `d`."""
+    """O id da Tese da `indice`-ésima operação nova (a partir de 1) da Decisão de `d` (lido por `ler_id_tese_nova`)."""
     return f"{d.isoformat()}-{indice}-{ativo}"
+
+
+def ler_id_tese_nova(id_tese: str) -> IdTeseNova | None:
+    """O inverso de `id_tese_nova`: a Data, o índice e o ativo; None se `id_tese` não tem esse formato."""
+    casado = _ID_TESE_NOVA.fullmatch(id_tese)
+    if casado is None:
+        return None
+    try:
+        d = date.fromisoformat(casado["d"])
+    except ValueError:
+        return None
+    return IdTeseNova(d, int(casado["indice"]), casado["ativo"])
 
 
 def _ordem_revisao(r: RevisaoPosicao, p: PosicaoView, d: date) -> Ordem:

@@ -1,0 +1,24 @@
+# Log da Tarefa 2 - Raio-X do Treino e amostra estratificada
+Data: 2026-10-13T09:51:49Z
+Status: completed
+
+## Resumo da Execucao
+- revisor/treino.py: leitura da visão do revisor de uma Rodada de Treino concluída (portões: Split treino, metricas.json do Treino, trades.parquet; RodadaForaDoTreino/RodadaRecusada/TreinoIlegivel).
+- revisor/regimes.py: tendência e volatilidade do IBOV, ciclo da Selic e setor por BaseEm(D) (só indices/macro/empresas).
+- revisor/raiox.py: RaioX (grupos por instrumento, convicção/calibração, prazo, motivo, setor, regimes; MFE/MAE; alvo antes do stop; stop afrouxado; overtrading; referências) → raiox.json + raiox.md.
+- revisor/amostra.py: 10/10/10 com semente, só fechados do Treino; trades/, decisoes/<D>/ com Decisão, notas lidas e Snapshot extraído (sha256 conferido).
+- config/ciclo.yaml ciclo-2 com seções raiox e amostra (CfgRaiox, CfgAmostra).
+- Etapa 7 (review) pulada por instrução do orquestrador.
+
+## Arquivos Modificados
+- Novos: src/mercado/revisor/{treino,regimes,raiox,amostra}.py; tests/fixtures/{rodada_treino,trades_sinteticos}.py; tests/unit/revisor/{test_regimes,test_raiox,test_amostra}.py; tests/integracao/revisor/test_raiox_amostra_treino.py
+- Modificados: config/ciclo.yaml; src/mercado/revisor/config.py; tests/unit/revisor/test_config_ciclo.py; tasks/prd-revisor/{techspec.md,tasks.md,2_task.md,memory/MEMORY.md}; tasks/PENDENCIAS.md
+
+## Testes Executados
+- tests/unit/revisor + tests/integracao/revisor: 150 passed.
+- Suíte inteira: 3303 passed, 6 failed (Vault real, pré-existentes e já pendentes), 40 deselected.
+- ruff check/format e mypy: ok.
+
+## Erros Encontrados
+- Roteiro inicial afrouxava stop de BBDC4 no lucro: validador recusou e as Decisões seguintes desandaram → afrouxamento movido para OGXP3.
+- Disco a 99%: uma execução da suíte perdeu a saída por ENOSPC; apagados só os temporários do pytest desta sessão e a suíte foi refeita.
