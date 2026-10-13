@@ -14,7 +14,7 @@
 
 ## Tarefas
 
-- [ ] 1.0 Seleção estatística de Versões
+- [x] 1.0 Seleção estatística de Versões
 - [ ] 2.0 Raio-X do Treino e amostra estratificada
 - [ ] 3.0 Plano de mudanças e aplicação na Versão nova
 - [ ] 4.0 Workspace do revisor por lista de permissões e isolamento de Splits

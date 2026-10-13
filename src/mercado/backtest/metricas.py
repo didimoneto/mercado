@@ -59,7 +59,9 @@ from mercado.regras.custos import CENTAVO
 PREGOES_POR_ANO = 252
 LIMITE_DRAWDOWN = 0.20
 """Drawdown máximo admitido pela Métrica-alvo (ADR 0003): acima disso a Versão é eliminada."""
-_DESVIO_NULO = 1e-12
+DESVIO_NULO = 1e-12
+"""Piso do desvio do excesso: abaixo disso o Sharpe é indefinido (o `revisor.selecao` usa o mesmo no bootstrap e no
+Sharpe deflacionado)."""
 _CEM = Decimal(100)
 
 Dinheiro = Annotated[
@@ -193,7 +195,7 @@ def sharpe(retornos: Sequence[float], livre: Sequence[float]) -> float | None:
     if len(excesso) < 2:
         return None
     desvio = statistics.stdev(excesso)
-    if desvio <= _DESVIO_NULO:
+    if desvio <= DESVIO_NULO:
         return None
     return statistics.fmean(excesso) / desvio * math.sqrt(PREGOES_POR_ANO)
 
@@ -203,7 +205,7 @@ def sortino(retornos: Sequence[float], livre: Sequence[float]) -> float | None:
     if not excesso:
         return None
     desvio = math.sqrt(sum(min(e, 0.0) ** 2 for e in excesso) / len(excesso))
-    if desvio <= _DESVIO_NULO:
+    if desvio <= DESVIO_NULO:
         return None
     return statistics.fmean(excesso) / desvio * math.sqrt(PREGOES_POR_ANO)
 

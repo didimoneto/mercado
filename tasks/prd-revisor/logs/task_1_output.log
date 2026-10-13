@@ -1,0 +1,31 @@
+# Log da Tarefa 1 - Seleção estatística de Versões
+Data: 2026-10-13T03:24:40-03:00
+Status: completed
+
+## Resumo da Execucao
+- Etapa 0: nenhum conflito PRD/TechSpec/ADRs; sem dependências.
+- Config `config/ciclo.yaml` + `mercado.revisor.config` (CfgCiclo; números como texto; drawdown travado em
+  LIMITE_DRAWDOWN pela ADR 0003).
+- `mercado.revisor.selecao`: Veredito, sharpe_comparavel, criterio_candidata, criterio_promocao (contaminação
+  informativa), sharpe_minimo_esperado/sharpe_deflacionado/sharpe_deflacionado_da_rodada, bootstrap_pareado,
+  excesso_diario/excessos_pareados, ContadorValidacao (registrar_tentativa, contagem, ler/gravar,
+  registrar_na_validacao), teste_devido, alerta_teste.
+- TDD: testes escritos antes (RED por módulo inexistente) e depois GREEN.
+- Etapa 7 (review) pulada por instrução do orquestrador.
+
+## Arquivos Modificados
+- config/ciclo.yaml (novo)
+- src/mercado/revisor/__init__.py, config.py, selecao.py (novos)
+- tests/fixtures/metricas_revisor.py (novo)
+- tests/unit/revisor/test_config_ciclo.py, tests/unit/revisor/test_selecao.py (novos)
+- tests/integracao/revisor/test_selecao_rodadas_brinquedo.py (novo)
+- tasks/prd-revisor/{1_task.md,tasks.md,1_task_verification.md,memory/MEMORY.md,memory/task_1.md,logs/task_1_output.log}
+
+## Testes Executados
+- Baseline: 3153 passed, 6 failed (pré-existentes, Vault real), 40 deselected.
+- Depois: 3249 passed, 6 failed (as mesmas), 40 deselected; novos: 96 passed.
+- ruff check/format e mypy strict: ok.
+
+## Erros Encontrados
+- Teste de DSR com Sharpe diário ~1 saturava Φ em 1,0: trocada a série do teste. Nenhum outro.
+- Context7 MCP indisponível: documentação conferida por introspecção (numpy 2.5.3, scipy 1.18.1).

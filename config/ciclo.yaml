@@ -1,0 +1,17 @@
+# Parâmetros do Ciclo de melhoria (PRD revisor; techspec "Integridade da Avaliação"). Editáveis só pelo usuário:
+# o revisor nunca recebe nem altera este arquivo. Troque `versao` ao editar.
+# Números como texto (float do YAML é recusado, como nas regras de mercado); `*_pct` em % (viram fração na carga).
+versao: "ciclo-1"
+selecao:
+  delta_sharpe_min: "0.10"   # candidata/Promoção: Métrica-alvo (Sharpe sobre o CDI) >= vigente + 0,10
+  drawdown_max_pct: "20"     # drawdown máximo admitido (ADR 0003; tem de ser igual a backtest.metricas.LIMITE_DRAWDOWN)
+tentativas:
+  alerta_acima_de: 30        # alerta quando mais de 30 Versões foram avaliadas na mesma Validação (mesma carga_id)
+bootstrap:                   # informativo (não bloqueia a Promoção): IC do ΔSharpe por bootstrap pareado dos dias
+  reamostragens: 5000
+  confianca_pct: "90"
+  semente: 0
+teste:
+  a_cada_promocoes: 5        # o Teste roda a cada 5 Promoções (resultado só para o usuário)
+  fator_sharpe: "0.5"        # alerta: Sharpe no Teste < 0,5 × Sharpe na Validação
+  drawdown_max_pct: "20"     # alerta: drawdown no Teste > 20% (ADR 0003)

@@ -1,5 +1,5 @@
 ---
-status: pending
+status: completed
 title: "Tarefa 1.0: Seleção estatística de Versões"
 type: agent
 complexity: medium
@@ -27,11 +27,11 @@ Implementar, como módulo puro e testável, todas as regras numéricas que decid
 
 ## Subtarefas
 
-- [ ] 1.1 Critérios com testes de fronteira (+0,09/+0,10; DD 20,0%/20,1%)
-- [ ] 1.2 Sharpe deflacionado com teste contra exemplo publicado
-- [ ] 1.3 Bootstrap pareado com testes (semente, sinal do IC em casos claros)
-- [ ] 1.4 Contador e alerta do Teste com testes
-- [ ] 1.5 Rodar todos os testes
+- [x] 1.1 Critérios com testes de fronteira (+0,09/+0,10; DD 20,0%/20,1%)
+- [x] 1.2 Sharpe deflacionado com teste contra exemplo publicado
+- [x] 1.3 Bootstrap pareado com testes (semente, sinal do IC em casos claros)
+- [x] 1.4 Contador e alerta do Teste com testes
+- [x] 1.5 Rodar todos os testes
 
 ## Detalhes de Implementação
 
@@ -44,8 +44,8 @@ Ver techspec: "Interfaces Principais" (funções de seleção) e "Integridade da
 
 ## Testes da Tarefa
 
-- [ ] Testes de unidade: todas as funções
-- [ ] Testes de integração: aplicar critérios a métricas de Rodadas gravadas do brinquedo
+- [x] Testes de unidade: todas as funções
+- [x] Testes de integração: aplicar critérios a métricas de Rodadas gravadas do brinquedo
 
 <critical>SEMPRE CRIE E EXECUTE OS TESTES DA TAREFA ANTES DE CONSIDERÁ-LA FINALIZADA</critical>
 

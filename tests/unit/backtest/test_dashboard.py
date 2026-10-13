@@ -12,6 +12,7 @@ from typing import Any
 
 import polars as pl
 import pytest
+from fixtures.metricas_sinteticas import metricas
 
 from mercado.backtest import ir
 from mercado.backtest.metricas import Metricas
@@ -49,77 +50,8 @@ def _patrimonio(valores: list[str], *, ibov: list[str | None] | None = None) -> 
 
 
 def _metricas(**trocas: Any) -> Metricas:
-    base: dict[str, Any] = {
-        "split": "treino",
-        "inicio": "2020-01-02",
-        "fim": "2020-02-03",
-        "pregoes": 4,
-        "metrica_alvo": {
-            "nome": "sharpe_cdi",
-            "valor": 1.25,
-            "limite_drawdown": 0.2,
-            "drawdown_maximo": 0.1,
-            "violacao_drawdown": False,
-        },
-        "carteira": {
-            "capital_inicial": "100000.00",
-            "patrimonio_final": "110000.00",
-            "retorno_total": 0.1,
-            "retorno_anualizado": 0.2,
-            "sortino": None,
-            "volatilidade": 0.15,
-            "drawdown_pico": "2020-01-03",
-            "drawdown_vale": "2020-01-06",
-            "drawdown_duracao_pregoes": 2,
-            "exposicao_media": 0.5,
-            "turnover": 1.0,
-            "turnover_anual": 2.0,
-        },
-        "benchmarks": {
-            "cdi_acumulado": 0.0006,
-            "vs_cdi": 0.0994,
-            "ibov": None,
-            "vs_ibov": None,
-            "bova11": None,
-            "vs_bova11": None,
-        },
-        "trades": {
-            "fechados": 0,
-            "abertos_no_fim": 0,
-            "hit_rate": None,
-            "payoff": None,
-            "expectativa": None,
-            "expectativa_retorno": None,
-            "media_ganho": None,
-            "media_perda": None,
-            "alvo_antes_do_stop": None,
-            "mfe_medio": None,
-            "mae_medio": None,
-            "day_trades": 0,
-            "motivos_saida": {},
-        },
-        "custos_ir": {
-            "custos": "12.34",
-            "ir_pago": "0.00",
-            "ir_retido_jcp": "0.00",
-            "ir_a_pagar_no_fim": "0.00",
-            "patrimonio_final_liquido_ir": "110000.00",
-            "retorno_total_liquido_ir": 0.1,
-        },
-        "ordens": {
-            "recebidas": 3,
-            "recusadas": 1,
-            "invalidas_na_leitura": 0,
-            "nao_executadas": 0,
-            "taxa_recusadas": 1 / 3,
-            "taxa_nao_executadas": 0.0,
-            "execucoes": 2,
-        },
-        "saude": {"opcoes_marcadas_por_modelo": 0, "leituras_painel": 10},
-        "suspeita": None,
-    }
-    base.update(trocas)
-    return Metricas.model_validate(base)
+    trocas["custos_ir"] = {"custos": "12.34", **trocas.get("custos_ir", {})}
+    return metricas(1.25, 0.1, split="treino", inicio="2020-01-02", fim="2020-02-03", pregoes=4, **trocas)
 
 
 # --- curvas ----------------------------------------------------------------------------------------------------------
@@ -375,9 +307,7 @@ def test_tabela_de_metricas_por_split():
 
 
 def test_violacao_de_drawdown_em_destaque():
-    m = _metricas(
-        metrica_alvo={**_metricas().metrica_alvo.model_dump(), "drawdown_maximo": 0.25, "violacao_drawdown": True}
-    )
+    m = _metricas(metrica_alvo={"drawdown_maximo": 0.25, "violacao_drawdown": True})
     assert 'class="viola"' in p.tabela_metricas([("treino", m)])
 
 
