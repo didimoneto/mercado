@@ -12,6 +12,7 @@
 | 6.0 | 3, 4 | Paralelo (com 5.0) |
 | 7.0 | 5, 6 | Sequencial |
 | 8.0 | 7 | Sequencial |
+| 8.0 | 7 | Sequencial |
 
 ## Tarefas
 
@@ -22,3 +23,4 @@
 - [x] 5.0 Lote de curadoria: curador, verificador, relatório e aprovação
 - [x] 6.0 Avaliação pelo Banco de perguntas de referência
 - [x] 7.0 Núcleo v1 do Vault (~150 notas aprovadas) — código pronto; meta pendente do usuário (Lotes, Banco e avaliação; portão: `uv run pytest -m nucleo`, ver `tasks/PENDENCIAS.md`)
+- [ ] 8.0 Foco do Vault — playbooks e experimento de utilidade (aguarda aprovação de `proposta-foco-do-vault.md`)
