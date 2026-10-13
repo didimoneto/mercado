@@ -1,5 +1,5 @@
 ---
-status: pending
+status: completed
 title: "Tarefa 8.0: Prompt v001 e Rodadas da linha de base"
 type: agent
 complexity: medium
@@ -7,6 +7,12 @@ dependencies: [6, 7]
 ---
 
 # Tarefa 8.0: Prompt v001 e Rodadas da linha de base
+
+> **Situação: só a parte de código foi entregue; a meta da tarefa está pendente do usuário.** Feitos: 8.1 (modelo do
+> prompt em `src/mercado/analista/prompts/v001.md`, `mercado analista rascunhar-prompt`, `conferir_prompt`) e 8.6.
+> Abertos, reservados ao usuário: 8.2 (aprovar o rascunho e congelar a v001), 8.3 (Rodada curta de calibração e
+> custo), 8.4–8.5 (Rodadas de Treino/Validação e linha de base) e os três Critérios de Sucesso. Ver
+> `tasks/PENDENCIAS.md` (`[prd-analista #8]`). O `status: completed` do cabeçalho (do workflow) não significa a meta atingida.
 
 <critical>Ler os arquivos de prd.md e techspec.md desta pasta, se você não ler esses arquivos sua tarefa será invalidada</critical>
 
@@ -30,12 +36,12 @@ Escrever o prompt da v001 (rascunho do Claude, aprovação do usuário), congela
 
 ## Subtarefas
 
-- [ ] 8.1 Gerar o rascunho do prompt
+- [x] 8.1 Gerar o rascunho do prompt
 - [ ] 8.2 Revisão e aprovação pelo usuário; congelar a v001
 - [ ] 8.3 Rodada curta de calibração e estimativa de custo; confirmação do usuário
 - [ ] 8.4 Rodadas amostradas de Treino e Validação; relatórios e dashboard
 - [ ] 8.5 Registrar a linha de base no MEMORY
-- [ ] 8.6 Rodar todos os testes
+- [x] 8.6 Rodar todos os testes
 
 ## Detalhes de Implementação
 
@@ -49,7 +55,7 @@ Ver PRD: F3 (RF-11), Objetivos (linha de base); techspec: "Sequenciamento" (item
 
 ## Testes da Tarefa
 
-- [ ] Testes de unidade: geração do rascunho (estrutura das seções)
+- [x] Testes de unidade: geração do rascunho (estrutura das seções)
 - [ ] Testes de integração: suíte completa verde; Rodadas reais concluídas com scanner limpo
 
 <critical>SEMPRE CRIE E EXECUTE OS TESTES DA TAREFA ANTES DE CONSIDERÁ-LA FINALIZADA</critical>

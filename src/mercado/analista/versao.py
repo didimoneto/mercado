@@ -12,7 +12,8 @@ Versões diferentes sejam comparáveis (RF-10).
 **Ciclo**: `nova_versao` cria a pasta (rascunho, `vault_commit` nulo) com o próximo número, copiando o prompt e o
 risco da Versão de origem (`de`) ou dos arquivos indicados — sem `de`, o risco é `config/backtest.yaml`. Um rascunho é
 autossuficiente (dá para rodar `decidir` com ele) e pode ser editado à mão. `congelar_versao` confere o rascunho
-(prompt não vazio, risco válido e autossuficiente, schema do Snapshot e contrato de Ordens atuais), a integridade do
+(prompt não vazio e no contrato das seções marcadas de `analista.prompt.ler_secoes`, que o revisor edita por seção;
+risco válido e autossuficiente, schema do Snapshot e contrato de Ordens atuais), a integridade do
 Vault (problema crítico recusa) e que o Vault não tem alteração sem commit; então grava o `vault_commit` (o `HEAD` do
 repositório), faz o commit só da pasta da Versão e a tag `analista-vNNN` — se o commit ou a tag falham, o commit é
 desfeito (`reset --soft`) e o `versao.yaml` volta ao rascunho, então dá para congelar de novo. Uma Versão congelada
@@ -39,6 +40,7 @@ from pathlib import Path
 import yaml
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator
 
+from mercado.analista.prompt import PromptInvalido, ler_secoes
 from mercado.arquivos import gravar_atomico
 from mercado.backtest.config import ARQUIVO_CFG_BACKTEST, CfgBacktest, carregar_cfg_backtest
 from mercado.backtest.ordens import CONTRATO_ORDEM
@@ -301,8 +303,11 @@ def congelar_versao(versao_id: str, raiz: Path = VERSOES_PADRAO, *, vault: Path 
     versao = carregar_versao(versao_id, raiz)
     if versao.congelada:
         raise VersaoJaCongelada(f"Versão {versao_id} já está congelada (vault_commit {versao.dados.vault_commit})")
-    if not versao.arquivo_prompt.read_text(encoding="utf-8").strip():
-        raise VersaoInvalida(f"Versão {versao_id} com o prompt vazio")
+    texto_prompt = versao.arquivo_prompt.read_text(encoding="utf-8")
+    try:
+        ler_secoes(texto_prompt)
+    except PromptInvalido as erro:
+        raise VersaoInvalida(f"Versão {versao_id} com o prompt fora do contrato das seções: {erro}") from erro
     _ler_risco(versao.arquivo_risco)
     if versao.dados.schema_snapshot != SCHEMA_SNAPSHOT:
         raise VersaoInvalida(f"Versão {versao_id} com schema do Snapshot {versao.dados.schema_snapshot} ≠ atual")

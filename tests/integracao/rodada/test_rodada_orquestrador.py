@@ -20,6 +20,7 @@ import yaml
 from fixtures import base_sintetica as s
 from fixtures import mercado_brinquedo as b
 from fixtures import rodada_analista as r
+from fixtures.prompt_analista import prompt_secionado
 from fixtures.rodada_analista import DATAS, LIMITE, PEDIDO, TESE, P
 
 from mercado.analista.chamar import ler_registro
@@ -123,7 +124,7 @@ def test_rodada_amostrada_de_ponta_a_ponta(area: dict[str, Path], claude_falso: 
 
 def test_duas_versoes_decidem_nas_mesmas_datas(area: dict[str, Path], claude_falso: ClaudeFalso) -> None:
     prompt = area["raiz"] / "prompt2.md"
-    prompt.write_text("Outro prompt.\n", encoding="utf-8")
+    prompt.write_text(prompt_secionado("Outro prompt."), encoding="utf-8")
     nova_versao(area["repo"] / "versoes", prompt=prompt, de="v001")
     congelar_versao("v002", area["repo"] / "versoes", vault=area["repo"] / "knowledge")
     claude_falso.passos(*[_passo(d, json=_decisao()) for d in DATAS * 2])

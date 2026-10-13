@@ -6,6 +6,7 @@ import shutil
 from pathlib import Path
 
 from fakes.repo_git import git, iniciar_repo
+from fixtures.prompt_analista import prompt_secionado
 from typer.testing import CliRunner
 
 from mercado.cli import app
@@ -25,7 +26,7 @@ def test_nova_listar_congelar(tmp_path: Path) -> None:
     repo = _repo(tmp_path)
     versoes = str(repo / "versoes")
     prompt = tmp_path / "p.md"
-    prompt.write_text("Analista.\n", encoding="utf-8")
+    prompt.write_text(prompt_secionado("Analista."), encoding="utf-8")
     r = runner.invoke(app, ["analista", "versao", "nova", "--prompt", str(prompt), "--esforco", "high",
                             "--versoes", versoes])  # fmt: skip
     assert r.exit_code == 0, r.output
@@ -54,7 +55,7 @@ def test_congelar_com_vault_sujo_sai_com_1(tmp_path: Path) -> None:
     repo = _repo(tmp_path)
     versoes = str(repo / "versoes")
     prompt = tmp_path / "p.md"
-    prompt.write_text("Analista.\n", encoding="utf-8")
+    prompt.write_text(prompt_secionado("Analista."), encoding="utf-8")
     assert (
         runner.invoke(app, ["analista", "versao", "nova", "--prompt", str(prompt), "--versoes", versoes]).exit_code == 0
     )

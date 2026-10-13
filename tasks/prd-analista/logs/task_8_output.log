@@ -1,0 +1,29 @@
+# Log da Tarefa 8 - Prompt v001 e Rodadas da linha de base
+Data: 2026-10-13T00:31:25-03:00
+Status: completed (entregável de código/testes; aprovação, congelamento e Rodadas reais pendentes do usuário)
+
+## Resumo da Execucao
+- Etapa 0: nenhum conflito; dependências 6 e 7 completed.
+- `mercado.analista.prompt`: rascunho da v001 (12 seções marcadas, ids estáveis) e contrato das seções
+  (`ler_secoes`/`montar`/`marcador`, `PromptInvalido`) para o PRD revisor.
+- CLI `mercado analista rascunhar-prompt [--destino]` (nunca sobrescreve); gerado `prompts/analista/v001-rascunho.md`.
+- Smoke real (2 chamadas do Claude, sonnet/medium): 2 Decisões válidas na 1ª tentativa; a estimativa de custo foi para o MEMORY.
+- Pendências `[prd-analista #8]` (3 itens) em tasks/PENDENCIAS.md.
+- Etapa 7 (review) pulada por instrução do orquestrador.
+
+## Arquivos Modificados
+- Novos: src/mercado/analista/prompt.py, prompts/analista/v001-rascunho.md,
+  tests/unit/analista/test_analista_prompt.py, tests/integracao/analista/test_analista_prompt_cli.py,
+  tests/llm/test_llm_analista_prompt_v001.py, tasks/prd-analista/memory/task_8.md,
+  tasks/prd-analista/8_task_verification.md
+- Modificados: src/mercado/cli_analista.py, src/mercado/config.py, tasks/PENDENCIAS.md,
+  tasks/prd-analista/memory/MEMORY.md, tasks/prd-analista/8_task.md, tasks/prd-analista/tasks.md
+
+## Testes Executados
+- Suíte em blocos: 3137 passed, 6 failed (as mesmas do baseline: Vault real com VazamentoNaCopia), 40 deselected.
+- ruff check: ok; mypy src: ok.
+- -m llm tests/llm/test_llm_analista_prompt_v001.py: 1 passed (8,9 s, US$ 0,0755).
+
+## Erros Encontrados
+- A suíte rodada de uma vez enchia o disco (98%) e foi interrompida; rodou de novo em blocos com o basetemp apagado entre eles.
+- Dois testes novos falharam na 1ª versão (fim da última seção; campos `acao`/`justificativa` faltando na seção resposta). O prompt foi corrigido.

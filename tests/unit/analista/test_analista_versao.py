@@ -9,6 +9,7 @@ from pathlib import Path
 import pytest
 import yaml
 from fakes.repo_git import escrever, git, iniciar_repo
+from fixtures.prompt_analista import prompt_secionado
 
 from mercado.analista.versao import (
     ARQUIVO_PROMPT,
@@ -38,7 +39,7 @@ FIXTURES = Path(__file__).resolve().parents[2] / "fixtures"
 @pytest.fixture
 def prompt(tmp_path: Path) -> Path:
     arquivo = tmp_path / "rascunho.md"
-    arquivo.write_text("Você é o analista. Responda com a Decisão.\n", encoding="utf-8")
+    arquivo.write_text(prompt_secionado("Você é o analista. Responda com a Decisão."), encoding="utf-8")
     return arquivo
 
 
@@ -162,6 +163,20 @@ def test_congelar_com_vault_integro_faz_commit_e_tag(repo: Path, prompt: Path) -
     conferir_vault_da_versao(v, repo / "knowledge")
     with pytest.raises(VersaoJaCongelada):
         congelar_versao("v001", raiz, vault=repo / "knowledge")
+
+
+@pytest.mark.parametrize(
+    ("texto", "trecho"),
+    [("Você é o analista, sem seções.\n", "nenhuma seção"), ("# P\n\n<!-- secao: papel -->\ntexto\n", "não é seguido")],
+)
+def test_congelar_recusa_prompt_fora_do_contrato_das_secoes(repo: Path, prompt: Path, texto: str, trecho: str) -> None:
+    raiz = repo / "versoes"
+    nova_versao(raiz, prompt=prompt)
+    (raiz / "v001" / ARQUIVO_PROMPT).write_text(texto, encoding="utf-8")  # o rascunho editado à mão
+    with pytest.raises(VersaoInvalida, match=f"contrato das seções: .*{trecho}"):
+        congelar_versao("v001", raiz, vault=repo / "knowledge")
+    assert not carregar_versao("v001", raiz).congelada
+    assert "analista-v001" not in git(repo, "tag")
 
 
 def test_congelar_recusa_vault_com_problema_critico(repo: Path, prompt: Path) -> None:

@@ -23,6 +23,13 @@ Manter apenas contexto duravel e cross-task. Nao duplicar fatos obvios do reposi
 - Tarefa 7.0 concluída (2026-10-12): `rodada.{relatorio,decisoes,referencias,reuso}`, `relatorio.md` +
   `referencias.json` no fim de toda execução, Decisões na visão do revisor (`backtest/revisor/`), CLI `mercado rodada
   relatorio <id>` e `mercado rodada rodar --reusar-decisoes <id>`. Detalhes em `memory/task_7.md`.
+- Tarefa 8.0 (2026-10-13), parte de código: modelo da v001 como dado de pacote `src/mercado/analista/prompts/v001.md`
+  (`prompt.MODELO_V001`, a única fonte do texto), `mercado.analista.prompt` (contrato das seções `ler_secoes`/`montar`
+  + `conferir_prompt`, só invariantes do código), `congelar_versao` recusa prompt fora do contrato, CLI `mercado
+  analista rascunhar-prompt` (copia o modelo para `prompts/analista/v001-rascunho.md`, sem sobrescrever) e `mercado
+  analista conferir-prompt <arquivo>` (0 ok, 2 problemas). **A v001 não existe**:
+  aprovação, `versao congelar v001`, calibração e Rodadas da linha de base são pendências do usuário
+  (`[prd-analista #8]`). **Métrica-alvo da v001: ainda não medida.** Detalhes em `memory/task_8.md`.
 
 ## Decisoes Compartilhadas
 - Snapshot: `gerar_snapshot(d, BaseEm(d), ContaView, "1", destino) -> Manifesto` (destino novo ou vazio; gravação
@@ -75,7 +82,20 @@ Manter apenas contexto duravel e cross-task. Nao duplicar fatos obvios do reposi
   (`Ambiente.runs_backtest`; na CLI, `<--runs>/backtest`) e o reuso compara `backtest/` com `runs/<id>/reuso/` byte a
   byte. Ler registros de Decisão sempre por `chamar.ler_registro`/`ler_tentativas`.
 
+- Prompt do analista: seções `<!-- secao: <id> -->` + `## título` (ids kebab-case, únicos, estáveis); ler/editar
+  só por `analista.prompt.ler_secoes`/`montar` (ida e volta exata). O prompt não traz números das Regras de risco
+  (vêm do Snapshot, `carteira.md`), nem tickers/datas (vale nos dois modos). `analista.prompt.conferir_prompt(texto)`
+  confere, em toda Versão, só invariantes do código (seções `IDS_V001`, campos e números da Decisão, checklists por
+  `Instrumento`, sem ticker/ano/`%`, orçamento): mudou o schema → mudar o prompt. As frases da redação da v001 são
+  conferidas só no modelo e nos rascunhos (teste), nunca numa Versão congelada que o revisor reescreveu.
+  `versao congelar` exige o contrato das seções (`ler_secoes`), não o conteúdo; o conteúdo de um rascunho se confere
+  com `mercado analista conferir-prompt <arquivo>`.
+
 ## Aprendizados Compartilhados
+- Smoke real com o rascunho da v001 (sonnet/medium, Vault das fixtures, Conta vazia): 2 Decisões válidas na 1ª,
+  8,9–13,5 s e US$ 0,06–0,08 cada → estimativa otimista Treino ≈ US$ 14/~40 min, Validação ≈ US$ 5/~15 min.
+- Disco a 98%: a suíte inteira só roda em blocos (basetemp próprio apagado por bloco); de uma vez, o basetemp passa
+  de 1,6 GB em 6% da suíte.
 - **Claude Code 2.1.296 headless** (verificado com chamada real, tarefa 4): `--output-format stream-json` exige
   `--verbose`; eventos `system/init`, `assistant` (`tool_use` com `file_path` absoluto; com `--json-schema` aparece a
   ferramenta `StructuredOutput`), `user/tool_result`, `system/thinking_tokens`, `rate_limit_event` e o `result` final
@@ -105,6 +125,9 @@ Manter apenas contexto duravel e cross-task. Nao duplicar fatos obvios do reposi
   com o usuário sobre restringir a Casos (PRD RF-26).
 
 ## Handoffs
+- Tarefa 8 → PRD `revisor`: ver `memory/task_8.md` "Pronto para Proxima Execucao" (ids da v001; `versao congelar`
+  já recusa um `prompt.md` fora do contrato das seções, via `ler_secoes`; o conteúdo se confere com
+  `mercado analista conferir-prompt <arquivo>`).
 - Tarefa 7 → 8: ver `memory/task_7.md` "Pronto para Proxima Execucao" (cada Rodada concluída já sai com relatório,
   referências e visão do revisor; o relatório da nomeada de um par concluído à parte precisa de `mercado rodada
   relatorio`).

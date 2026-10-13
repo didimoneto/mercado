@@ -19,6 +19,7 @@ import pytest
 from fakes.repo_git import git, iniciar_repo
 from fixtures import base_sintetica as s
 from fixtures import mercado_brinquedo as b
+from fixtures.prompt_analista import prompt_secionado
 
 from mercado.analista.versao import congelar_versao, nova_versao
 from mercado.rodada import orquestrador as o
@@ -47,7 +48,7 @@ def preparar(
         (repo / "knowledge" / caminho).write_text(texto, encoding="utf-8")
     iniciar_repo(repo)
     prompt = tmp_path / "prompt.md"
-    prompt.write_text("Você é o analista de teste.\n", encoding="utf-8")
+    prompt.write_text(prompt_secionado(), encoding="utf-8")
     nova_versao(repo / "versoes", prompt=prompt, modelo="sonnet", esforco="low")
     congelar_versao("v001", repo / "versoes", vault=repo / "knowledge")
     return {"raiz": tmp_path, "repo": repo, "dados": tmp_path / "dados"}

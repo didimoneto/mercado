@@ -16,6 +16,14 @@ Snapshot) ou em erro, e 2 em uso inválido (Versão inexistente, alterada ou com
 faz o commit e a tag (0; 1 se o Vault tem problema crítico, alteração sem commit ou o git falha; 2 se a Versão não
 existe, é inválida ou já está congelada); `versao listar` imprime uma linha por Versão (0; 1 se alguma é ilegível).
 
+`rascunhar-prompt` copia o modelo do prompt da v001 (`analista.prompt.MODELO_V001`, a única fonte do texto) para
+`config.RASCUNHO_V001_PADRAO` (ou `--destino`) para o usuário revisar e aprovar; sai com 0 e imprime o caminho, 2 se
+o destino já existe (o rascunho pode ter sido editado: nunca é sobrescrito) e 1 em erro de gravação.
+
+`conferir-prompt <arquivo>` roda `analista.prompt.conferir_prompt` (o contrato das seções e os invariantes do código)
+sobre um prompt, tipicamente o rascunho editado antes de `versao nova`/`versao congelar`: sai com 0 e imprime "ok",
+2 com a lista dos problemas (uma linha cada, no stderr) e 1 se o arquivo não pode ser lido.
+
 Não importa nada de `mercado.cli` (que importa este módulo): os códigos de saída vêm de `qualidade.estado` e os
 caminhos padrão de `mercado.config` e o formato das datas de `mercado.cli_comum`.
 """
@@ -30,6 +38,7 @@ import duckdb
 import typer
 
 from mercado.analista.isolada import ContaIncompativel, ResultadoIsolada, decidir_isolada
+from mercado.analista.prompt import MODELO_V001, conferir_prompt, ler_secoes
 from mercado.analista.versao import (
     VaultComProblemas,
     VaultDivergente,
@@ -42,12 +51,14 @@ from mercado.analista.versao import (
     nova_versao,
 )
 from mercado.analista.workspace import WorkspaceInvalido
+from mercado.arquivos import gravar_atomico
 from mercado.backtest.estado import EstadoInvalido
 from mercado.backtest.painel import PregaoAusente, SemPregoes
 from mercado.cli_comum import FORMATO_DATA
 from mercado.config import (
     COPIAS_VAULT_PADRAO,
     RAIZ_PROJETO,
+    RASCUNHO_V001_PADRAO,
     RUNS_PADRAO,
     SNAPSHOTS_PADRAO,
     VAULT_PADRAO,
@@ -59,6 +70,7 @@ from mercado.qualidade.estado import SAIDA_ERRO, SAIDA_NAO_APTA
 from mercado.regras.calendario import CalendarioIndisponivel, DataNaoEPregao
 from mercado.snapshot.anonimizar import AtivoSemCodigo
 from mercado.snapshot.conta import PrecoAusente
+from mercado.snapshot.formato import tokens_aprox
 from mercado.snapshot.gerar import OrcamentoExcedido
 from mercado.snapshot.isolado import ContaForaDeD, snapshot_isolado
 from mercado.snapshot.modo import SementeSemAnonimizado, semente_do_pedido
@@ -149,6 +161,60 @@ def analista_snapshot(
     typer.echo(f"{resultado.destino} (resumo ~{tokens} tokens, {len(resultado.manifesto.ativos)} ativos; {scanner})")
     if resultado.mapa is not None:
         typer.echo(f"anonimizado (semente {semente}); mapa de D em {resultado.mapa} (fora do Snapshot)")
+
+
+# --- Prompt da v001 ---------------------------------------------------------------------------------------------
+
+_RASCUNHO_V001_NO_PROJETO = RASCUNHO_V001_PADRAO.relative_to(RAIZ_PROJETO)
+"""Para o `--help` (calculado na importação: a anotação do Typer é avaliada depois, e os testes trocam
+`RAIZ_PROJETO`)."""
+
+
+@analista.command("rascunhar-prompt")
+def analista_rascunhar_prompt(
+    destino: Annotated[
+        Path | None,
+        typer.Option(help=f"Arquivo do rascunho (não pode existir); padrão {_RASCUNHO_V001_NO_PROJETO}."),
+    ] = None,
+) -> None:
+    """Copia o modelo do prompt de sistema da v001 (seções marcadas `<!-- secao: <id> -->`) para revisão.
+
+    Depois de aprovado: `mercado analista versao nova --prompt <arquivo>` e `mercado analista versao congelar v001`.
+    Saída 0 = rascunho gravado, 1 = erro de gravação, 2 = destino já existe.
+    """
+    alvo = destino if destino is not None else RASCUNHO_V001_PADRAO
+    if alvo.exists():
+        typer.echo(f"erro: {alvo} já existe (o rascunho pode ter sido editado; apague-o ou use --destino)", err=True)
+        raise typer.Exit(code=SAIDA_NAO_APTA)
+    texto = MODELO_V001.read_text(encoding="utf-8")
+    try:
+        gravar_atomico(alvo, texto)
+    except OSError as erro:
+        typer.echo(f"erro: {erro}", err=True)
+        raise typer.Exit(code=SAIDA_ERRO) from erro
+    secoes = len(ler_secoes(texto).secoes)
+    typer.echo(f"{alvo} ({secoes} seções, ~{tokens_aprox(texto)} tokens): revise e aprove antes de congelar a v001")
+
+
+@analista.command("conferir-prompt")
+def analista_conferir_prompt(
+    arquivo: Annotated[Path, typer.Argument(help="O prompt a conferir (ex.: o rascunho editado).")],
+) -> None:
+    """Confere o contrato das seções e os invariantes do código no prompt (antes de `versao nova`/`congelar`).
+
+    Não confere a redação da v001 (frases fixas), que o revisor pode reescrever.
+    Saída 0 = ok, 1 = arquivo ilegível, 2 = problemas (um por linha).
+    """
+    try:
+        texto = arquivo.read_text(encoding="utf-8")
+    except (OSError, UnicodeDecodeError) as erro:
+        typer.echo(f"erro: {erro}", err=True)
+        raise typer.Exit(code=SAIDA_ERRO) from erro
+    if problemas := conferir_prompt(texto):
+        for problema in problemas:
+            typer.echo(f"problema: {problema}", err=True)
+        raise typer.Exit(code=SAIDA_NAO_APTA)
+    typer.echo(f"{arquivo}: ok (~{tokens_aprox(texto)} tokens)")
 
 
 # --- Versões ---------------------------------------------------------------------------------------------------
