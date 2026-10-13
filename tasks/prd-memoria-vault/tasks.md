@@ -11,6 +11,7 @@
 | 5.0 | 2, 4 | Paralelo (com 6.0) |
 | 6.0 | 3, 4 | Paralelo (com 5.0) |
 | 7.0 | 5, 6 | Sequencial |
+| 8.0 | 7 | Sequencial |
 
 ## Tarefas
 
